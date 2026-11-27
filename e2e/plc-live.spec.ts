@@ -8,6 +8,7 @@ import {
   dragWire,
   freshPlcProject,
   newPou,
+  openPou,
   openBlockLibrary,
   openFreshIde,
   openPlcIde,
@@ -258,6 +259,71 @@ test.describe('TetherPLC IDE — live runtime', () => {
     await crow.locator('.plc-force-in').fill('false');
     await crow.locator('button', { hasText: 'set' }).click();
     await expect(qval).toHaveText(/false|0/i, { timeout: 10_000 });
+  });
+
+  test('source breakpoints: multi-program packages qualify PROGRAM.var', async ({
+    page,
+  }) => {
+    /* two scanning programs — the symmap qualifies every var POU.var,
+       so a bare changed(cnt) arm would fail 410. The IDE must probe
+       the qualified spelling and arm with it. */
+    await freshPlcProject(page, LIVE_CTL);
+    await connectDashboard(page, 'operator', 'ws://127.0.0.1:8090/tether-io');
+    await openPlcIde(page);
+    await newPou(page, 'program');
+    await edKind(page, 'ST');
+    await setStSource(
+      page,
+      'PROGRAM POU1\nVAR\n    cnt : DINT := 0;\nEND_VAR\ncnt := cnt + 1;\nEND_PROGRAM',
+    );
+    await newPou(page, 'program');
+    await edKind(page, 'ST');
+    await setStSource(
+      page,
+      'PROGRAM POU2\nVAR\n    cnt : DINT := 0;\nEND_VAR\ncnt := cnt + 2;\nEND_PROGRAM',
+    );
+    await act(page, 'Debug');
+    await pane(page, 'Run');
+    await clickAndConfirm(page, progOps(page, 'build & deploy'));
+    await expect(page.locator('.plc-status')).toContainText('deployed', {
+      timeout: 60_000,
+    });
+
+    /* the deploy proves both programs bound and scanned — verify the
+       qualified catalog keys exist before trusting the breakpoint */
+    await act(page, 'Debug');
+    await pane(page, 'Watch');
+    await expect(page.locator('tr', { hasText: 'plc.POU2.cnt' })).toHaveCount(1, {
+      timeout: 45_000,
+    });
+
+    /* arm on POU2's increment line — must derive the qualified path */
+    await act(page, 'Program');
+    await openPou(page, 'POU2');
+    await edKind(page, 'ST');
+    const line = page.locator('.cm-line', { hasText: 'cnt := cnt + 2' }).first();
+    await expect(line).toHaveCount(1, { timeout: 10_000 });
+    const gutters = page.locator('.cm-gutters').first();
+    const lb = await line.boundingBox();
+    const gb = await gutters.boundingBox();
+    if (!lb || !gb) throw new Error('editor geometry missing');
+    await page.mouse.click(gb.x + 6, lb.y + lb.height / 2);
+    await expect(page.locator('.st-bp-armed')).toHaveCount(1, { timeout: 10_000 });
+    /* hit names the qualified path — proof the probe resolved
+       POU2.cnt rather than failing on bare cnt */
+    await expect(page.locator('.plc-status')).toContainText('breakpoint hit: POU2 line 5', {
+      timeout: 20_000,
+    });
+
+    /* cleanup: clear all breakpoints and resume the task */
+    await act(page, 'Debug');
+    await pane(page, 'Tasks');
+    const clearAll = page.locator('button', { hasText: 'clear all' });
+    if (await clearAll.count()) await clearAll.first().click();
+    await act(page, 'Debug');
+    await pane(page, 'Run');
+    const resumeBtn = progTable(page).locator('button', { hasText: 'resume' }).first();
+    if (await resumeBtn.count()) await resumeBtn.click();
   });
 
   test('source breakpoints: gutter click arms, hit suspends the task', async ({

@@ -1507,27 +1507,55 @@ export class TetherPlcIde extends LitElement {
       this.flash('no variable on this line — breakpoints trigger on a variable change');
       return;
     }
-    const derived = `changed(${v})`;
-    if (custom) {
-      void this.promptInput(
-        `breakpoint at ${pouName} line ${line} — trigger expression`,
-        derived,
-        'paths are bare symmap names; changed()/rising()/falling(), comparisons, && || arithmetic. ' +
-          'The task suspends at the scan boundary when the expression turns true.',
-      ).then((text) => {
-        const expr = text?.trim();
-        if (!expr) return;
-        const bp = { pou: pouName, line, expr, taskIdx: 0 };
-        this.project.srcBreaks = [...(this.project.srcBreaks ?? []), bp];
-        this.save();
-        void this.armSrcBreak(bp);
-      });
-      return;
+    void (async () => {
+      /* multi-program packages qualify symmap paths PROGRAM.var —
+         probe which spelling the running program actually uses */
+      const path = await this.probeSymPath(pouName, v);
+      const derived = `changed(${path})`;
+      if (custom) {
+        void this.promptInput(
+          `breakpoint at ${pouName} line ${line} — trigger expression`,
+          derived,
+          'paths are symmap names — bare (x) in single-program packages, PROGRAM.x ' +
+            'once several programs compile in; changed()/rising()/falling(), comparisons, && || arithmetic. ' +
+            'The task suspends at the scan boundary when the expression turns true.',
+        ).then((text) => {
+          const expr = text?.trim();
+          if (!expr) return;
+          const bp = { pou: pouName, line, expr, taskIdx: 0 };
+          this.project.srcBreaks = [...(this.project.srcBreaks ?? []), bp];
+          this.save();
+          void this.armSrcBreak(bp);
+        });
+        return;
+      }
+      const bp = { pou: pouName, line, expr: derived, taskIdx: 0 };
+      this.project.srcBreaks = [...bps, bp];
+      this.save();
+      void this.armSrcBreak(bp);
+    })();
+  }
+
+  /** the symmap spelling for a var path: bare in single-program
+      packages, PROGRAM.var once more than one program compiles in.
+      Probe both — the runtime answer is authoritative however the
+      package was built. Dotted GVL/member paths probe verbatim first,
+      so GVL1.x and t1.Q pass through untouched in either layout. */
+  private async probeSymPath(pouName: string, path: string): Promise<string> {
+    try {
+      await this.ctl.dbgResolve(path);
+      return path;
+    } catch {
+      /* not the bare spelling */
     }
-    const bp = { pou: pouName, line, expr: derived, taskIdx: 0 };
-    this.project.srcBreaks = [...bps, bp];
-    this.save();
-    void this.armSrcBreak(bp);
+    const qualified = `${pouName}.${path}`;
+    try {
+      await this.ctl.dbgResolve(qualified);
+      return qualified;
+    } catch {
+      /* fall back to bare — the arm error names the term either way */
+    }
+    return path;
   }
 
   /** arm a source breakpoint on the runtime; the handle is session
@@ -6886,9 +6914,39 @@ export class TetherPlcIde extends LitElement {
       this.dbgCodec = this.dbgSym ? codecForSym(this.dbgSym).label : '';
       this.ctlErr = '';
     } catch (e) {
-      this.dbgSym = undefined;
-      this.dbgSymShadow = false;
-      this.ctlErr = `symbol lookup: ${e instanceof CtlError ? e.message : e}`;
+      /* multi-program packages qualify every var PROGRAM.var — probe
+         the project's programs and adopt the hit, so the user learns
+         the qualified spelling instead of just failing with 410 */
+      const progs = this.project.fbd.pous
+        .filter((p) => p.kind === 'program')
+        .map((p) => p.name);
+      let hit: string | undefined;
+      if (!name.startsWith('SHADOW.') && progs.length > 1 && !progs.some((pn) => name.startsWith(`${pn}.`))) {
+        for (const pn of progs) {
+          try {
+            this.dbgSym = await this.ctl.dbgResolve(`${pn}.${name}`);
+            hit = `${pn}.${name}`;
+            break;
+          } catch {
+            /* next program */
+          }
+        }
+      }
+      if (hit) {
+        this.dbgSymName = hit;
+        this.dbgSymShadow = false;
+        this.dbgHex = undefined;
+        this.dbgRawVal = '';
+        this.dbgTypedVal = '';
+        this.dbgTypedDirty = false;
+        this.dbgCodec = this.dbgSym ? codecForSym(this.dbgSym).label : '';
+        this.ctlErr = '';
+        this.flash(`resolved as ${hit} — multi-program packages qualify PROGRAM.var`);
+      } else {
+        this.dbgSym = undefined;
+        this.dbgSymShadow = false;
+        this.ctlErr = `symbol lookup: ${e instanceof CtlError ? e.message : e}`;
+      }
     }
     this.requestUpdate();
   }
