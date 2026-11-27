@@ -610,8 +610,16 @@ export class TetherPlcIde extends LitElement {
   /** keyboard-shortcut cheat sheet overlay. */
   declare shortcutsOpen: boolean;
   /** modal confirm — replaces the native confirm() for destructive ops. */
-  declare confirmDlg?: { title: string; body: string; okLabel: string };
+  declare confirmDlg?: {
+    title: string;
+    body: string;
+    okLabel: string;
+    skipKey?: string;
+    skipChecked?: boolean;
+  };
   private confirmDlgResolve?: (v: boolean) => void;
+  /** session-scoped "don't ask again" skips, keyed by skipKey */
+  private confirmSkips = new Set<string>();
   private traceFrames: DbgTraceFrame[] = [];
   private traceFrameLen = 0;
   declare watches?: DbgWatchEntry[];
@@ -896,15 +904,23 @@ export class TetherPlcIde extends LitElement {
   }
 
   /** modal confirm — promise resolves true on ok, false otherwise. */
-  private confirmModal(title: string, body: string, okLabel = 'ok'): Promise<boolean> {
+  private confirmModal(
+    title: string,
+    body: string,
+    okLabel = 'ok',
+    skipKey?: string,
+  ): Promise<boolean> {
+    if (skipKey && this.confirmSkips.has(skipKey)) return Promise.resolve(true);
     this.closeConfirmDlg(false);
     return new Promise((resolve) => {
       this.confirmDlgResolve = resolve;
-      this.confirmDlg = { title, body, okLabel };
+      this.confirmDlg = { title, body, okLabel, skipKey };
     });
   }
 
   private closeConfirmDlg(v: boolean): void {
+    const d = this.confirmDlg;
+    if (v && d?.skipKey && d.skipChecked) this.confirmSkips.add(d.skipKey);
     this.confirmDlg = undefined;
     const r = this.confirmDlgResolve;
     this.confirmDlgResolve = undefined;
@@ -932,6 +948,21 @@ export class TetherPlcIde extends LitElement {
         >
           <div class="plc-tpl-title">${d.title}</div>
           <div class="plc-confirmdlg-body">${d.body}</div>
+          ${
+            d.skipKey
+              ? html`<label class="plc-dim" style="display:flex;gap:6px;align-items:center;margin:8px 0 0">
+                  <input
+                    type="checkbox"
+                    class="plc-confirm-skip"
+                    .checked=${d.skipChecked ?? false}
+                    @change=${(e: Event) => {
+                      d.skipChecked = (e.target as HTMLInputElement).checked;
+                    }}
+                  />
+                  don't ask again this session
+                </label>`
+              : nothing
+          }
           <div class="plc-tpl-foot">
             <button
               class="chip-btn plc-confirm-ok"
@@ -7885,6 +7916,7 @@ export class TetherPlcIde extends LitElement {
         `change, build the package with --change-against and upload it ` +
         `via shadow run (Debug → Run) instead.`,
       'deploy anyway — reset state',
+      'deploy-restart',
     );
   }
 
