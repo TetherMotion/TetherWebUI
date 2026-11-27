@@ -323,8 +323,16 @@ export interface ProgStatus {
     state: number;
     periodNs: bigint;
     runs: bigint;
+    /** release jitter count — starts after the ideal grid point;
+        noise on non-RT kernels, kept for diagnostics only */
     late: bigint;
     faults: bigint;
+    /** proto-v2 tail (stride-136 layouts only): missed releases —
+        the real deadline-miss signal */
+    overruns?: bigint;
+    execMaxNs?: bigint;
+    execAvgNs?: bigint;
+    lastLateNs?: number;
   }[];
 }
 
@@ -395,7 +403,7 @@ export class PlcCtl {
   private _ws?: PlcWs;
 
   constructor(
-    public url = localStorage.getItem('tether.plc.ctlUrl') ?? 'http://127.0.0.1:8089',
+    public url = localStorage.getItem('tether.plc.ctlUrl') ?? location.origin,
     ws?: PlcWs,
   ) {
     this._ws = ws;
@@ -421,14 +429,18 @@ export class PlcCtl {
   }
 
   /**
-   * Backend reachability — any HTTP response counts; /health is a pure
-   * liveness probe (200 even when the ctl runtime is down, in which
-   * case /ws meta-ops still work and ctl frames get F_ERROR replies).
+   * Backend reachability — /health is a pure liveness probe: tplc
+   * serve always answers 200 with body 'ok' (ctl socket up) or 'down'
+   * (socket dead but meta-ops still work). Any other response — SPA
+   * fallback HTML, proxy error page, non-2xx — is NOT our backend, so
+   * the body is checked rather than mere HTTP success.
    */
   async health(): Promise<boolean> {
     try {
-      await fetch(`${this.url}/health`);
-      return true;
+      const r = await fetch(`${this.url}/health`);
+      if (!r.ok) return false;
+      const body = (await r.text()).trim();
+      return body === 'ok' || body === 'down';
     } catch {
       return false;
     }
@@ -463,6 +475,16 @@ export class PlcCtl {
           runs: d.getBigUint64(o + 80, true),
           late: d.getBigUint64(o + 88, true),
           faults: d.getBigUint64(o + 96, true),
+          /* proto-v2 task tail — present only on the 136-byte stride
+             layouts (v1 replies end at faults) */
+          ...(lay.stride >= 136
+            ? {
+                overruns: d.getBigUint64(o + 112, true),
+                execMaxNs: d.getBigUint64(o + 120, true),
+                execAvgNs: d.getBigUint64(o + 128, true),
+                lastLateNs: d.getInt32(o + 108, true),
+              }
+            : {}),
         });
       }
       const v3 = lay.base === 336;

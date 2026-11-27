@@ -18,6 +18,7 @@ import { probeKeys, resolveKey, varKeys } from './mon';
 import { blockSig, builtinFbSig, inIndex, opRequiredIns, outIndex } from './sigs';
 import {
   CAST_TYPES,
+  ENTITY_LIB_RE,
   filterGroup,
   castGroup,
   libraryFbItems,
@@ -32,6 +33,7 @@ import { coerce, declaredPins, inferNetwork, tyName, type Inference, type Ty, ty
 import {
   deviceChannelPins,
   deviceStDecls,
+  mkTerminalDeviceEx,
   nextFreeBaseFor,
   suggestEndpoint,
   terminalSpec,
@@ -158,6 +160,7 @@ export class FbdCanvas extends LitElement {
     selIds: { state: true },
     selWire: { state: true },
     selNote: { state: true },
+    editingNote: { state: true },
     pending: { state: true },
     pendingRec: { state: true },
     placing: { state: true },
@@ -197,6 +200,9 @@ export class FbdCanvas extends LitElement {
   declare selIds: Set<number>;
   declare selWire?: number;
   declare selNote?: SelNote;
+  /** inline text edit in progress — a foreignObject input sits on the
+      note instead of the old window.prompt roundtrip. */
+  declare editingNote?: { kind: SelNote['kind']; id: number; isNew: boolean };
   declare pending?: PendingWire;
   declare pendingRec?: PendingRec;
   /** annotation placement mode: next canvas click drops a node of this kind. */
@@ -419,52 +425,93 @@ export class FbdCanvas extends LitElement {
     this.requestUpdate();
   }
 
-  /** Drop the armed annotation at grid pos (pos is in grid units). */
+  /** Drop the armed annotation at grid pos (pos is in grid units). Text
+      notes open the inline editor immediately — empty text on commit
+      removes the note again, so Escape/click-away cancels cleanly. */
   private placeNote(p: { x: number; y: number }): void {
     const kind = this.placing;
     const net = this.net;
     if (!kind || !net) return;
     this.placing = undefined;
-    let text = '';
-    if (kind === 'comment') text = window.prompt('comment text', '') ?? '';
-    else if (kind === 'label') text = window.prompt('label name', '') ?? '';
-    else if (kind === 'jump') text = window.prompt('jump target label', '') ?? '';
-    if (kind !== 'return' && !text.trim()) {
-      this.requestUpdate();
-      return;
-    }
     this.mutate((n) => {
       const id = nextNodeId(this.pou!);
       const pos = { x: Math.round(p.x / GX), y: Math.round(p.y / GX) };
-      if (kind === 'comment') n.comments.push({ id, pos, text: text.trim() });
-      else if (kind === 'label') n.labels.push({ id, pos, name: text.trim() });
-      else if (kind === 'jump') n.jumps.push({ id, pos, target: text.trim() });
+      if (kind === 'comment') n.comments.push({ id, pos, text: '' });
+      else if (kind === 'label') n.labels.push({ id, pos, name: '' });
+      else if (kind === 'jump') n.jumps.push({ id, pos, target: '' });
       else n.returns.push({ id, pos });
       this.selNote = { kind, id };
+      if (kind !== 'return') this.editingNote = { kind, id, isNew: true };
     });
   }
 
   /** Double-click an annotation: edit its text/name in place. */
   private editNote(kind: SelNote['kind'], id: number): void {
-    const net = this.net;
-    if (!net || kind === 'return') return;
-    const node =
-      kind === 'comment'
-        ? net.comments.find((c) => c.id === id)
-        : kind === 'label'
-          ? net.labels.find((l) => l.id === id)
-          : net.jumps.find((j) => j.id === id);
-    if (!node) return;
-    const field = kind === 'comment' ? 'text' : kind === 'label' ? 'name' : 'target';
-    const cur = (node as unknown as Record<string, string>)[field] ?? '';
-    const v = window.prompt(kind === 'comment' ? 'comment text' : 'name', cur);
-    if (v === null) return;
+    if (!this.net || kind === 'return') return;
+    this.editingNote = { kind, id, isNew: false };
+  }
+
+  private static noteField(kind: SelNote['kind']): string {
+    return kind === 'comment' ? 'text' : kind === 'label' ? 'name' : 'target';
+  }
+
+  private noteArr(
+    n: Network,
+    kind: SelNote['kind'],
+  ): { id: number }[] {
+    return kind === 'comment' ? n.comments : kind === 'label' ? n.labels : n.jumps;
+  }
+
+  /** Commit the inline note edit. Empty text on a freshly-placed note
+      drops it again — matches the old prompt-cancel flow. */
+  private commitNoteEdit(value: string): void {
+    const ed = this.editingNote;
+    if (!ed) return;
+    this.editingNote = undefined;
+    const v = value.trim();
     this.mutate((n) => {
-      const arr =
-        kind === 'comment' ? n.comments : kind === 'label' ? n.labels : n.jumps;
-      const t = arr.find((x) => x.id === id) as unknown as Record<string, string> | undefined;
-      if (t) t[field] = v;
+      const arr = this.noteArr(n, ed.kind) as unknown as Record<string, unknown>[];
+      const idx = arr.findIndex((x) => x['id'] === ed.id);
+      if (idx < 0) return;
+      if (!v && ed.isNew) {
+        arr.splice(idx, 1);
+        this.selNote = undefined;
+        return;
+      }
+      arr[idx]![FbdCanvas.noteField(ed.kind)] = v;
     });
+  }
+
+  /** Escape in the inline editor: discard; a fresh note vanishes. */
+  private cancelNoteEdit(): void {
+    const ed = this.editingNote;
+    if (!ed) return;
+    this.editingNote = undefined;
+    if (ed.isNew) {
+      this.mutate((n) => {
+        const arr = this.noteArr(n, ed.kind);
+        const idx = arr.findIndex((x) => x.id === ed.id);
+        if (idx >= 0) arr.splice(idx, 1);
+      });
+      this.selNote = undefined;
+    }
+    this.requestUpdate();
+  }
+
+  /** Inline editor input rendered inside a foreignObject at the note. */
+  private noteEditSvg(cur: string, w: number, h: number): TemplateResult {
+    return svg`<foreignObject x="0" y="0" width="${w}" height="${h}">
+      <input class="fbd-noteedit-in" .value=${cur}
+        placeholder=${this.editingNote?.kind === 'comment' ? 'comment…' : this.editingNote?.kind === 'label' ? 'label…' : 'jump target…'}
+        @keydown=${(e: KeyboardEvent) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') this.commitNoteEdit((e.target as HTMLInputElement).value);
+          else if (e.key === 'Escape') this.cancelNoteEdit();
+        }}
+        @blur=${(e: FocusEvent) => this.commitNoteEdit((e.target as HTMLInputElement).value)}
+        @pointerdown=${(e: PointerEvent) => e.stopPropagation()}
+        @dblclick=${(e: MouseEvent) => e.stopPropagation()} />
+    </foreignObject>`;
   }
 
   /** click handler shared by all annotation renderers. */
@@ -1098,6 +1145,44 @@ export class FbdCanvas extends LitElement {
     };
   }
 
+  /** Zoom about the viewport center (toolbar −/+ buttons). */
+  private zoomBy(f: number): void {
+    const ns = Math.min(3, Math.max(0.3, this.vb.s * f));
+    const cx = this.vb.x + 1200 / this.vb.s / 2;
+    const cy = this.vb.y + 700 / this.vb.s / 2;
+    this.vb = {
+      s: ns,
+      x: cx - (cx - this.vb.x) * (this.vb.s / ns),
+      y: cy - (cy - this.vb.y) * (this.vb.s / ns),
+    };
+  }
+
+  /** Fit the network's content bbox in the viewport. */
+  private zoomFit(): void {
+    const net = this.net;
+    if (!net || !net.blocks.length) {
+      this.vb = { x: -20, y: -20, s: 1 };
+      return;
+    }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const grow = (x: number, y: number): void => {
+      x0 = Math.min(x0, x); y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+    };
+    for (const b of net.blocks) {
+      grow(b.pos.x * GX, b.pos.y * GX);
+      grow(b.pos.x * GX + 180, b.pos.y * GX + 120);
+    }
+    for (const c of net.comments) grow(c.pos.x * GX, c.pos.y * GX + 40);
+    for (const l of net.labels) grow(l.pos.x * GX, l.pos.y * GX);
+    const w = Math.max(1, x1 - x0) + 80;
+    const h = Math.max(1, y1 - y0) + 80;
+    const s = Math.min(3, Math.max(0.3, Math.min(1200 / w, 700 / h)));
+    const cx = x0 - 40 + w / 2;
+    const cy = y0 - 40 + h / 2;
+    this.vb = { s, x: cx - 1200 / s / 2, y: cy - 700 / s / 2 };
+  }
+
   // ---- render ----------------------------------------------------------
 
   render(): TemplateResult {
@@ -1117,30 +1202,43 @@ export class FbdCanvas extends LitElement {
           @pointermove=${this.onSvgMove}
           @pointerup=${this.onSvgUp}
           @wheel=${this.onWheel}
+          @dblclick=${(e: MouseEvent) => {
+            /* empty-canvas double-click = quick add — the standard
+               toolbox shortcut; notes/blocks handle their own dblclick */
+            if (e.target === e.currentTarget && !this.libOpen) this.libOpen = true;
+          }}
         >
-          ${net.comments.map(
-            (c) => svg`<g class="fbd-note-g ${this.selNote?.kind === 'comment' && this.selNote.id === c.id ? 'sel' : ''}"
+          ${net.comments.map((c) => {
+            const ed =
+              this.editingNote?.kind === 'comment' && this.editingNote.id === c.id;
+            return svg`<g class="fbd-note-g ${this.selNote?.kind === 'comment' && this.selNote.id === c.id ? 'sel' : ''}"
                 transform="translate(${c.pos.x * GX} ${c.pos.y * GX})"
                 @pointerdown=${(e: PointerEvent) => this.onNoteDown(e, 'comment', c.id)}
                 @dblclick=${() => this.editNote('comment', c.id)}>
               <rect class="fbd-note" width="180" height="40"></rect>
-              <text class="fbd-note-text" x="4" y="14">${c.text}</text>
-            </g>`,
-          )}
-          ${net.labels.map(
-            (l) =>
-              svg`<text class="fbd-label ${this.selNote?.kind === 'label' && this.selNote.id === l.id ? 'sel' : ''}"
+              ${ed
+                ? this.noteEditSvg(c.text, 176, 30)
+                : svg`<text class="fbd-note-text" x="4" y="14">${c.text}</text>`}
+            </g>`;
+          })}
+          ${net.labels.map((l) => {
+            const ed = this.editingNote?.kind === 'label' && this.editingNote.id === l.id;
+            return ed
+              ? svg`<g transform="translate(${l.pos.x * GX} ${l.pos.y * GX - 15})">${this.noteEditSvg(l.name, 150, 20)}</g>`
+              : svg`<text class="fbd-label ${this.selNote?.kind === 'label' && this.selNote.id === l.id ? 'sel' : ''}"
                 x="${l.pos.x * GX}" y="${l.pos.y * GX}"
                 @pointerdown=${(e: PointerEvent) => this.onNoteDown(e, 'label', l.id)}
-                @dblclick=${() => this.editNote('label', l.id)}>${l.name}:</text>`,
-          )}
-          ${net.jumps.map(
-            (j) =>
-              svg`<text class="fbd-label ${this.selNote?.kind === 'jump' && this.selNote.id === j.id ? 'sel' : ''}"
+                @dblclick=${() => this.editNote('label', l.id)}>${l.name}:</text>`;
+          })}
+          ${net.jumps.map((j) => {
+            const ed = this.editingNote?.kind === 'jump' && this.editingNote.id === j.id;
+            return ed
+              ? svg`<g transform="translate(${j.pos.x * GX} ${j.pos.y * GX - 15})">${this.noteEditSvg(j.target, 150, 20)}</g>`
+              : svg`<text class="fbd-label ${this.selNote?.kind === 'jump' && this.selNote.id === j.id ? 'sel' : ''}"
                 x="${j.pos.x * GX}" y="${j.pos.y * GX}"
                 @pointerdown=${(e: PointerEvent) => this.onNoteDown(e, 'jump', j.id)}
-                @dblclick=${() => this.editNote('jump', j.id)}>→ ${j.target}</text>`,
-          )}
+                @dblclick=${() => this.editNote('jump', j.id)}>→ ${j.target}</text>`;
+          })}
           ${net.returns.map(
             (r) =>
               svg`<text class="fbd-label ${this.selNote?.kind === 'return' && this.selNote.id === r.id ? 'sel' : ''}"
@@ -1162,6 +1260,11 @@ export class FbdCanvas extends LitElement {
           ${this.selNote
             ? html`<span class="plc-dim"
                 >${this.selNote.kind} #${this.selNote.id} — dbl-click edits, Del removes</span
+              >`
+            : nothing}
+          ${this.selWire !== undefined
+            ? html`<span class="plc-dim"
+                >wire #${this.selWire} — Del removes · P probe · drag end dots to reconnect</span
               >`
             : nothing}
           ${(() => {
@@ -1381,6 +1484,9 @@ export class FbdCanvas extends LitElement {
         >⌁</button>
         <button class="chip-btn" title="Undo (ctrl-z)" @click=${this.undo}>↶</button>
         <button class="chip-btn" title="Redo (ctrl-y)" @click=${this.redo}>↷</button>
+        <button class="chip-btn" title="zoom out" @click=${() => this.zoomBy(1 / 1.25)}>−</button>
+        <button class="chip-btn" title="fit the whole network in view" @click=${() => this.zoomFit()}>fit</button>
+        <button class="chip-btn" title="zoom in" @click=${() => this.zoomBy(1.25)}>+</button>
       </div>
       ${this.libOpen ? this.blockLibrary() : nothing}
     `;
@@ -1388,7 +1494,9 @@ export class FbdCanvas extends LitElement {
 
   /** Palette groups for the library dialog — conversions collapse to a
       single picker tile until the user searches (then real X_TO_Y
-      items match the query). */
+      items match the query). I/O comes first: one-click terminal
+      device blocks, then entity libraries (Home Assistant, MQTT, …)
+      hoisted out of the alphabetical catalog dump. */
   private libGroups(): PaletteGroup[] {
     const q = this.paletteQ;
     const conv: PaletteGroup = q.trim()
@@ -1396,15 +1504,43 @@ export class FbdCanvas extends LitElement {
       : { name: 'Conversions', items: [CONVERT_ITEM] };
     const allPous = this.pous ?? [];
     const projPous = allPous.filter((p) => !p.id.startsWith('lib:'));
+    const entities: PaletteGroup[] = [];
+    const rest: PaletteGroup[] = [];
+    for (const g of this.catalog ?? [])
+      (g.items.some((i) => i.lib && ENTITY_LIB_RE.test(i.lib)) ? entities : rest).push(g);
     return [
-      ...PALETTE,
+      this.deviceGroup(),
+      ...entities,
+      ...PALETTE.filter((g) => g.name !== 'Devices'),
       conv,
-      ...(this.catalog ?? []),
+      ...rest,
       { name: 'Project', items: projectFbItems(projPous, this.pou) },
       { name: 'Libraries', items: libraryFbItems(this.libSources ?? [], projPous) },
     ]
       .map((g) => filterGroup(g, q))
       .filter((g): g is PaletteGroup => !!g && g.items.length > 0);
+  }
+
+  /** One-click I/O: every catalog terminal places a device block with
+      auto %I/%Q bases and a suggested PDO endpoint; 'custom…' still
+      opens the wizard for arbitrary channel layouts. */
+  private deviceGroup(): PaletteGroup {
+    const items: PaletteItem[] = TERMINALS.map((t) => ({
+      kind: 'device',
+      type: t.part,
+      label: t.part,
+      hint: `${t.label} — one click: channel pins + auto %I/%Q base${
+        t.pdoKey ? ` · pdo ${t.pdoKey}.cN` : ' · file channel'
+      }`,
+      terminal: t.part,
+    }));
+    items.push({
+      kind: 'device',
+      type: '',
+      label: 'custom terminal…',
+      hint: 'open the device wizard — arbitrary channel count, type and PDO endpoint',
+    });
+    return { name: 'Devices & I/O', items };
   }
 
   private toggleLib(): void {
@@ -1413,8 +1549,15 @@ export class FbdCanvas extends LitElement {
   }
 
   /** Pick a library item — the single dispatch point for toolbar,
-      dialog and wire-pick flows. */
-  private pickItem(i: PaletteItem): void {
+      dialog and wire-pick flows. `keepOpen` (shift-click) multi-places:
+      the dialog stays up so the next block is one click away. */
+  private pickItem(i: PaletteItem, keepOpen = false): void {
+    const close = (): void => {
+      if (!keepOpen) {
+        this.libOpen = false;
+        this.libCast = false;
+      }
+    };
     // catalog blocks need their library source attached to compile —
     // the host fetches the libsrc meta-op and stores it in stSources
     if (i.lib && i.srcFile) {
@@ -1446,13 +1589,12 @@ export class FbdCanvas extends LitElement {
     }
     if (i.kind === 'fb' || i.kind === 'function') this.addFb(i.type, i.kind);
     else if (i.kind === 'device') {
-      this.libOpen = false;
-      this.libCast = false;
-      this.openDeviceWizard(i.template);
+      close();
+      if (i.terminal) this.addTerminalQuick(i.terminal);
+      else this.openDeviceWizard(i.template);
       return;
     } else this.addOperator(i.type);
-    this.libOpen = false;
-    this.libCast = false;
+    close();
   }
 
   /** Block-library dialog: search + categorized item grid, or the
@@ -1526,7 +1668,7 @@ export class FbdCanvas extends LitElement {
                 this.paletteQ = (e.target as HTMLInputElement).value;
               }}
             />
-            <span class="fbd-lib-count">${total} block${total === 1 ? '' : 's'}</span>
+            <span class="fbd-lib-count" title="shift-click an item to place several without closing">${total} blocks · shift-click = multi-place</span>
             <button class="chip-btn" title="close (Esc)" @click=${close}>✕</button>
           </div>
           <div class="fbd-lib-body">
@@ -1544,7 +1686,7 @@ export class FbdCanvas extends LitElement {
                               <button
                                 class="fbd-lib-item"
                                 title=${i.hint}
-                                @click=${() => this.pickItem(i)}
+                                @click=${(e: MouseEvent) => this.pickItem(i, e.shiftKey)}
                               >
                                 <span class="fbd-lib-label">${i.label}</span>
                                 <span class="fbd-lib-kind ${i.lib ? 'k-lib' : `k-${i.kind}`}">${
@@ -1592,7 +1734,21 @@ export class FbdCanvas extends LitElement {
       );
     }
     this._libWasOpen = !!this.libOpen;
+    /* focus the inline note editor once per edit session — checking
+       activeElement across the shadow boundary is unreliable, and
+       re-focusing on every update would fight the user's clicks */
+    if (this.editingNote && this.editingNote !== this._edFocused) {
+      this._edFocused = this.editingNote;
+      void this.updateComplete.then(() => {
+        const inp = this.renderRoot.querySelector<HTMLInputElement>('.fbd-noteedit-in');
+        inp?.focus();
+        inp?.select();
+      });
+    }
+    if (!this.editingNote) this._edFocused = undefined;
   }
+
+  private _edFocused?: { kind: SelNote['kind']; id: number; isNew: boolean };
 
   private addCast(): void {
     const from = this.castFrom || 'INT';
@@ -1720,6 +1876,40 @@ export class FbdCanvas extends LitElement {
       });
       const nb = net.blocks[net.blocks.length - 1]!;
       this.selIds = new Set([nb.id]);
+    });
+  }
+
+  /** One-click catalog terminal: same spec the Devices doc's `+`
+      button builds (auto %I/%Q base, suggested PDO endpoint), placed
+      at the palette position like any other block. */
+  private addTerminalQuick(part: string): void {
+    const t = terminalSpec(part);
+    const net = this.net;
+    const pou = this.pou;
+    if (!t || !net || !pou) return;
+    const usedEndpoints = new Set(
+      (this.pous ?? []).flatMap((p) =>
+        p.networks.flatMap((n) =>
+          n.blocks.filter((b) => b.kind === 'device' && b.endpoint).map((b) => b.endpoint!),
+        ),
+      ),
+    );
+    const spec = mkTerminalDeviceEx(this.ioBindings ?? [], usedEndpoints, t);
+    if (!spec) return;
+    this.mutate((n) => {
+      n.blocks.push({
+        id: nextNodeId(pou),
+        kind: 'device',
+        type_ref: spec.type_ref,
+        pos: { x: this.nextBlockX(n, 'device'), y: 2 },
+        params: {},
+        exec_order: 0,
+        negated: [],
+        comment: spec.comment,
+        endpoint: spec.endpoint || undefined,
+        pins: spec.pins,
+      });
+      this.selIds = new Set([n.blocks[n.blocks.length - 1]!.id]);
     });
   }
 
@@ -2026,9 +2216,16 @@ export class FbdCanvas extends LitElement {
             ? html`name
                 <input
                   class="fbd-in"
+                  list="fbd-varnames"
+                  placeholder="declared var…"
                   .value=${b.name ?? ''}
                   @change=${(e: Event) => set((x) => (x.name = (e.target as HTMLInputElement).value || undefined))}
-                />`
+                />
+                <datalist id="fbd-varnames">
+                  ${(this.pou?.interface ?? [])
+                    .filter((v) => v.name)
+                    .map((v) => html`<option value=${v.name}>${v.type}</option>`)}
+                </datalist>`
             : nothing
         }
         at
@@ -2271,8 +2468,12 @@ export class FbdCanvas extends LitElement {
           const di2 = inIndex(db, d.port, this.pous);
           const to = this.inPinPos(db, Math.max(0, di2));
           const mx = (from.x + to.x) / 2;
-          return svg`<polyline class="fbd-line" fill="none"
-              points="${from.x},${from.y} ${mx},${from.y} ${mx},${to.y} ${to.x},${to.y}"></polyline>`;
+          const pts = `${from.x},${from.y} ${mx},${from.y} ${mx},${to.y} ${to.x},${to.y}`;
+          /* invisible fat hit line under the 1px visual — clicking
+             *near* a wire selects it, not just pixel-perfect on it */
+          return svg`<polyline class="fbd-line-hit" fill="none" stroke="transparent" stroke-width="12"
+              points="${pts}"></polyline><polyline class="fbd-line" fill="none"
+              points="${pts}"></polyline>`;
         })}
         ${
           /* reconnect handles — drag an end dot onto another pin to

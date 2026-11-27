@@ -101,9 +101,21 @@ export async function pane(page: Page, name: string): Promise<void> {
   await page.locator('.plc-nav-btn', { hasText: name }).click();
 }
 
-/** Palette button by visible label inside the FBD palette. */
+/** Open the FBD block-library dialog if it isn't already open. */
+export async function openBlockLibrary(page: Page): Promise<void> {
+  const lib = page.locator('fbd-canvas .fbd-lib');
+  if (!(await lib.count())) {
+    await page.locator('fbd-canvas .fbd-libbtn').click();
+  }
+  await expect(lib).toBeVisible();
+}
+
+/** Block-library item by its visible label (library must be open —
+    call openBlockLibrary first; a pick closes the dialog). */
 export function paletteItem(page: Page, label: string): Locator {
-  return page.locator('fbd-canvas .fbd-pitem', { hasText: label });
+  return page
+    .locator('fbd-canvas .fbd-lib-item')
+    .filter({ has: page.locator('.fbd-lib-label', { hasText: label }) });
 }
 
 /** Block group on the canvas identified by its title text. */

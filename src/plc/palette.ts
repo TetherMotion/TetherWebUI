@@ -20,10 +20,18 @@ export interface PaletteItem {
   hint: string;
   /** device templates: preconfigured channel set for the wizard. */
   template?: DeviceTemplate;
+  /** TERMINALS part number — one-click device-block placement. */
+  terminal?: string;
   /** catalog blocks: library dir name + source file for auto-attach. */
   lib?: string;
   srcFile?: string;
 }
+
+/** Libraries that model external entities/devices rather than pure
+    control logic — their catalog groups are hoisted to the top of the
+    block library and listed in the Devices document. */
+export const ENTITY_LIB_RE =
+  /^(homeassistant|mqtt|iolink|canopen|profinet|modbus|knx|opcua|bacnet|s7|ethercat|io-link)/i;
 
 /** Channel template used by the "add device" wizard. */
 export interface DeviceTemplate {

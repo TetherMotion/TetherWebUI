@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
+import { type Locator, expect, test, type Page } from '@playwright/test';
 import {
   act,
   edKind,
@@ -9,6 +8,7 @@ import {
   dragWire,
   freshPlcProject,
   newPou,
+  openBlockLibrary,
   openFreshIde,
   openPlcIde,
   paletteItem,
@@ -38,8 +38,12 @@ test.beforeAll(async () => {
     .then((r) => r.ok)
     .catch(() => false);
 });
-test.beforeEach(() => {
+test.beforeEach(async ({ page }) => {
   test.skip(!liveUp, 'live tether-plc stack not running (e2e/live-stack.sh)');
+  /* deploys against a RUNNING program now confirm state-loss, and
+     shadow promote confirms too — these tests exercise the actions
+     themselves, so accept every dialog */
+  page.on('dialog', (d) => void d.accept());
 });
 
 /** progTable heading: `program <name>` + state/cycles dim span. */
@@ -71,7 +75,26 @@ async function cyclesAdvance(page: Page, prev: bigint): Promise<void> {
     .toBeGreaterThan(prev);
 }
 const progOps = (page: Page, name: string) =>
-  page.locator('.plc-ops button', { hasText: name, exact: true });
+  page.locator('.plc-runbar button', { hasText: name, exact: true });
+
+/** accept the IDE's modal confirm if it appears — the IDE uses in-app
+    modals, not native dialogs */
+async function acceptConfirmIfShown(page: Page, timeout = 3000): Promise<void> {
+  const ok = page.locator('.plc-confirm-ok');
+  try {
+    await ok.waitFor({ state: 'visible', timeout });
+    await ok.click();
+  } catch {
+    /* no confirm needed — nothing was running yet */
+  }
+}
+
+/** click an action that may open the modal confirm (deploy over a running
+    program, shadow promote, template apply) and accept the modal */
+async function clickAndConfirm(page: Page, loc: ReturnType<typeof progOps> | Locator): Promise<void> {
+  await loc.click();
+  await acceptConfirmIfShown(page);
+}
 
 /** open the IDE on Deploy with a program reported running (starts it if a
     previous test/run left it stopped) */
@@ -166,7 +189,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     );
 
     await act(page, 'Debug'); await pane(page, 'Run');
-    await progOps(page, 'build & deploy').click();
+    await clickAndConfirm(page, progOps(page, 'build & deploy'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });
@@ -187,6 +210,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     page,
   }) => {
     await openDeploy(page);
+    await pane(page, 'Tasks');
 
     /* debugCard = the .plc-ops containing the symbol input */
     const dbgOps = page.locator('.plc-ops', {
@@ -246,6 +270,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     page,
   }) => {
     await openDeploy(page);
+    await pane(page, 'Tasks');
 
     /* drop watch sets a previous (crashed) run may have left registered —
        handles persist on the runtime across browser sessions */
@@ -340,7 +365,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
       'PROGRAM POU1\nVAR\n    cnt : DINT := 0;\nEND_VAR\ncnt := cnt + 1;\nEND_PROGRAM',
     );
     await act(page, 'Debug'); await pane(page, 'Run');
-    await page.locator('.plc-ops button', { hasText: 'build & deploy' }).click();
+    await clickAndConfirm(page, progOps(page, 'build & deploy'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });
@@ -370,7 +395,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
       'PROGRAM POU1\nVAR\n    cnt : DINT := 0;\n    setpoint : DINT := 21;\nEND_VAR\ncnt := cnt + 1;\nEND_PROGRAM',
     );
     await act(page, 'Debug'); await pane(page, 'Run');
-    await page.locator('.plc-ops button', { hasText: 'build & deploy' }).click();
+    await clickAndConfirm(page, progOps(page, 'build & deploy'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });
@@ -402,6 +427,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     await edKind(page, 'FBD');
     await page.waitForSelector('fbd-canvas svg');
 
+    await openBlockLibrary(page);
     await paletteItem(page, 'TON').first().click();
     const ton = block(page, 'TON');
     await expect(ton).toHaveCount(1);
@@ -419,6 +445,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
 
     // second TON: t1.ET → t2.PT — ET counts up every scan, so the probed
     // wire's live value must keep changing after deploy
+    await openBlockLibrary(page);
     await paletteItem(page, 'TON').first().click();
     const tons = block(page, 'TON');
     await expect(tons).toHaveCount(2);
@@ -447,7 +474,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
 
     // ship it to the real runtime
     await act(page, 'Debug'); await pane(page, 'Run');
-    await page.locator('.plc-ops button', { hasText: 'build & deploy' }).click();
+    await clickAndConfirm(page, progOps(page, 'build & deploy'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });
@@ -486,6 +513,9 @@ test.describe('TetherPLC IDE — live runtime', () => {
       mimeType: 'application/octet-stream',
       buffer: readFileSync('/tmp/tplc-live-demo.tplc'),
     });
+    /* a program is already running here, so the deploy confirm modal
+       always appears — accept it or the upload never deploys */
+    await acceptConfirmIfShown(page, 10_000);
     await expect(progHead(page)).toContainText('LiveDemo', {
       timeout: 60_000,
     });
@@ -502,9 +532,9 @@ test.describe('TetherPLC IDE — live runtime', () => {
     await expect(sh).toContainText('ShadowDemo', { timeout: 60_000 });
     await expect(sh).toContainText('running');
 
-    // promote asks for confirmation, then the active program swaps
-    page.once('dialog', (d) => void d.accept());
-    await page.locator('.plc-ops button', { hasText: 'promote' }).click();
+    // promote asks for confirmation (auto-accepted in beforeEach),
+    // then the active program swaps
+    await clickAndConfirm(page, page.locator('.plc-ops button', { hasText: 'promote' }));
     await expect(progHead(page)).toContainText('ShadowDemo', {
       timeout: 30_000,
     });
@@ -520,21 +550,13 @@ test.describe('TetherPLC IDE — live runtime', () => {
        FB_AtcPid against a simulated PT1 plant, and every value —
        program vars AND FB member pins — streams through plc.* catalog
        entries into the watch pane against the real scan loop. */
-    const FIXTURES = fileURLToPath(new URL('../test-fixtures', import.meta.url));
     await freshPlcProject(page, LIVE_CTL);
     await connectDashboard(page, 'operator', 'ws://127.0.0.1:8090/tether-io');
     await openPlcIde(page);
     await newPou(page, 'program');
 
-    // Curves pane offers the one-time library attach until the project
-    // contains FB_AtcProfile — the file lands in stSources and compiles
-    // together with the program
-    await edKind(page, 'Curve');
-    await page.waitForSelector('temp-curve', { timeout: 15_000 });
-    await page.locator('.plc-main input[type="file"]').setInputFiles(
-      `${FIXTURES}/atc_tempctrl.st`,
-    );
-
+    // build & deploy auto-attaches library sources for every FB_*/F_*
+    // type the ST body references (ensureLibSources → tempctrl catalog)
     await edKind(page, 'ST');
     await setStSource(
       page,
@@ -574,7 +596,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     );
 
     await act(page, 'Debug'); await pane(page, 'Run');
-    await page.locator('.plc-ops button', { hasText: 'build & deploy' }).click();
+    await clickAndConfirm(page, progOps(page, 'build & deploy'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });
@@ -848,7 +870,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
       ].join('\n'),
     );
     await act(page, 'Debug'); await pane(page, 'Run');
-    await page.locator('.plc-ops button', { hasText: 'build & deploy' }).click();
+    await clickAndConfirm(page, progOps(page, 'build & deploy'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });

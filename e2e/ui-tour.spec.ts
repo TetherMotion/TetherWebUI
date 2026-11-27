@@ -303,10 +303,12 @@ test.describe('ui tour — fbd canvas', () => {
       .click();
     await expect(page.locator('fbd-canvas .fbd-lib')).toHaveCount(0);
 
-    // "Add device / terminal" wizard — pick an EL terminal from Devices
+    // "Add device / terminal" wizard via the custom-terminal palette item
     await page.locator('fbd-canvas .fbd-libbtn').click();
     await expect(page.locator('fbd-canvas .fbd-lib')).toBeVisible();
-    await page.locator('fbd-canvas .fbd-lib-item', { hasText: 'EL1014 DI' }).click();
+    await page
+      .locator('fbd-canvas .fbd-lib-item', { hasText: 'custom terminal' })
+      .click();
     await expect(page.locator('fbd-canvas .fbd-devdlg-box')).toBeVisible();
     await shot(page, info, '44-device-wizard');
     await page

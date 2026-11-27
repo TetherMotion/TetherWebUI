@@ -618,6 +618,21 @@ export function mkTerminalDevice(
   project: { fbd: FbdProject; stSources?: Record<string, string> },
   t: TerminalSpec,
 ): DiscoveredDeviceSpec | undefined {
+  return mkTerminalDeviceEx(
+    projectIoBindingsEx(project),
+    projectEndpointKeys(project.fbd),
+    t,
+  );
+}
+
+/** `mkTerminalDevice` with the project-derived inputs passed
+    explicitly — the FBD canvas calls this with its `ioBindings` prop
+    + endpoints scanned from the visible POUs (no FbdProject handle). */
+export function mkTerminalDeviceEx(
+  bindings: ProjectBinding[],
+  usedEndpoints: ReadonlySet<string>,
+  t: TerminalSpec,
+): DiscoveredDeviceSpec | undefined {
   const grpBytes = (g: TerminalGroup): number =>
     g.channel === 'DI' || g.channel === 'DO'
       ? Math.ceil(g.count / 8)
@@ -627,7 +642,6 @@ export function mkTerminalDevice(
   const needQ = t.groups.reduce((n, g) => n + (isI(g) ? 0 : grpBytes(g)), 0);
   if (!needI && !needQ) return undefined;
 
-  const bindings = projectIoBindingsEx(project);
   const baseI = needI ? nextFreeBaseFor(bindings, 'I', needI) : 0;
   const baseQ = needQ ? nextFreeBaseFor(bindings, 'Q', needQ) : 0;
 
@@ -647,9 +661,7 @@ export function mkTerminalDevice(
     if (isI(g)) offI += grpBytes(g);
     else offQ += grpBytes(g);
   }
-  const endpoint = t.pdoKey
-    ? suggestEndpoint(t.pdoKey, projectEndpointKeys(project.fbd))
-    : '';
+  const endpoint = t.pdoKey ? suggestEndpoint(t.pdoKey, usedEndpoints) : '';
   const label = t.label.split('—')[1]?.trim();
   return {
     type_ref: t.part,

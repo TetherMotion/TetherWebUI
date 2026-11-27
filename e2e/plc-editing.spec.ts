@@ -3,16 +3,13 @@ import {
   act,
   edKind,
   newPou,
+  openBlockLibrary,
   openFreshIde,
+  paletteItem,
   pane,
   projectJson,
   setStSource,
 } from './plc-helpers';
-
-/** accept the next window.prompt/dialog with `text` */
-async function acceptPrompt(page: Page, text: string): Promise<void> {
-  page.once('dialog', (d) => void d.accept(text));
-}
 
 /** openPlcIde's picker dismissal is a one-shot count() — retry here in
     case the overlay rendered after the check. */
@@ -95,13 +92,19 @@ test.describe('IDE editing features', () => {
        720px viewport (elementFromPoint returns null below the fold) */
     const cx = box!.x + box!.width * 0.5;
     const cy = Math.min(box!.y + box!.height / 2, box!.y + 150);
-    await acceptPrompt(page, 'overtemp interlock');
     await page.mouse.click(cx, cy);
+    // placement opens the inline editor on the note itself
+    const ed = page.locator('fbd-canvas .fbd-noteedit-in');
+    await expect(ed).toBeFocused();
+    await ed.fill('overtemp interlock');
+    await page.keyboard.press('Enter');
     await expect(page.locator('fbd-canvas .fbd-note-text')).toHaveText('overtemp interlock');
 
-    // double-click re-edits via prompt
-    await acceptPrompt(page, 'updated note');
+    // double-click re-edits inline
     await page.locator('fbd-canvas .fbd-note-g').dblclick();
+    await expect(ed).toBeFocused();
+    await ed.fill('updated note');
+    await page.keyboard.press('Enter');
     await expect(page.locator('fbd-canvas .fbd-note-text')).toHaveText('updated note');
 
     const proj = await projectJson(page);
@@ -114,10 +117,12 @@ test.describe('IDE editing features', () => {
     await newPou(page, 'program');
     await edKind(page, 'FBD');
 
-    // place two blocks via palette and wire them
+    // place two blocks via the library and wire them
     const { block, pin } = await import('./plc-helpers');
-    await page.locator('fbd-canvas .fbd-pitem[title^="TON "]').click();
-    await page.locator('fbd-canvas .fbd-pitem[title^="AND "]').click();
+    await openBlockLibrary(page);
+    await paletteItem(page, 'TON').first().click();
+    await openBlockLibrary(page);
+    await paletteItem(page, 'AND').first().click();
 
     const b1 = block(page, 'TON').first();
     const b2 = block(page, 'AND').first();
@@ -198,8 +203,12 @@ test.describe('IDE editing features', () => {
       ed.view.dispatch({ selection: { anchor: idx } });
       ed.view.focus();
     });
-    await acceptPrompt(page, 'z');
     await page.keyboard.press('F2');
+    // rename uses the modal input dialog, not window.prompt
+    const dlg = page.locator('.plc-inputdlg-in');
+    await expect(dlg).toBeFocused();
+    await dlg.fill('z');
+    await page.keyboard.press('Enter');
 
     await expect
       .poll(async () => {

@@ -26,6 +26,11 @@ export interface PlcProject {
   /** deploy-map override (bridge text) injected into the package at
       build+deploy time; absent = no DEPLOY_MAP section. */
   deployMap?: string;
+  /** stSources stem → project-relative file path the entry mirrors.
+      Files opened from the project pane land here; edits write back
+      via project_file_put, and the CLI skips the matching
+      manifest.sources entry (the stSources copy is the same text). */
+  fileMap?: Record<string, string>;
   /** user-defined alarm rules (Alarms pane) — compiled into the
       generated `AlarmRules` FBD program on demand. */
   alarms?: AlarmRule[];
@@ -47,6 +52,10 @@ export function loadProject(): PlcProject {
         curves: parsed.curves && typeof parsed.curves === 'object' ? parsed.curves : {},
         tunes: parsed.tunes && typeof parsed.tunes === 'object' ? parsed.tunes : {},
         deployMap: typeof parsed.deployMap === 'string' ? parsed.deployMap : undefined,
+        fileMap:
+          parsed.fileMap && typeof parsed.fileMap === 'object'
+            ? (parsed.fileMap as Record<string, string>)
+            : undefined,
         alarms: Array.isArray(parsed.alarms) ? parsed.alarms : undefined,
       };
     }
@@ -81,6 +90,10 @@ export function plcProjectFromJson(parsed: unknown): PlcProject | undefined {
         curves: u.curves && typeof u.curves === 'object' ? (u.curves as never) : undefined,
         tunes: u.tunes && typeof u.tunes === 'object' ? (u.tunes as never) : undefined,
         deployMap: typeof u.deployMap === 'string' ? u.deployMap : undefined,
+        fileMap:
+          u.fileMap && typeof u.fileMap === 'object'
+            ? (u.fileMap as Record<string, string>)
+            : undefined,
         alarms: Array.isArray(u.alarms) ? (u.alarms as never) : undefined,
       };
     }

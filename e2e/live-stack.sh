@@ -16,7 +16,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
-TPLC_ROOT=${TPLC_ROOT:-$ROOT/../..}
+TPLC_ROOT=${TPLC_ROOT:-$ROOT/..}
 PORT=${LIVE_PORT:-8090}
 IMG=/tplc_pw_live_$$
 W=$(mktemp -d /tmp/tplc-live-stack.XXXXXX)
@@ -112,9 +112,11 @@ for _ in $(seq 100); do
     sleep 0.1
 done
 
-"$TPLC" serve --port "$PORT" --ctl "$W/ctl.sock" --tplcc "$TPLCC" \
+# serve from the scratch workdir: cwd project discovery must NOT find
+# the repo's own .tplc/ (its manifest.ui would hydrate into every test)
+(cd "$W" && exec "$TPLC" serve --port "$PORT" --ctl "$W/ctl.sock" --tplcc "$TPLCC" \
     --tplccd "" --tplc-io "127.0.0.1:$IO_PORT" $LIBDIRS \
-    >"$W/serve.log" 2>&1 &
+    >"$W/serve.log" 2>&1) &
 SRV_PID=$!
 for _ in $(seq 100); do
     curl -sf -m 1 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break

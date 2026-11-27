@@ -90,6 +90,7 @@ export class LdCanvas extends LitElement {
     values: { attribute: false },
     tool: { state: true },
     selIds: { state: true },
+    editingBlock: { state: true },
     selWire: { state: true },
     marquee: { state: true },
     pending: { state: true },
@@ -102,6 +103,8 @@ export class LdCanvas extends LitElement {
   declare values?: Map<string, unknown>;
   declare tool: Tool;
   declare selIds: Set<number>;
+  /** inline name edit in progress — foreignObject input over the label. */
+  declare editingBlock?: number;
   declare selWire?: number;
   declare marquee?: Marquee;
   declare pending?: PendingWire;
@@ -137,6 +140,20 @@ export class LdCanvas extends LitElement {
   createRenderRoot(): this {
     return this;
   }
+
+  override updated(): void {
+    if (this.editingBlock && this.editingBlock !== this._renFocused) {
+      this._renFocused = this.editingBlock;
+      void this.updateComplete.then(() => {
+        const inp = this.renderRoot.querySelector<HTMLInputElement>('.fbd-noteedit-in');
+        inp?.focus();
+        inp?.select();
+      });
+    }
+    if (!this.editingBlock) this._renFocused = undefined;
+  }
+
+  private _renFocused?: number;
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -533,13 +550,38 @@ export class LdCanvas extends LitElement {
   }
 
   private renameBlock(b: Block): void {
-    const cur = b.name ?? '';
-    const v = window.prompt('variable name', cur);
-    if (v === null) return;
+    this.editingBlock = b.id;
+    this.requestUpdate();
+  }
+
+  private commitRename(id: number, value: string): void {
+    if (this.editingBlock !== id) return;
+    this.editingBlock = undefined;
     this.mutate((n) => {
-      const blk = n.blocks.find((x) => x.id === b.id);
-      if (blk) blk.name = v.trim() || undefined;
+      const blk = n.blocks.find((x) => x.id === id);
+      if (blk) blk.name = value.trim() || undefined;
     });
+  }
+
+  private cancelRename(): void {
+    this.editingBlock = undefined;
+    this.requestUpdate();
+  }
+
+  /** inline editor rendered over the symbol label while editingBlock. */
+  private renameSvg(b: Block, cx: number, y: number): TemplateResult {
+    return html`<foreignObject x=${cx - 60} y=${y - 26} width="120" height="18">
+      <input class="fbd-noteedit-in" .value=${b.name ?? ''}
+        placeholder="variable name…"
+        @keydown=${(e: KeyboardEvent) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') this.commitRename(b.id, (e.target as HTMLInputElement).value);
+          else if (e.key === 'Escape') this.cancelRename();
+        }}
+        @blur=${(e: FocusEvent) => this.commitRename(b.id, (e.target as HTMLInputElement).value)}
+        @pointerdown=${(e: PointerEvent) => e.stopPropagation()}
+        @dblclick=${(e: MouseEvent) => e.stopPropagation()} />
+    </foreignObject>`;
   }
 
   // ---- wire tool ---------------------------------------------------------
@@ -1027,7 +1069,9 @@ export class LdCanvas extends LitElement {
           ? html`<line x1=${x + 14} y1=${cy + 12} x2=${x + SYM_W - 14} y2=${cy - 12}
               stroke=${stroke} />`
           : nothing}
-        <text x=${cx} y=${y - 4} text-anchor="middle" class="ld-lbl">${label}</text>
+        ${this.editingBlock === b.id
+          ? this.renameSvg(b, cx, y)
+          : html`<text x=${cx} y=${y - 4} text-anchor="middle" class="ld-lbl">${label}</text>`}
         ${liveText}
       </g>`;
     }
@@ -1039,7 +1083,9 @@ export class LdCanvas extends LitElement {
         <line x1=${x} y1=${cy} x2=${x + 20} y2=${cy} stroke=${stroke} />
         <circle cx=${cx} cy=${cy} r=${SYM_H / 2 - 8} fill="none" stroke=${stroke} />
         <line x1=${x + SYM_W - 20} y1=${cy} x2=${x + SYM_W} y2=${cy} stroke=${stroke} />
-        <text x=${cx} y=${y - 4} text-anchor="middle" class="ld-lbl">${label}</text>
+        ${this.editingBlock === b.id
+          ? this.renameSvg(b, cx, y)
+          : html`<text x=${cx} y=${y - 4} text-anchor="middle" class="ld-lbl">${label}</text>`}
         ${liveText}
       </g>`;
     }
@@ -1050,9 +1096,11 @@ export class LdCanvas extends LitElement {
         @dblclick=${() => this.renameBlock(b)}>
       <rect x=${x} y=${y} width=${SYM_W} height=${SYM_H} fill="none"
         stroke=${stroke} rx="3" />
-      <text x=${cx} y=${cy + 4} text-anchor="middle" class="ld-lbl">
-        ${label}
-      </text>
+      ${this.editingBlock === b.id
+        ? this.renameSvg(b, cx, y)
+        : html`<text x=${cx} y=${cy + 4} text-anchor="middle" class="ld-lbl">
+            ${label}
+          </text>`}
       ${liveText}
     </g>`;
   }

@@ -43,7 +43,11 @@ export class PlcWs {
   private eventCbs = new Set<(e: CtlEvent) => void>();
   private closeCbs = new Set<() => void>();
 
-  constructor(public base = localStorage.getItem('tether.plc.ctlUrl') ?? 'http://127.0.0.1:8089') {}
+  /* default: the service this page was loaded from — `tplc serve`
+     (or `tplc dev`) hosts both the WebUI and /ws on one origin, so
+     same-origin "just works" on any port. `tether.plc.ctlUrl` in
+     localStorage remains the explicit override (Configure → Target). */
+  constructor(public base = localStorage.getItem('tether.plc.ctlUrl') ?? location.origin) {}
 
   private wsUrl(): string {
     const u = new URL(this.base, location.origin);

@@ -8,6 +8,7 @@ import {
   ensureConnected,
   freshPlcProject,
   newPou,
+  openBlockLibrary,
   openPou,
   openFreshIde,
   openPlcIde,
@@ -47,8 +48,9 @@ test.describe('TetherPLC IDE', () => {
     await newPou(page, 'program');
     await edKind(page, 'FBD');
 
-    // blocks meta-op → palette groups per library file (TC2/TC3/tempctrl)
-    const groups = page.locator('fbd-canvas .fbd-pgroup-name');
+    // blocks meta-op → library groups per library file (TC2/TC3/tempctrl)
+    await openBlockLibrary(page);
+    const groups = page.locator('fbd-canvas .fbd-lib-gname');
     await expect(groups.filter({ hasText: 'TC2' }).first()).toBeVisible({ timeout: 30_000 });
     await expect(groups.filter({ hasText: 'TC3' }).first()).toBeVisible();
     await expect(groups.filter({ hasText: 'TEMPCTRL' }).first()).toBeVisible();
@@ -113,7 +115,9 @@ test.describe('TetherPLC IDE', () => {
 
     // ADD produces a numeric value; TON.IN is BOOL — REAL→BOOL is not
     // convertible, so the canvas must flag the wire/pin live.
+    await openBlockLibrary(page);
     await paletteItem(page, 'ADD').first().click();
+    await openBlockLibrary(page);
     await paletteItem(page, 'TON').first().click();
     await expect(page.locator('fbd-canvas .fbd-block')).toHaveCount(2);
 
@@ -128,17 +132,16 @@ test.describe('TetherPLC IDE', () => {
     });
   });
 
-  test('device wizard creates a mixed EK1110 DI+DO terminal', async ({ page }) => {
+  test('one-click terminal item creates a mixed EK1110 DI+DO device', async ({ page }) => {
     await openFreshIde(page);
     await newPou(page, 'program');
     await edKind(page, 'FBD');
     await page.waitForSelector('fbd-canvas svg');
 
+    await openBlockLibrary(page);
     await paletteItem(page, 'EK1110').click();
-    const dlg = page.locator('.fbd-devdlg');
-    await expect(dlg).toBeVisible();
-    await expect(dlg).toContainText('4× DO');
-    await dlg.locator('button', { hasText: 'Add' }).click();
+    // one-click: no wizard — the device block lands directly
+    await expect(page.locator('fbd-canvas .fbd-devdlg-box')).toHaveCount(0);
 
     const dev = block(page, 'EK1110');
     await expect(dev).toHaveCount(1);
@@ -185,9 +188,9 @@ test.describe('TetherPLC IDE', () => {
     await expect(diag).toBeVisible({ timeout: 30_000 });
     await expect(diag).toContainText('POU1.st');
 
-    // clicking the diagnostic jumps to the ST pane
+    // clicking the diagnostic jumps to the ST editor kind
     await diag.click();
-    await expect(page.locator('.plc-nav-btn.active')).toHaveText('ST');
+    await expect(page.locator('.plc-edkind .chip-btn.active')).toHaveText('ST');
     await expect(page.locator('st-editor .cm-content')).toBeVisible();
   });
 
@@ -198,7 +201,8 @@ test.describe('TetherPLC IDE', () => {
     await page.waitForSelector('fbd-canvas svg');
 
     // place FB_AtcPid from the tempctrl catalog group
-    await page.locator('fbd-canvas .fbd-palette-q').fill('AtcPid');
+    await openBlockLibrary(page);
+    await page.locator('fbd-canvas .fbd-lib-q').fill('AtcPid');
     const item = paletteItem(page, 'FB_AtcPid').first();
     await expect(item).toBeVisible({ timeout: 10_000 });
     await item.click();

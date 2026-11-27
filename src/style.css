@@ -54,6 +54,24 @@
   --plot-margin: #e8eef5;
   --plot-grid-minor: #e2e8f0;
   --plot-grid-major: #cbd5e1;
+
+  /* Solid dialogs (block library, device wizard, …) */
+  --panel-bg: #f4f8fc;
+  --glass-bg: rgba(255, 255, 255, 0.88);
+  --panel: #ffffff;
+  --bg-1: #eef3f8;
+  --surface: #ffffff;
+  --surface-2: #e8eef5;
+  --fg: #1a2a3a;
+  --fg-dim: #5a7088;
+  --text-faint: #8ca4b8;
+  --line: rgba(120, 160, 200, 0.25);
+  --border: rgba(120, 160, 200, 0.25);
+  --radius: 8px;
+  --muted: #5a7088;
+  --dim: #8ca4b8;
+  --mono: 'SF Mono', 'Cascadia Mono', Consolas, monospace;
+  --font-mono: 'SF Mono', 'Cascadia Mono', Consolas, monospace;
 }
 
 [data-theme='dark'] {
@@ -91,6 +109,24 @@
   --plot-margin: #07101c;
   --plot-grid-minor: #162636;
   --plot-grid-major: #253b52;
+
+  /* Solid dialogs (block library, device wizard, …) */
+  --panel-bg: #1c1f26;
+  --glass-bg: #14161c;
+  --panel: #1a1d24;
+  --bg-1: #101418;
+  --surface: #1e1e1e;
+  --surface-2: #22303c;
+  --fg: #d6dbe0;
+  --fg-dim: #8b949e;
+  --text-faint: #6b7684;
+  --line: #2a3038;
+  --border: #345;
+  --radius: 8px;
+  --muted: #888;
+  --dim: #5a6470;
+  --mono: 'SF Mono', 'Cascadia Mono', Consolas, monospace;
+  --font-mono: 'SF Mono', 'Cascadia Mono', Consolas, monospace;
 }
 
 /* ===========================================================================

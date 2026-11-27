@@ -59,6 +59,7 @@ import {
   parseBusTopology,
   projectIoBindingsEx,
   stIoBindings,
+  typeSize,
   validateDeployMapText,
   TERMINALS,
   type BusSlave,
@@ -78,7 +79,7 @@ import {
   stVarSections,
 } from './stnav';
 import type { DefTarget, StWorld, Usage } from './stnav';
-import type { PaletteItem } from './palette';
+import { ENTITY_LIB_RE, type PaletteItem } from './palette';
 import { ALARM_OPS, buildAlarmPou, defaultRule, ruleStem, type AlarmRule } from './alarms';
 import { Block, FbdProject, IfaceKind, IfaceVar, Pou, Task, TaskTrigger, nextNodeId } from './model';
 import { entryWritable, writeScalar } from './mon';
@@ -86,6 +87,7 @@ import {
   codecFromSchema,
   codecsForSize,
   defaultCodec,
+  IEC_SCALARS,
   hex,
   odDecode,
   odEncode,
@@ -279,6 +281,15 @@ function safeDecode(c: ScalarCodec, b: Uint8Array): string {
   } catch {
     return '—';
   }
+}
+
+/** duration in ns → compact unit (exec-time stats live in the
+    ns..low-ms range; HH:MM:SS formatting would be noise here). */
+function fmtDur(ns: bigint): string {
+  const n = Number(ns);
+  if (n >= 1e6) return `${(n / 1e6).toFixed(2)} ms`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)} µs`;
+  return `${n} ns`;
 }
 
 /** inline SVG sparkline for a numeric history sample. */
@@ -543,6 +554,8 @@ export class TetherPlcIde extends LitElement {
     traceLines: { state: true },
     tplPicker: { state: true },
     historyOpen: { state: true },
+    inputDlg: { state: true },
+    confirmDlg: { state: true },
   };
 
   declare pane: Pane;
@@ -574,6 +587,9 @@ export class TetherPlcIde extends LitElement {
   /** memoized palette groups for catalogLibs. */
   private catGroups: ReturnType<typeof catalogGroups> = [];
   declare compiling: boolean;
+  /** persistent last-compile result — the 3 s flash() toast was too
+      easy to miss; this chip stays until the next check/build */
+  declare compileStatus?: { ok: boolean; errors: number; at: number };
   declare dbg?: DbgState;
   declare dbgSym?: DbgSym;
   declare dbgHex?: string;
@@ -584,6 +600,15 @@ export class TetherPlcIde extends LitElement {
   /** project-template picker overlay (auto-opened on fresh projects). */
   declare tplPicker: boolean;
   declare historyOpen: boolean;
+  /** modal single-line input — replaces window.prompt so renames stay
+      inside the IDE's visual language (and are testable). */
+  declare inputDlg?: { title: string; value: string; hint?: string };
+  private inputDlgResolve?: (v: string | null) => void;
+  private _inputDlgFocused = false;
+  private _confirmDlgFocused = false;
+  /** modal confirm — replaces the native confirm() for destructive ops. */
+  declare confirmDlg?: { title: string; body: string; okLabel: string };
+  private confirmDlgResolve?: (v: boolean) => void;
   private traceFrames: DbgTraceFrame[] = [];
   private traceFrameLen = 0;
   declare watches?: DbgWatchEntry[];
@@ -625,6 +650,10 @@ export class TetherPlcIde extends LitElement {
   private brkVal = '';
   private brkExpr = '';
   private brkKind = '0';
+  /* client-side force expiry — the ctl ABI has no TTL, so the IDE
+     records when IT set each force and auto-clears on refresh */
+  private forceExpiry = new Map<number, number>();
+  private dbgForceTtl = '0'; // minutes; '0' = until force-clear
   private traceChs: { name: string; off: bigint; len: number }[] = [];
   private watchExprInput = '';
   private watchExprs: string[] = [];
@@ -685,6 +714,7 @@ export class TetherPlcIde extends LitElement {
   private odWriteHex: Record<string, string> = {};
   private evOff?: () => void;
   private evTimer?: number;
+  private wsOff?: () => void;
 
   private project: PlcProject = loadProject();
   /* backend project persistence: remote doc wins once per session
@@ -741,8 +771,23 @@ export class TetherPlcIde extends LitElement {
     }
   }
 
-  /** Apply a starter template — replaces the whole project document. */
-  private applyTemplate(t: ProjectTemplate): void {
+  /** Apply a starter template — replaces the whole project document.
+      Confirms first when the current project has real content; the
+      empty-project first-run picker applies straight away. */
+  private async applyTemplate(t: ProjectTemplate): Promise<void> {
+    const hasContent =
+      this.project.fbd.pous.length > 0 ||
+      Object.values(this.project.stSources).some((s) => s.trim());
+    if (
+      hasContent &&
+      !(await this.confirmModal(
+        `Load template "${t.name}"?`,
+        `This replaces the current project (${this.project.fbd.pous.length} POU(s)). ` +
+          `A snapshot is auto-saved — History restores it.`,
+        'load template',
+      ))
+    )
+      return;
     this.project = instantiateTemplate(t);
     this.project.stSources = {};
     this.selPou = this.project.fbd.pous[0]?.id ?? '';
@@ -758,6 +803,118 @@ export class TetherPlcIde extends LitElement {
     sessionStorage.setItem(TPL_PICKER_SESSION_KEY, '1');
     if (forever) localStorage.setItem(TPL_PICKER_FOREVER_KEY, '1');
     this.requestUpdate();
+  }
+
+  /** modal confirm — promise resolves true on ok, false otherwise. */
+  private confirmModal(title: string, body: string, okLabel = 'ok'): Promise<boolean> {
+    this.closeConfirmDlg(false);
+    return new Promise((resolve) => {
+      this.confirmDlgResolve = resolve;
+      this.confirmDlg = { title, body, okLabel };
+    });
+  }
+
+  private closeConfirmDlg(v: boolean): void {
+    this.confirmDlg = undefined;
+    const r = this.confirmDlgResolve;
+    this.confirmDlgResolve = undefined;
+    r?.(v);
+  }
+
+  private confirmDialog(): unknown {
+    const d = this.confirmDlg;
+    if (!d) return nothing;
+    return html`
+      <div
+        class="plc-tpl-overlay"
+        @click=${(e: Event) => {
+          if (e.target === e.currentTarget) this.closeConfirmDlg(false);
+        }}
+      >
+        <div
+          class="plc-tpl-dialog plc-confirmdlg"
+          style="max-width:26rem"
+          tabindex="-1"
+          @keydown=${(e: KeyboardEvent) => {
+            if (e.key === 'Enter') this.closeConfirmDlg(true);
+            else if (e.key === 'Escape') this.closeConfirmDlg(false);
+          }}
+        >
+          <div class="plc-tpl-title">${d.title}</div>
+          <div class="plc-confirmdlg-body">${d.body}</div>
+          <div class="plc-tpl-foot">
+            <button
+              class="chip-btn plc-confirm-ok"
+              title="confirm (Enter)"
+              @click=${() => this.closeConfirmDlg(true)}
+            >
+              ${d.okLabel}
+            </button>
+            <button class="chip-btn" title="cancel (Esc)" @click=${() => this.closeConfirmDlg(false)}>
+              cancel
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  /** modal input prompt — promise resolves with the text or null on
+      cancel, mirroring window.prompt's contract. */
+  private promptInput(title: string, value: string, hint?: string): Promise<string | null> {
+    /* a second prompt while one is open cancels the first — matches
+       window.prompt's one-at-a-time semantics */
+    this.closeInputDlg(false);
+    return new Promise((resolve) => {
+      this.inputDlgResolve = resolve;
+      this.inputDlg = { title, value, hint };
+    });
+  }
+
+  private closeInputDlg(commit: boolean): void {
+    const v = commit ? (this.inputDlg?.value ?? '') : null;
+    this.inputDlg = undefined;
+    const r = this.inputDlgResolve;
+    this.inputDlgResolve = undefined;
+    r?.(v);
+  }
+
+  private inputDialog(): unknown {
+    const d = this.inputDlg;
+    if (!d) return nothing;
+    return html`
+      <div
+        class="plc-tpl-overlay"
+        @click=${(e: Event) => {
+          if (e.target === e.currentTarget) this.closeInputDlg(false);
+        }}
+      >
+        <div class="plc-tpl-dialog plc-inputdlg" style="max-width:22rem">
+          <div class="plc-tpl-title">${d.title}</div>
+          ${d.hint ? html`<div class="plc-tpl-sub">${d.hint}</div>` : nothing}
+          <input
+            class="plc-inputdlg-in"
+            .value=${d.value}
+            @input=${(e: InputEvent) => {
+              d.value = (e.target as HTMLInputElement).value;
+            }}
+            @keydown=${(e: KeyboardEvent) => {
+              e.stopPropagation();
+              if (e.key === 'Enter') this.closeInputDlg(true);
+              else if (e.key === 'Escape') this.closeInputDlg(false);
+            }}
+          />
+          <div class="plc-tpl-foot">
+            <button class="chip-btn" title="confirm (Enter)" @click=${() => this.closeInputDlg(true)}>
+              ok
+            </button>
+            <button class="chip-btn" title="cancel (Esc)" @click=${() => this.closeInputDlg(false)}>
+              cancel
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   private historyDialog(): unknown {
@@ -859,7 +1016,7 @@ export class TetherPlcIde extends LitElement {
                 <button
                   class="plc-tpl-card"
                   title=${`create the project from the "${t.name}" template`}
-                  @click=${() => this.applyTemplate(t)}
+                  @click=${() => void this.applyTemplate(t)}
                 >
                   <span class="plc-tpl-name">${t.name}</span>
                   <span class="plc-tpl-desc">${t.desc}</span>
@@ -940,6 +1097,13 @@ export class TetherPlcIde extends LitElement {
     this.bindingRelease = undefined;
     this.evOff?.();
     this.evOff = undefined;
+    this.wsOff?.();
+    this.wsOff = undefined;
+    if (this.fileSyncTimer !== undefined) {
+      clearTimeout(this.fileSyncTimer);
+      this.fileSyncTimer = undefined;
+    }
+    void this.flushFileSync();
     if (this.evTimer !== undefined) clearTimeout(this.evTimer);
     if (this.trendTimer !== undefined) {
       clearInterval(this.trendTimer);
@@ -985,6 +1149,7 @@ export class TetherPlcIde extends LitElement {
     }
     if (changed.has('pane')) this.flushStEditors();
   }
+
 
   private syncHub(): void {
     this.unsubs.forEach((u) => u());
@@ -1135,7 +1300,7 @@ export class TetherPlcIde extends LitElement {
     if (d.action === 'goto' && d.target) void this.stGoto(d.target, pou);
     else if (d.action === 'usages') this.usagesPanel = { name: d.name ?? '', list: d.usages ?? [] };
     else if (d.action === 'rename' && d.name !== undefined && d.from !== undefined)
-      this.stRename(d.name, pou, d.from);
+      void this.stRename(d.name, pou, d.from);
   }
 
   /** open `pouName`'s ST source (fbd POU or attached lib file) at `off`. */
@@ -1234,11 +1399,11 @@ export class TetherPlcIde extends LitElement {
       var/member renames are scoped to the declaring POU's source +
       `inst.member` accesses (named-arg call sites are flagged by the
       compiler if they go stale). */
-  private stRename(name: string, pou: Pou, at: number): void {
+  private async stRename(name: string, pou: Pou, at: number): Promise<void> {
     const world = this.stNavWorld();
     const src = this.project.stSources[pou.name] ?? '';
     const t = findDefinition(world, pou.name, src, at);
-    const nw = window.prompt(`Rename '${name}' to:`, name);
+    const nw = await this.promptInput(`Rename '${name}' to:`, name, 'identifiers: letters, digits, underscore');
     if (!nw || nw === name || !/^[A-Za-z_]\w*$/.test(nw)) return;
 
     if (t?.kind === 'pou') {
@@ -1452,6 +1617,15 @@ export class TetherPlcIde extends LitElement {
             ${this.compiling ? 'checking…' : 'check'}
           </button>
           ${this.status ? html`<span class="plc-status">${this.status}</span>` : nothing}
+          ${
+            this.compileStatus
+              ? html`<span
+                  class="plc-ckstat ${this.compileStatus.ok ? 'plc-ok' : 'fbd-warn'}"
+                  title="last compile-check result — persists until the next check or build"
+                  >check ${this.compileStatus.ok ? '✓' : `✗ ${this.compileStatus.errors} error(s)`} · ${new Date(this.compileStatus.at).toLocaleTimeString()}</span
+                >`
+              : nothing
+          }
         </div>
         ${this.activity === 'debug' ? this.runHeader() : nothing}
         ${
@@ -1482,6 +1656,8 @@ export class TetherPlcIde extends LitElement {
         }
         ${this.dock()} ${this.tplPicker ? this.templatePicker() : nothing}
         ${this.historyOpen ? this.historyDialog() : nothing}
+        ${this.inputDlg ? this.inputDialog() : nothing}
+        ${this.confirmDlg ? this.confirmDialog() : nothing}
         ${this.projPickerOpen ? this.projectPicker() : nothing}
       </div>
     `;
@@ -1544,6 +1720,7 @@ export class TetherPlcIde extends LitElement {
   private workbench(): TemplateResult {
     const tab = this.tabs.find((t) => t.key === this.activeTab);
     return html`
+      ${this.ctlOk === false ? this.backendBanner() : nothing}
       <div class="plc-workbench">
         <aside class="plc-side tile-scroll">${this.explorerTree()}</aside>
         <div class="plc-editor">
@@ -1782,6 +1959,22 @@ export class TetherPlcIde extends LitElement {
   protected updated(): void {
     if (this.pane === 'st') this.applyEditorDiags();
     this.mountSectionTiles();
+    if (this.inputDlg && !this._inputDlgFocused) {
+      this._inputDlgFocused = true;
+      void this.updateComplete.then(() => {
+        const inp = this.renderRoot.querySelector<HTMLInputElement>('.plc-inputdlg-in');
+        inp?.focus();
+        inp?.select();
+      });
+    }
+    if (!this.inputDlg) this._inputDlgFocused = false;
+    if (this.confirmDlg && !this._confirmDlgFocused) {
+      this._confirmDlgFocused = true;
+      void this.updateComplete.then(() =>
+        this.renderRoot.querySelector<HTMLElement>('.plc-confirm-ok')?.focus(),
+      );
+    }
+    if (!this.confirmDlg) this._confirmDlgFocused = false;
     /* prune tabs whose document vanished (deleted POU, detached
        source, project reload) */
     const valid = new Set<string>([
@@ -1972,6 +2165,7 @@ export class TetherPlcIde extends LitElement {
       await this.ensureLibSources();
       const r = await compileProject(this.ctl, this.project);
       this.diags = r.diags;
+      this.compileStatus = { ok: r.ok, errors: r.errors, at: Date.now() };
       this.flash(r.ok ? 'check ok' : `${r.errors} error(s)`);
     } catch (e) {
       this.flash(`check failed: ${e instanceof Error ? e.message : e}`);
@@ -2462,8 +2656,14 @@ export class TetherPlcIde extends LitElement {
   /** read/write view of an attached library .st source (no fbd POU). */
   private libEditor(name: string): TemplateResult {
     const src = this.project.stSources[name] ?? '';
+    const mirror = this.project.fileMap?.[name];
     return html`
-      <h3>${name}.st <span class="plc-dim">library source</span></h3>
+      <h3>
+        ${name}.st
+        <span class="plc-dim"
+          >${mirror ? `↔ ${mirror} — edits write back to the project file` : 'library source'}</span
+        >
+      </h3>
       <st-editor
         class="plc-st-editor"
         .value=${src}
@@ -2473,6 +2673,7 @@ export class TetherPlcIde extends LitElement {
         @change=${(e: CustomEvent<string>) => {
           this.project.stSources[name] = e.detail;
           this.save();
+          if (mirror) this.queueFileSync(name);
         }}
         @st-nav=${(e: CustomEvent<StNavEvent>) => this.onStNav(e)}
       ></st-editor>
@@ -3226,6 +3427,167 @@ export class TetherPlcIde extends LitElement {
 
   /** I/O Image — live %I/%Q dump with binding labels. Values come from
       IMAGE_READ; names from the project's `at` bindings. */
+  /** resolved debug symbols for the input-sim rows, cached per binding
+      name — null means the name is not in the running symmap (the row
+      degrades to read-only). */
+  private inputSimSyms = new Map<string, DbgSym | null>();
+
+  /** resolve a binding to its debug symbol — qualified first, then the
+      bare variable name (the symmap indexes both spellings in practice). */
+  private async inputSimResolve(name: string): Promise<DbgSym | undefined> {
+    if (this.inputSimSyms.has(name)) return this.inputSimSyms.get(name) ?? undefined;
+    let sym: DbgSym | undefined;
+    const bare = name.replace(/^⚙ /, '').split('.').pop()!;
+    const qualified = name.replace(/^⚙ /, '');
+    for (const cand of qualified === bare ? [bare] : [qualified, bare]) {
+      try {
+        sym = await this.ctl.dbgResolve(cand);
+        break;
+      } catch {
+        /* try the next spelling */
+      }
+    }
+    this.inputSimSyms.set(name, sym ?? null);
+    return sym;
+  }
+
+  /** force/clear one input binding from the simulation panel. */
+  private async inputSimForce(b: ProjectBinding, text: string): Promise<void> {
+    const sym = await this.inputSimResolve(b.name);
+    if (!sym) {
+      this.flash(`${b.name}: not in the running program's symmap — deploy first?`);
+      return;
+    }
+    const size = typeSize(b.type);
+    const codec =
+      IEC_SCALARS.find((c) => c.label === (b.type ?? '').toUpperCase() && c.size === size) ??
+      defaultCodec(sym.size);
+    let bytes: Uint8Array;
+    try {
+      bytes = codec.encode(text);
+    } catch (e) {
+      this.flash(`${b.name}: ${e instanceof Error ? e.message : e}`);
+      return;
+    }
+    try {
+      await this.ctl.dbgForce(sym.offset, bytes);
+      this.flash(`${b.name} := ${text} — input forced (clear to release)`);
+    } catch (e) {
+      this.flash(`cannot force ${b.name}: ${e instanceof Error ? e.message : e}`);
+    }
+    this.forces = await this.ctl.dbgForceList().catch(() => this.forces);
+    this.requestUpdate();
+  }
+
+  private async inputSimClear(b: ProjectBinding): Promise<void> {
+    const sym = await this.inputSimResolve(b.name);
+    if (!sym || !this.forces) return;
+    const hit = this.forces.filter((f) => f.offset === sym.offset);
+    for (const f of hit) await this.ctl.dbgForceClear(f.handle).catch(() => undefined);
+    if (hit.length) this.flash(`${b.name}: force cleared`);
+    this.forces = await this.ctl.dbgForceList().catch(() => this.forces);
+    this.requestUpdate();
+  }
+
+  /** live value of a binding decoded from the polled image bytes. */
+  private inputSimLive(b: ProjectBinding): string {
+    const a = parseAt(b.at);
+    const img = a?.region === 'Q' ? this.imgOut : this.imgIn;
+    if (!a || !img) return '—';
+    if (a.width === 'X') {
+      const byte = img[a.byte];
+      if (byte === undefined) return '—';
+      return byte & (1 << (a.bit ?? 0)) ? '1' : '0';
+    }
+    const size = typeSize(b.type);
+    const bytes = img.slice(a.byte, a.byte + size);
+    if (bytes.length < size) return '—';
+    const codec =
+      IEC_SCALARS.find((c) => c.label === (b.type ?? '').toUpperCase() && c.size === size) ??
+      defaultCodec(size);
+    return safeDecode(codec, bytes);
+  }
+
+  /** Input simulation — every %I binding as a live row with one-click
+      force. This is the no-hardware test loop: toggle inputs here and
+      watch the logic react on the canvas/watch pane. */
+  private inputSimCard(): TemplateResult | typeof nothing {
+    const binds = projectIoBindingsEx(this.project).filter((b) => b.at.startsWith('%I'));
+    if (!binds.length) return nothing;
+    /* resolve once per binding in the background — the map gains a key
+       (or null) after the first attempt, so this cannot loop */
+    if (this.ctlOk !== false)
+      for (const b of binds)
+        if (!this.inputSimSyms.has(b.name))
+          void this.inputSimResolve(b.name).then(() => this.requestUpdate());
+    const forcedOffs = new Set((this.forces ?? []).map((f) => f.offset));
+    const row = (b: ProjectBinding) => {
+      const sym = this.inputSimSyms.get(b.name);
+      const forced = sym ? forcedOffs.has(sym.offset) : false;
+      const isBool = (b.type ?? '').toUpperCase() === 'BOOL' || b.at.startsWith('%IX');
+      const live = this.inputSimLive(b);
+      return html`<tr class=${forced ? 'plc-row-warn' : nothing}>
+        <td>${b.name}</td>
+        <td class="plc-dim">${b.at}</td>
+        <td class="plc-dim">${b.type ?? ''}</td>
+        <td class=${live === '1' ? 'plc-inpsim-on' : 'plc-dim'}>${live}</td>
+        <td>
+          ${isBool
+            ? html`<button
+                class="chip-btn plc-inpsim-tgl ${live === '1' ? 'on' : ''}"
+                title=${forced
+                  ? 'forced — click again to flip the forced value'
+                  : 'force this input — click toggles the forced value'}
+                @click=${() => void this.inputSimForce(b, live === '1' ? 'FALSE' : 'TRUE')}
+              >
+                ${live === '1' ? '1' : '0'}
+              </button>`
+            : html`<input
+                  class="fbd-in plc-inpsim-val"
+                  placeholder="value"
+                  @keydown=${(e: KeyboardEvent) => {
+                    if (e.key === 'Enter')
+                      void this.inputSimForce(b, (e.target as HTMLInputElement).value);
+                  }}
+                />
+              <button
+                class="chip-btn"
+                title="force the typed value"
+                @click=${(e: Event) => {
+                  const inp = (e.target as HTMLElement).parentElement?.querySelector('input');
+                  if (inp) void this.inputSimForce(b, (inp as HTMLInputElement).value);
+                }}
+              >
+                force
+              </button>`}
+          ${forced
+            ? html`<button
+                class="chip-btn"
+                title="clear the force — input follows the channel again"
+                @click=${() => void this.inputSimClear(b)}
+              >
+                clear
+              </button>`
+            : nothing}
+          ${sym === null
+            ? html`<span class="plc-dim" title="the running program has no such symbol — deploy the project first">not deployed</span>`
+            : nothing}
+        </td>
+      </tr>`;
+    };
+    return html`
+      <h4>
+        simulate inputs
+        <span class="plc-dim">force %I values — no hardware needed; clears on force-clear</span>
+      </h4>
+      <table class="plc-table plc-inpsim">
+        <tbody>
+          ${binds.map(row)}
+        </tbody>
+      </table>
+    `;
+  }
+
   private ioImageSection(): TemplateResult {
     const binds = projectIoBindingsEx(this.project).filter((b) => b.at.startsWith('%I') || b.at.startsWith('%Q'));
     const dump = (region: 'I' | 'Q', bytes?: Uint8Array) => {
@@ -3256,6 +3618,7 @@ export class TetherPlcIde extends LitElement {
           <span class="plc-dim">live %I/%Q process-image bytes (IMAGE_READ, 700ms)</span>
         </h3>
         ${this.ctlOk === false ? this.ctlOfflineNote() : nothing}
+        ${this.inputSimCard()}
         <h4>%I <span class="plc-dim">inputs · ${this.mapRows?.inSize ?? 64} B</span></h4>
         ${dump('I', this.imgIn)}
         <h4>%Q <span class="plc-dim">outputs · ${this.mapRows?.outSize ?? 64} B</span></h4>
@@ -3531,6 +3894,33 @@ export class TetherPlcIde extends LitElement {
     } else if (pane === 'devices') {
       this.openTab('__devices', 'devices');
     }
+  }
+
+  /** Persistent "backend unreachable" banner for the Program activity —
+      the IDE silently degrades to browser-local without it, which read
+      as "my project vanished". Shows the probed URL and a jump to the
+      Target setting. */
+  private backendBanner(): TemplateResult {
+    return html`<div class="plc-offbanner">
+      <span class="fbd-warn">● backend unreachable</span>
+      <code>${this.ctl.url}</code>
+      <span class="plc-dim">— deploy/check/library features need 'tplc serve'; the project stays browser-local until it answers.</span>
+      <span class="spacer"></span>
+      <button
+        class="chip-btn"
+        title="re-probe the backend"
+        @click=${this.refreshCtl}
+      >
+        retry
+      </button>
+      <button
+        class="chip-btn"
+        title="open Configure → Target to point at a different backend"
+        @click=${() => this.gotoActivity('configure', 'target')}
+      >
+        Configure → Target
+      </button>
+    </div>`;
   }
 
   /** Shared "no live target" note with a jump to Debug → Run. */
@@ -4313,7 +4703,7 @@ export class TetherPlcIde extends LitElement {
 
   /** Libraries that model external entities/devices rather than pure
       control logic — listed in the FBD workbench Devices panel. */
-  private static ENTITY_LIBS = /^(homeassistant|mqtt|iolink|canopen|profinet|modbus|knx|opcua|bacnet|s7|ethercat|io-link)/i;
+  private static ENTITY_LIBS = ENTITY_LIB_RE;
 
   /** The Devices document (workbench tab + rail entry): everything that
       can become a block — the live EtherCAT bus, service entities
@@ -4848,6 +5238,24 @@ export class TetherPlcIde extends LitElement {
     return html`
       <div class="tile-scroll">
         <h3>Run <span class="plc-dim">program + task detail</span></h3>
+        <div class="plc-ctlbar">
+          <span class="plc-dim">backend</span>
+          <code>${this.ctl.url}</code>
+          ${
+            this.ctlOk === undefined
+              ? nothing
+              : html`<span class="${this.ctlOk ? 'plc-ok' : 'fbd-warn'}"
+                  >${this.ctlOk ? 'connected' : 'unreachable'}</span
+                >`
+          }
+          <button
+            class="chip-btn"
+            title="re-probe the backend and refresh program/task state"
+            @click=${this.refreshCtl}
+          >
+            refresh
+          </button>
+        </div>
         ${this.ctlOk === false ? this.ctlOfflineNote() : nothing}
         ${this.ctlErr ? html`<p class="fbd-warn">${this.ctlErr}</p>` : nothing}
         ${this.prog ? this.progTable(this.prog) : nothing} ${this.shadowCard()}
@@ -4878,7 +5286,13 @@ export class TetherPlcIde extends LitElement {
   /* ---------------- project pane ---------------- */
 
   private projInfoLoaded = false;
+  private projInfoProbed = false;
   private projEdit: Record<string, string> = {};
+  /* project-file mirroring: stSources stems that back a real project
+     file (fileMap) write edits back via project_file_put, debounced */
+  private fileDirty = new Set<string>();
+  private fileSyncTimer?: number;
+  private filePreview?: { path: string; content: string };
 
   private async refreshProjectPane(): Promise<void> {
     this.projBusy = true;
@@ -4914,6 +5328,54 @@ export class TetherPlcIde extends LitElement {
       this.projBusy = false;
       this.publishPlcState();
       this.requestUpdate();
+    }
+  }
+
+  /** Open a project file from the Project pane. `.st` sources mirror
+      into stSources as a file-backed lib tab (edits write back via
+      project_file_put); other text files preview inline. */
+  private async openProjectFile(path: string): Promise<void> {
+    const f = await pa.projectFileGet(this.ctl, path);
+    if (!f) {
+      this.flash(`cannot read ${path} — is a project open on the backend?`);
+      return;
+    }
+    if (!/\.st$/i.test(path)) {
+      this.filePreview = { path, content: f.content };
+      this.requestUpdate();
+      return;
+    }
+    const base = (path.split('/').pop() ?? path).replace(/\.st$/i, '');
+    const sanitize = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, '_') || 'src';
+    let stem = sanitize(base);
+    for (let n = 2; this.project.stSources[stem] !== undefined && this.project.fileMap?.[stem] !== path; n++)
+      stem = `${sanitize(base)}_${n}`;
+    /* only (re)import when the stem isn't already this file's mirror —
+       re-clicking an open file must not clobber in-flight edits */
+    if (this.project.stSources[stem] === undefined || this.project.fileMap?.[stem] !== path) {
+      this.project.stSources[stem] = f.content;
+      (this.project.fileMap ??= {})[stem] = path;
+      this.save();
+    }
+    this.openTab(stem, 'lib');
+  }
+
+  private queueFileSync(key: string): void {
+    this.fileDirty.add(key);
+    if (this.fileSyncTimer !== undefined) clearTimeout(this.fileSyncTimer);
+    this.fileSyncTimer = window.setTimeout(() => void this.flushFileSync(), 800);
+  }
+
+  /** push dirty file-backed stSources back to their project paths. */
+  private async flushFileSync(): Promise<void> {
+    this.fileSyncTimer = undefined;
+    const keys = [...this.fileDirty];
+    this.fileDirty.clear();
+    for (const k of keys) {
+      const path = this.project.fileMap?.[k];
+      const src = this.project.stSources[k];
+      if (path && src !== undefined)
+        await pa.projectFilePut(this.ctl, path, src).catch(() => {});
     }
   }
 
@@ -5226,6 +5688,13 @@ export class TetherPlcIde extends LitElement {
                         <code>${f.path}</code> <span class="plc-dim">${f.size} B</span>
                         <button
                           class="chip-btn"
+                          title="open this file — .st sources become editable project sources; others preview"
+                          @click=${() => void this.openProjectFile(f.path)}
+                        >
+                          open
+                        </button>
+                        <button
+                          class="chip-btn"
                           title="show the git diff for this file"
                           @click=${() =>
                           void pa.gitDiff(this.ctl, f.path).then((d) => {
@@ -5238,6 +5707,12 @@ export class TetherPlcIde extends LitElement {
                       </div>`,
                   )}
                 </div>
+                ${
+                  this.filePreview
+                    ? html`<h4>${this.filePreview.path}</h4>
+                        <pre class="plc-diff">${this.filePreview.content}</pre>`
+                    : nothing
+                }
 
                 <h4>Git ${info.git ? html`<code>${this.gitBranch}</code>` : nothing}</h4>
                 ${
@@ -5323,7 +5798,8 @@ export class TetherPlcIde extends LitElement {
             <th>state</th>
             <th>period</th>
             <th>runs</th>
-            <th>late</th>
+            <th>overruns</th>
+            <th>exec avg/max</th>
             <th>faults</th>
             <th>debug</th>
           </tr>
@@ -5331,12 +5807,23 @@ export class TetherPlcIde extends LitElement {
         <tbody>
           ${p.tasks.map(
             (t, i) =>
-              html`<tr>
+              html`<tr
+                title=${`release jitter: ${t.late} late start(s)${t.lastLateNs !== undefined ? `, worst ${t.lastLateNs} ns` : ''} — scheduling noise, not deadline misses`}
+              >
                 <td>${t.name}</td>
                 <td>${['idle', 'sched', 'susp'][t.state] ?? t.state}</td>
                 <td>${Number(t.periodNs) / 1e6} ms</td>
                 <td>${t.runs}</td>
-                <td>${t.late}</td>
+                <td class=${Number(t.overruns ?? 0n) > 0n ? 'fbd-warn' : nothing}>
+                  ${t.overruns !== undefined ? t.overruns : '—'}
+                </td>
+                <td class="plc-dim">
+                  ${
+                    t.execAvgNs !== undefined
+                      ? `${fmtDur(t.execAvgNs)} / ${fmtDur(t.execMaxNs ?? 0n)}`
+                      : '—'
+                  }
+                </td>
                 <td>${t.faults}</td>
                 <td class="plc-task-dbg">
                   ${
@@ -5518,18 +6005,17 @@ export class TetherPlcIde extends LitElement {
   };
 
   /** confirm-with-summary, then adopt the shadow as the active program. */
-  private onShadowPromote(): void {
+  private async onShadowPromote(): Promise<void> {
     const sh = this.shadow;
     if (!sh?.loaded) return;
     const n = this.shadowDiffs?.length ?? 0;
     const sum =
-      `promote shadow ${sh.name ?? ''} (${sh.uuid?.slice(0, 8)}) ` +
-      `as the active program?\n\n` +
+      `shadow ${sh.name ?? ''} (${sh.uuid?.slice(0, 8)}) becomes the active program.\n\n` +
       `cycles ${sh.cycles} · missed ${sh.missed} · ` +
       `${sh.diffCount} diff${sh.diffCount === 1n ? '' : 's'} ` +
       `(${n} shown)\n\n` +
       `the shadow's live state is adopted atomically; rollback stays armed.`;
-    if (!window.confirm(sum)) return;
+    if (!(await this.confirmModal('Promote shadow program?', sum, 'promote'))) return;
     void this.ctlOp('shadow promote', async () => {
       const r = await this.ctl.shadowPromote();
       this.flash(`shadow program promoted — running epoch ${r.epoch}`);
@@ -5610,11 +6096,24 @@ export class TetherPlcIde extends LitElement {
                         />
                         <button
                           class="chip-btn plc-force-btn"
-                          title="force the symbol to the entered value until force-clear"
+                          title="force the symbol to the entered value until force-clear (or the chosen expiry)"
                           @click=${() => void this.onDbgForce()}
                         >
                           force
-                        </button>`
+                        </button>
+                        <select
+                          class="fbd-in"
+                          .value=${this.dbgForceTtl}
+                          title="force expiry — the runtime keeps forces until cleared, so the IDE auto-clears them client-side (only while this page is open)"
+                          @change=${(e: Event) =>
+                          (this.dbgForceTtl = (e.target as HTMLSelectElement).value)}
+                        >
+                          <option value="0">until cleared</option>
+                          <option value="1">1 min</option>
+                          <option value="5">5 min</option>
+                          <option value="15">15 min</option>
+                          <option value="60">1 h</option>
+                        </select>`
                     : html`<span class="plc-dim">shadow blob is read-only</span>`
                 }
                 <button
@@ -5639,9 +6138,12 @@ export class TetherPlcIde extends LitElement {
       ${
         this.forces && this.forces.length > 0
           ? html`<div class="plc-forces">
-              ${this.forces.map(
-                (f) =>
-                  html`<span class="plc-force-tag">
+              ${this.forces.map((f) => {
+                const exp = this.forceExpiry.get(f.handle);
+                return html`<span
+                    class="plc-force-tag"
+                    title=${exp !== undefined ? `auto-clears at ${new Date(exp).toLocaleTimeString()} (client-side expiry)` : 'persists until force-clear'}
+                  >
                     off ${f.offset} =
                     ${[...f.bytes].map((b) => b.toString(16).padStart(2, '0')).join('')}
                     ${
@@ -5649,20 +6151,32 @@ export class TetherPlcIde extends LitElement {
                       ? html` & ${[...f.mask].map((m) => m.toString(16).padStart(2, '0')).join('')}`
                       : nothing
                   }
+                    ${
+                      exp !== undefined
+                        ? html`<span class="plc-dim"
+                            >· exp ${new Date(exp).toLocaleTimeString()}</span
+                          >`
+                        : nothing
+                    }
                     <button
                       class="chip-btn"
                       title="clear this force"
-                      @click=${() =>
-                      this.ctlOp('force clear', () => this.ctl.dbgForceClear(f.handle))}
+                      @click=${() => {
+                        this.forceExpiry.delete(f.handle);
+                        void this.ctlOp('force clear', () => this.ctl.dbgForceClear(f.handle));
+                      }}
                     >
                       ×
                     </button>
-                  </span>`,
-              )}
+                  </span>`;
+              })}
               <button
                 class="chip-btn"
                 title="clear all active forces"
-                @click=${() => this.ctlOp('force clear', () => this.ctl.dbgForceClear())}
+                @click=${() => {
+                  this.forceExpiry.clear();
+                  void this.ctlOp('force clear', () => this.ctl.dbgForceClear());
+                }}
               >
                 clear all
               </button>
@@ -6074,7 +6588,10 @@ export class TetherPlcIde extends LitElement {
       mask = Uint8Array.from(mh.match(/../g)!.map((x) => parseInt(x, 16)));
     }
     await this.ctlOp('dbg force', async () => {
-      await this.ctl.dbgForce(s.offset, bytes, mask);
+      const handle = await this.ctl.dbgForce(s.offset, bytes, mask);
+      const mins = Number(this.dbgForceTtl);
+      if (mins > 0) this.forceExpiry.set(handle, Date.now() + mins * 60_000);
+      else this.forceExpiry.delete(handle);
       await this.onDbgRead();
     });
   }
@@ -7110,9 +7627,36 @@ export class TetherPlcIde extends LitElement {
       await this.ensureLibSources();
       const r = await compileProject(this.ctl, this.project, true);
       this.diags = r.diags;
+      this.compileStatus = { ok: r.ok, errors: r.errors, at: Date.now() };
       if (!r.ok || !r.package) {
         this.flash(r.ok ? 'build ok (no package)' : `build failed: ${r.errors} error(s)`);
         return;
+      }
+      /* device blocks with no saved deploy map = silently unbound I/O
+         — auto-generate it rather than deploy a program that can never
+         reach its endpoints. The user can review/edit in I/O Map. */
+      if (!this.project.deployMap?.trim()) {
+        const hasIo = this.project.fbd.pous.some((p) =>
+          p.networks.some((n) =>
+            n.blocks.some(
+              (b) =>
+                b.kind === 'device' &&
+                (b.endpoint || (b.pins ?? []).some((pin) => pin.at)),
+            ),
+          ),
+        );
+        if (hasIo) {
+          try {
+            const g = await generateDeployMap(this.project);
+            if (g.text.trim()) {
+              this.project.deployMap = g.text.endsWith('\n') ? g.text : `${g.text}\n`;
+              this.save();
+              this.flash('auto-generated deploy map from device blocks — review in Configure → I/O Map');
+            }
+          } catch {
+            /* map generation is best-effort — the compile already succeeded */
+          }
+        }
       }
       /* saved deploy map → DEPLOY_MAP section (0x31) via the pkgmap meta-op */
       let pkg = r.package;
@@ -7120,6 +7664,11 @@ export class TetherPlcIde extends LitElement {
         this.flash('injecting deploy map…');
         pkg = await injectDeployMap(this.ctl, pkg, this.project.deployMap);
       }
+      if (!(await this.confirmDeployRestart())) {
+        this.flash('deploy cancelled — shadow run is the state-preserving path');
+        return;
+      }
+      this.inputSimSyms.clear();
       this.flash('deploying…');
       this.deployFrac = 0;
       const uuid = await this.ctl.deploy(pkg, 0, (f) => {
@@ -7149,9 +7698,28 @@ export class TetherPlcIde extends LitElement {
     await this.ctl.progStart();
   }
 
+  /** Deploy replaces the RUNNING program and restarts it from initial
+      state — confirm first, and point at the state-preserving shadow
+      path (a package built with --change-against, uploaded via the
+      shadow card). Returns false to abort. */
+  private async confirmDeployRestart(): Promise<boolean> {
+    const st = await this.ctl.progStatus().catch(() => undefined);
+    if (!st || st.state !== 1) return true;
+    return this.confirmModal(
+      `Deploy replaces the running program`,
+      `"${st.name}" is stopped and restarted from initial state — all cyclic ` +
+        `state is lost (retain bytes persist). For a state-preserving online ` +
+        `change, build the package with --change-against and upload it ` +
+        `via shadow run (Debug → Run) instead.`,
+      'deploy anyway — reset state',
+    );
+  }
+
   private setCtlUrl(url: string): void {
     this.evOff?.();
     this.evOff = undefined;
+    this.wsOff?.();
+    this.wsOff = undefined;
     this.ctl = new PlcCtl(url);
     localStorage.setItem('tether.plc.ctlUrl', url);
     this.refreshCtl();
@@ -7216,9 +7784,20 @@ export class TetherPlcIde extends LitElement {
     if (!this.ctlOk) {
       this.evOff?.();
       this.evOff = undefined;
+      this.wsOff?.();
+      this.wsOff = undefined;
     }
     if (this.ctlOk) {
       this.openEvents();
+      /* a dropped /ws must flip the banner immediately — without this
+         ctlOk stays stale-true until the next manual refresh */
+      this.wsOff?.();
+      this.wsOff = this.ctl.ws.onClose(() => {
+        this.ctlOk = false;
+        this.evOff?.();
+        this.evOff = undefined;
+        this.requestUpdate();
+      });
       /* one-shot remote hydrate: the project dir's manifest.ui is the
          persisted document — adopt it unless the user already edited
          locally this session */
@@ -7235,6 +7814,17 @@ export class TetherPlcIde extends LitElement {
             }
           });
         }
+      }
+      /* workspace label truth: projInfo used to load only when the
+         Project pane opened, so the explorer kept claiming
+         "browser-local — no workspace" on a bound backend. Probe it
+         once per session alongside the doc hydrate. */
+      if (!this.projInfoProbed) {
+        this.projInfoProbed = true;
+        void remoteProjectInfo(this.ctl).then((i) => {
+          this.projInfo = i;
+          this.requestUpdate();
+        });
       }
       try {
         [
@@ -7271,6 +7861,24 @@ export class TetherPlcIde extends LitElement {
         this.shadowDiffs = this.shadow?.loaded
           ? await this.ctl.shadowCompare().catch(() => undefined)
           : undefined;
+        /* client-side force expiry (the ctl ABI has no TTL): clear
+           forces this page armed once their deadline passes, and
+           forget handles the runtime no longer lists */
+        if (this.forces && this.forceExpiry.size) {
+          const live = new Set(this.forces.map((f) => f.handle));
+          const now = Date.now();
+          const expired = [...this.forceExpiry.entries()].filter(
+            ([h, exp]) => live.has(h) && exp <= now,
+          );
+          for (const h of [...this.forceExpiry.keys()])
+            if (!live.has(h)) this.forceExpiry.delete(h);
+          for (const [h] of expired) {
+            this.forceExpiry.delete(h);
+            await this.ctl.dbgForceClear(h).catch(() => undefined);
+          }
+          if (expired.length)
+            this.forces = await this.ctl.dbgForceList().catch(() => this.forces);
+        }
         /* journal fetch only pays off while the Events pane is
            open — keep the map warm otherwise cheaply            */
         if (this.pane === 'events' && this.mqttConns?.length) {
@@ -7308,6 +7916,10 @@ export class TetherPlcIde extends LitElement {
     this.deployFrac = 0;
     this.requestUpdate();
     try {
+      if (!(await this.confirmDeployRestart())) {
+        this.flash('deploy cancelled — shadow run is the state-preserving path');
+        return;
+      }
       const uuid = await this.ctl.deploy(bytes, 0, (f) => {
         this.deployFrac = f;
         this.requestUpdate();

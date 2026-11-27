@@ -36,18 +36,16 @@ test.afterAll(() => {
   if (projDir) rmSync(projDir, { recursive: true, force: true });
 });
 
-test('blank project: FBD pane guides to +PRG; new POU renders canvas', async ({ page }) => {
+test('blank project: editor area guides to +PRG; new POU renders canvas', async ({ page }) => {
   await freshPlcProject(page, CTL_URL);
   await connectDashboard(page);
   const ide = await openPlcIde(page); // dismisses picker w/ Blank
 
-  await ide.locator('.plc-nav-btn', { hasText: 'FBD' }).click();
-  await expect(ide.locator('.plc-main')).toContainText('+PRG');
+  // no POU open → the workbench empty-state points at +PRG
+  await expect(ide.locator('.plc-edempty')).toContainText('+PRG');
 
-  await ide.locator('.plc-nav-btn', { hasText: 'Explorer' }).click();
-  await ide.locator('button', { hasText: '+PRG' }).click();
-  await ide.locator('.plc-tree-pou', { hasText: 'PRG' }).click();
-  await ide.locator('.plc-tree-net').first().click();
+  // +PRG creates the POU and opens its FBD tab directly
+  await ide.locator('.plc-tree-head button', { hasText: '+PRG' }).click();
   await expect(ide.locator('fbd-canvas')).toHaveCount(1, { timeout: 10_000 });
 });
 
@@ -57,7 +55,9 @@ test('template picker: chosen template lands on its first network', async ({ pag
   const ide = page.locator('tether-plc-ide');
   await expect(ide.locator('.plc-toolbar')).toBeVisible({ timeout: 15_000 });
   await ide.locator('button.plc-tpl-card').first().click();
-  await ide.locator('.plc-nav-btn', { hasText: 'FBD' }).click();
+  // apply loads the POUs but opens no tab — open the first one from
+  // the explorer to land on its FBD canvas
+  await ide.locator('.plc-tree-pou').first().click();
   await expect(ide.locator('fbd-canvas')).toHaveCount(1, { timeout: 10_000 });
 });
 
@@ -72,7 +72,12 @@ test('project_open adopts manifest.ui; reload rehydrates it', async ({ page }) =
   await ide.locator('button', { hasText: 'open' }).first().click();
   await expect(ide.locator('.plc-status')).toContainText('project opened', { timeout: 10_000 });
 
-  await ide.locator('.plc-nav-btn', { hasText: 'FBD' }).click();
+  // adoption selects the first POU but opens no tab — back to Program
+  // and open it from the explorer to land on its FBD canvas
+  await act(page, 'Program');
+  const pou = ide.locator('.plc-tree-pou', { hasText: 'EK_PID' });
+  await expect(pou).toBeVisible({ timeout: 10_000 });
+  await pou.click();
   await expect(ide.locator('fbd-canvas')).toHaveCount(1, { timeout: 10_000 });
   await expect(ide.locator('.plc-fbd-head')).toContainText('EK_PID');
 
@@ -82,7 +87,11 @@ test('project_open adopts manifest.ui; reload rehydrates it', async ({ page }) =
   await page.reload();
   const ide2 = page.locator('tether-plc-ide');
   await expect(ide2.locator('.plc-toolbar')).toBeVisible({ timeout: 15_000 });
-  await ide2.locator('.plc-nav-btn', { hasText: 'FBD' }).click();
+  await act(page, 'Program');
+  // remote hydrate is async — wait for the adopted POU before opening it
+  const pou2 = ide2.locator('.plc-tree-pou', { hasText: 'EK_PID' });
+  await expect(pou2).toBeVisible({ timeout: 15_000 });
+  await pou2.click();
   await expect(ide2.locator('fbd-canvas')).toHaveCount(1, { timeout: 15_000 });
   await expect(ide2.locator('.plc-fbd-head')).toContainText('EK_PID');
 });

@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
@@ -28,9 +28,9 @@ import { defineConfig } from '@playwright/test';
  */
 const repoRoot = fileURLToPath(new URL('.', import.meta.url));
 const abs = (p: string) => (isAbsolute(p) ? p : resolve(repoRoot, p));
-/* submodule layout: <dev>/TetherPLC/TetherWebUI — TetherPLC is ../..,
+/* submodule layout: <dev>/TetherPLC/TetherWebUI — TetherPLC is ..,
    the sibling Tether checkout is ../../Tether */
-const tplcRoot = abs(process.env.TPLC_ROOT ?? '../..');
+const tplcRoot = abs(process.env.TPLC_ROOT ?? '..');
 const webDashboard = abs(
   process.env.WEB_DASHBOARD_EXAMPLE ?? '../../Tether/build/bin/web_dashboard_example',
 );
@@ -50,6 +50,12 @@ const libdirs = (
   .split(':')
   .filter(Boolean)
   .flatMap((d) => ['--libdir', abs(d)]);
+
+/* `tplc serve` discovers a .tplc project by walking up from its cwd —
+   run it from a bare dir so project_root stays empty and no stray
+   manifest.ui (e.g. the repo's own .tplc/) hydrates into every test. */
+const e2eServeCwd = process.env.TPLC_E2E_CWD ?? '/tmp/tplc-e2e-serve-cwd';
+mkdirSync(e2eServeCwd, { recursive: true });
 
 const plcE2E = existsSync(webDashboard) && existsSync(tplc) && existsSync(tplcc);
 /* live-runtime stack: real tether-plc + tplc serve on :8090 (plc-live.spec) */
@@ -78,7 +84,7 @@ export default defineConfig({
           {
             /* compile/catalog-only backend: no runtime attached, so the
                ctl socket is a dead path — meta-ops still work. */
-            command: `${tplc} serve --port 8089 --ctl ${tplcRoot}/build/.e2e-no-runtime.ctl --tplcc ${tplcc} --tplccd "" --no-webui ${libdirs.join(' ')}`,
+            command: `cd ${e2eServeCwd} && ${tplc} serve --port 8089 --ctl ${tplcRoot}/build/.e2e-no-runtime.ctl --tplcc ${tplcc} --tplccd "" --no-webui ${libdirs.join(' ')}`,
             url: 'http://127.0.0.1:8089/health',
             timeout: 20_000,
             reuseExistingServer: !process.env.CI,

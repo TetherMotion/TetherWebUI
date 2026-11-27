@@ -470,20 +470,55 @@ describe('fbd-canvas', () => {
     cv.remove();
   });
 
-  it('offers EK device templates and creates a device block via the wizard', async () => {
+  it('one-click terminal item places a device block with channel pins', async () => {
     const { cv, pou } = mount();
     await cv.updateComplete;
     cv.querySelector<HTMLButtonElement>('.fbd-libbtn')!.click();
     await cv.updateComplete;
     const btn = [...cv.querySelectorAll<HTMLButtonElement>('.fbd-lib-item')].find(
-      (b) => b.querySelector('.fbd-lib-label')?.textContent === 'EK1123 DO',
+      (b) => b.querySelector('.fbd-lib-label')?.textContent === 'EK1123',
     )!;
     expect(btn).toBeTruthy();
     btn.click();
     await cv.updateComplete;
-    // wizard dialog is open with the template prefilled
+    // no wizard — the device block lands directly, selected
+    expect(cv.querySelector('.fbd-devdlg-box')).toBeNull();
+    const dev = pou.networks[0]!.blocks.find((b) => b.kind === 'device')!;
+    expect(dev.type_ref).toBe('EK1123');
+    expect(dev.pins).toHaveLength(8);
+    expect(dev.pins![0]).toMatchObject({
+      name: 'DO0',
+      kind: 'var_input',
+      type: 'BOOL',
+      at: '%QX0.0',
+    });
+    expect(dev.pins![7]).toMatchObject({ name: 'DO7', at: '%QX0.7' });
+    const blk = [...cv.querySelectorAll('.fbd-block')].find((g) =>
+      g.textContent?.includes('EK1123'),
+    )!;
+    expect(blk.querySelectorAll('.fbd-pin.in').length).toBe(8);
+    expect(blk.querySelectorAll('.fbd-pin.out').length).toBe(0);
+    cv.remove();
+  });
+
+  it('custom terminal… opens the wizard; EK1123 creates a device block', async () => {
+    const { cv, pou } = mount();
+    await cv.updateComplete;
+    cv.querySelector<HTMLButtonElement>('.fbd-libbtn')!.click();
+    await cv.updateComplete;
+    const btn = [...cv.querySelectorAll<HTMLButtonElement>('.fbd-lib-item')].find(
+      (b) => b.querySelector('.fbd-lib-label')?.textContent === 'custom terminal…',
+    )!;
+    expect(btn).toBeTruthy();
+    btn.click();
+    await cv.updateComplete;
+    // wizard dialog is open — pick EK1123 from the terminal catalog
     const dlg = cv.querySelector('.fbd-devdlg-box')!.parentElement!;
     expect(dlg).toBeTruthy();
+    const sel = dlg.querySelector<HTMLSelectElement>('select.fbd-in')!;
+    sel.value = 'EK1123';
+    sel.dispatchEvent(new Event('change'));
+    await cv.updateComplete;
     const nameIn = dlg.querySelector<HTMLInputElement>('input.fbd-in')!;
     expect(nameIn.value).toBe('EK1123');
     // accept defaults → device block with 8 DO channels on %QX
@@ -502,33 +537,19 @@ describe('fbd-canvas', () => {
       at: '%QX0.0',
     });
     expect(dev.pins![7]).toMatchObject({ name: 'DO7', at: '%QX0.7' });
-    // pins render as in-pins (logic → device)
-    const blk = [...cv.querySelectorAll('.fbd-block')].find((g) =>
-      g.textContent?.includes('EK1123'),
-    )!;
-    expect(blk.querySelectorAll('.fbd-pin.in').length).toBe(8);
-    expect(blk.querySelectorAll('.fbd-pin.out').length).toBe(0);
     cv.remove();
   });
 
-  it('mixed template (EK1110) creates DI+DO channel groups in one block', async () => {
+  it('mixed terminal (EK1110) creates DI+DO channel groups in one block', async () => {
     const { cv, pou } = mount();
     await cv.updateComplete;
     cv.querySelector<HTMLButtonElement>('.fbd-libbtn')!.click();
     await cv.updateComplete;
     const btn = [...cv.querySelectorAll<HTMLButtonElement>('.fbd-lib-item')].find(
-      (b) => b.querySelector('.fbd-lib-label')?.textContent === 'EK1110 DI/DO',
+      (b) => b.querySelector('.fbd-lib-label')?.textContent === 'EK1110',
     )!;
     expect(btn).toBeTruthy();
     btn.click();
-    await cv.updateComplete;
-    const dlg = cv.querySelector('.fbd-devdlg-box')!.parentElement!;
-    // dialog previews the second channel group
-    expect(dlg.textContent).toContain('4× DO');
-    const add = [...dlg.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent === 'Add',
-    )!;
-    add.click();
     await cv.updateComplete;
     const dev = pou.networks[0]!.blocks.find((b) => b.kind === 'device')!;
     expect(dev.type_ref).toBe('EK1110');
@@ -687,33 +708,57 @@ describe('fbd-canvas annotations + wire reconnect', () => {
     const c = cv as unknown as {
       armPlacing(k: string): void;
       placeNote(p: { x: number; y: number }): void;
+      commitNoteEdit(v: string): void;
+      cancelNoteEdit(): void;
       selNote?: { kind: string; id: number };
     };
-    const prompts: string[] = [];
-    const origPrompt = window.prompt;
-    window.prompt = (msg?: string, def?: string) => { prompts.push(msg ?? ''); return 'hello note'; };
-    try {
-      c.armPlacing('comment');
-      expect(cv.placing).toBe('comment');
-      c.placeNote({ x: 140, y: 48 });
-      await cv.updateComplete;
-      expect(net.comments).toHaveLength(1);
-      expect(net.comments[0]!.text).toBe('hello note');
-      expect(net.comments[0]!.pos).toEqual({ x: 10, y: 3 });
-      // edit via dblclick path
-      const id = net.comments[0]!.id;
-      window.prompt = () => 'edited';
-      (cv as unknown as { editNote(k: string, id: number): void }).editNote('comment', id);
-      await cv.updateComplete;
-      expect(net.comments[0]!.text).toBe('edited');
-      // delete via selNote + deleteSel
-      cv.selNote = { kind: 'comment', id };
-      (cv as unknown as { deleteSel(): void }).deleteSel();
-      await cv.updateComplete;
-      expect(net.comments).toHaveLength(0);
-    } finally {
-      window.prompt = origPrompt;
-    }
+    c.armPlacing('comment');
+    expect(cv.placing).toBe('comment');
+    c.placeNote({ x: 140, y: 48 });
+    await cv.updateComplete;
+    /* placement is immediate + empty; the inline editor commits the text */
+    expect(net.comments).toHaveLength(1);
+    expect(net.comments[0]!.text).toBe('');
+    expect(net.comments[0]!.pos).toEqual({ x: 10, y: 3 });
+    expect(cv.editingNote?.isNew).toBe(true);
+    expect(cv.renderRoot.querySelector('.fbd-noteedit-in')).toBeTruthy();
+    c.commitNoteEdit('hello note');
+    await cv.updateComplete;
+    expect(net.comments[0]!.text).toBe('hello note');
+    expect(cv.editingNote).toBeUndefined();
+    // edit via dblclick path
+    const id = net.comments[0]!.id;
+    (cv as unknown as { editNote(k: string, id: number): void }).editNote('comment', id);
+    await cv.updateComplete;
+    expect(cv.editingNote).toEqual({ kind: 'comment', id, isNew: false });
+    c.commitNoteEdit('edited');
+    await cv.updateComplete;
+    expect(net.comments[0]!.text).toBe('edited');
+    // delete via selNote + deleteSel
+    cv.selNote = { kind: 'comment', id };
+    (cv as unknown as { deleteSel(): void }).deleteSel();
+    await cv.updateComplete;
+    expect(net.comments).toHaveLength(0);
+    cv.remove();
+  });
+
+  it('escape cancels a freshly-placed note away again', async () => {
+    const { cv, pou } = mount();
+    await cv.updateComplete;
+    const net = pou.networks[0]!;
+    const c = cv as unknown as {
+      armPlacing(k: string): void;
+      placeNote(p: { x: number; y: number }): void;
+      cancelNoteEdit(): void;
+    };
+    c.armPlacing('comment');
+    c.placeNote({ x: 0, y: 0 });
+    await cv.updateComplete;
+    expect(net.comments).toHaveLength(1);
+    c.cancelNoteEdit();
+    await cv.updateComplete;
+    expect(net.comments).toHaveLength(0);
+    expect(cv.editingNote).toBeUndefined();
     cv.remove();
   });
 
@@ -724,20 +769,18 @@ describe('fbd-canvas annotations + wire reconnect', () => {
     const c = cv as unknown as {
       armPlacing(k: string): void;
       placeNote(p: { x: number; y: number }): void;
+      commitNoteEdit(v: string): void;
     };
-    const origPrompt = window.prompt;
-    window.prompt = () => 'LBL1';
-    try {
-      c.armPlacing('label');
-      c.placeNote({ x: 0, y: 0 });
-      c.armPlacing('return');
-      c.placeNote({ x: 200, y: 0 });
-      await cv.updateComplete;
-      expect(net.labels[0]!.name).toBe('LBL1');
-      expect(net.returns).toHaveLength(1);
-    } finally {
-      window.prompt = origPrompt;
-    }
+    c.armPlacing('label');
+    c.placeNote({ x: 0, y: 0 });
+    c.commitNoteEdit('LBL1');
+    c.armPlacing('return');
+    c.placeNote({ x: 200, y: 0 });
+    await cv.updateComplete;
+    expect(net.labels[0]!.name).toBe('LBL1');
+    expect(net.returns).toHaveLength(1);
+    /* return has no text — no inline editor opens for it */
+    expect(cv.editingNote).toBeUndefined();
     cv.remove();
   });
 
