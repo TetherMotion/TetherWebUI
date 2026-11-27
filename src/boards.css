@@ -1313,6 +1313,42 @@ tile-frame {
   font-size: 9px;
 }
 
+.ld-sub {
+  fill: var(--dim, #889);
+  font-size: 8px;
+}
+
+.ld-typein,
+.ld-instin {
+  width: 72px;
+  background: var(--glass-1, #1a1d24);
+  color: inherit;
+  border: 1px solid var(--glass-border, #334);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font: inherit;
+}
+
+.ld-instin {
+  width: 52px;
+}
+
+.ld-paramin {
+  width: 64px;
+  background: var(--glass-1, #1a1d24);
+  color: inherit;
+  border: 1px solid var(--glass-border, #334);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font: inherit;
+}
+
+.ld-boxstrip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .ld-wire.sel polyline {
   stroke: var(--accent, #6cf);
 }

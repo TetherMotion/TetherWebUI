@@ -17,6 +17,7 @@
 import { LitElement, html, nothing, TemplateResult } from 'lit';
 import { Block, Comment, Jump, Label, Network, Pou, ReturnMarker, VarRole, Wire, nextNodeId } from './model';
 import { probeKeys, resolveKey, varKeys } from './mon';
+import { BUILTIN_FB_NAMES, blockSig, builtinFbSig } from './sigs';
 
 const GRID = 28;          // px per grid step
 const SYM_W = 84;         // contact/coil symbol width
@@ -89,6 +90,7 @@ export class LdCanvas extends LitElement {
     pous: { attribute: false },
     values: { attribute: false },
     tool: { state: true },
+    boxType: { state: true },
     selIds: { state: true },
     editingBlock: { state: true },
     selWire: { state: true },
@@ -102,6 +104,8 @@ export class LdCanvas extends LitElement {
   declare pous: Pou[];
   declare values?: Map<string, unknown>;
   declare tool: Tool;
+  /** type the box tool places — editable in the toolbar while armed. */
+  declare boxType: string;
   declare selIds: Set<number>;
   /** inline name edit in progress — foreignObject input over the label. */
   declare editingBlock?: number;
@@ -133,6 +137,7 @@ export class LdCanvas extends LitElement {
     this.netIndex = 0;
     this.pous = [];
     this.tool = 'select';
+    this.boxType = 'TON';
     this.selIds = new Set();
     this.vb = { x: -10, y: -10, s: 1 };
   }
@@ -308,6 +313,7 @@ export class LdCanvas extends LitElement {
   }
 
   private blockLabel(b: Block): string {
+    if (b.kind === 'fb' || b.kind === 'function') return b.type_ref || 'box';
     if (b.name) return b.name;
     if (b.kind === 'variable') return b.role === 'out' ? 'coil' : 'contact';
     return b.instance ?? b.type_ref;
@@ -321,9 +327,9 @@ export class LdCanvas extends LitElement {
     return b.kind === 'variable' && b.role === 'out' && b.flow !== 'data';
   }
 
-  /** series (through-power) element: contacts and function boxes. */
+  /** series (through-power) element: contacts and fb/function boxes. */
   private isSeries(b: Block): boolean {
-    return this.isContact(b) || (b.kind === 'function' && b.flow !== 'data');
+    return this.isContact(b) || ((b.kind === 'function' || b.kind === 'fb') && b.flow !== 'data');
   }
 
   private canWireSrc(b: Block): boolean {
@@ -527,7 +533,7 @@ export class LdCanvas extends LitElement {
       kind = 'variable'; role = 'out';
       name = `q${nextNodeId(this.pou!)}`;
     } else if (this.tool === 'box') {
-      typeRef = 'TON';
+      typeRef = (this.boxType || 'TON').trim().toUpperCase();
     }
     const b: Block = {
       id: nextNodeId(this.pou!),
@@ -541,11 +547,33 @@ export class LdCanvas extends LitElement {
       comment: '',
       ...(role ? { role } : {}),
     };
+    if (this.tool === 'box') {
+      /* resolve the kind the compiler needs: builtins and function-
+         block POUs are stateful 'fb' (an instance is mandatory);
+         function POUs fold as pure 'function'. Unknown types default
+         to fb — the typecheck error stays honest either way. */
+      const un = typeRef.toUpperCase();
+      const pou = (this.pous ?? []).find((p) => p.name.toUpperCase() === un);
+      const isFunc = pou?.kind === 'function' && !builtinFbSig(un);
+      kind = isFunc ? 'function' : 'fb';
+      b.kind = kind;
+      if (kind === 'fb') {
+        const used = new Set(
+          (this.net?.blocks ?? []).map((x) => (x.instance ?? '').toUpperCase()),
+        );
+        let i = 1;
+        while (used.has(`I${i}`)) i++;
+        b.instance = `i${i}`;
+      }
+    }
     this.mutate((n) => {
       n.blocks.push(b);
       this.integrateRung(n, b);
       this.selIds = new Set([b.id]);
       this.selWire = undefined;
+      /* inside the mutation — the change event fires after this
+         callback, so the declaration lands in the same save */
+      if (b.kind === 'variable') this.declareVar(b.name);
     });
   }
 
@@ -559,8 +587,26 @@ export class LdCanvas extends LitElement {
     this.editingBlock = undefined;
     this.mutate((n) => {
       const blk = n.blocks.find((x) => x.id === id);
-      if (blk) blk.name = value.trim() || undefined;
+      if (!blk) return;
+      if (blk.kind === 'fb') {
+        blk.instance = value.trim() || undefined;
+        return;
+      }
+      blk.name = value.trim() || undefined;
+      if (blk.kind === 'variable') this.declareVar(blk.name);
     });
+  }
+
+  /** contacts/coils are inherently BOOL — declare the name as a local
+      var when the interface doesn't know it yet, or every compile
+      hard-errors FBD008. Reclassify/AT-bind afterwards in the
+      interface editor; the declaration is already there. */
+  private declareVar(nm?: string): void {
+    if (!nm || !this.pou) return;
+    const un = nm.toUpperCase();
+    if (!this.pou.interface.some((v) => v.name.toUpperCase() === un)) {
+      this.pou.interface.push({ name: nm, kind: 'var', type: 'BOOL' });
+    }
   }
 
   private cancelRename(): void {
@@ -571,8 +617,8 @@ export class LdCanvas extends LitElement {
   /** inline editor rendered over the symbol label while editingBlock. */
   private renameSvg(b: Block, cx: number, y: number): TemplateResult {
     return html`<foreignObject x=${cx - 60} y=${y - 26} width="120" height="18">
-      <input class="fbd-noteedit-in" .value=${b.name ?? ''}
-        placeholder="variable name…"
+      <input class="fbd-noteedit-in" .value=${b.kind === 'fb' ? b.instance ?? '' : b.name ?? ''}
+        placeholder=${b.kind === 'fb' ? 'instance name…' : 'variable name…'}
         @keydown=${(e: KeyboardEvent) => {
           e.stopPropagation();
           if (e.key === 'Enter') this.commitRename(b.id, (e.target as HTMLInputElement).value);
@@ -957,6 +1003,49 @@ export class LdCanvas extends LitElement {
     });
   }
 
+  /** selected-box strip: type, instance and param editors. Power-flow
+      pins are wire-driven — params cover the rest (PT, PV, …). */
+  private boxStrip(): TemplateResult | typeof nothing {
+    const net = this.net;
+    if (!net || this.selIds.size !== 1) return nothing;
+    const b = net.blocks.find((x) => x.id === [...this.selIds][0]);
+    if (!b || (b.kind !== 'fb' && b.kind !== 'function')) return nothing;
+    const sig = blockSig(b, this.pous ?? []);
+    /* params matter for input pins that are not the power-flow pin —
+       the first input carries rung flow in series wiring. */
+    const paramPins = sig.ins.slice(1);
+    const set = (fn: (x: Block) => void) =>
+      this.mutate((n) => {
+        const x = n.blocks.find((y) => y.id === b.id);
+        if (x) fn(x);
+      });
+    return html`<span class="ld-boxstrip">
+      <input class="ld-typein" list="ld-boxtypes" .value=${b.type_ref}
+        title="block type"
+        @change=${(e: Event) => set((x) => (x.type_ref = (e.target as HTMLInputElement).value.trim().toUpperCase()))}
+        @pointerdown=${(e: PointerEvent) => e.stopPropagation()} />
+      ${b.kind === 'fb'
+        ? html`<input class="ld-instin" .value=${b.instance ?? ''}
+            title="instance name — the watch/debug path prefix (${b.instance ?? 'i?'}.Q)"
+            @change=${(e: Event) =>
+              set((x) => (x.instance = (e.target as HTMLInputElement).value.trim() || undefined))}
+            @pointerdown=${(e: PointerEvent) => e.stopPropagation()} />`
+        : nothing}
+      ${paramPins.map(
+        (pin) => html`<span class="plc-dim">${pin}=</span><input
+            class="ld-paramin" .value=${b.params[pin] ?? ''}
+            title="${pin} literal (e.g. T#200ms, 5) — unbound inputs hold their default"
+            @change=${(e: Event) =>
+              set((x) => {
+                const v = (e.target as HTMLInputElement).value.trim();
+                if (v) x.params[pin] = v;
+                else delete x.params[pin];
+              })}
+            @pointerdown=${(e: PointerEvent) => e.stopPropagation()} />`,
+      )}
+    </span>`;
+  }
+
   // ---- render ------------------------------------------------------------
 
   override render(): TemplateResult {
@@ -992,6 +1081,20 @@ export class LdCanvas extends LitElement {
           class="${this.selWire !== undefined && net.wires.find((w) => w.id === this.selWire)?.probe ? 'active' : ''}"
           @click=${() => this.toggleProbe()}>⌁</button>
         <span class="plc-dim">${net.blocks.length} elements · ${net.wires?.length ?? 0} wires · ${net.kind}</span>
+        ${this.tool === 'box'
+          ? html`<span class="plc-dim">type:</span>
+              <input class="ld-typein" list="ld-boxtypes" .value=${this.boxType}
+                title="function-block or function type to place — TON/TOF/TP/R_TRIG/CTU/SR/RS or any library/user type"
+                @input=${(e: Event) => (this.boxType = (e.target as HTMLInputElement).value)}
+                @pointerdown=${(e: PointerEvent) => e.stopPropagation()} />
+              <datalist id="ld-boxtypes">
+                ${BUILTIN_FB_NAMES.map((t) => html`<option value=${t}></option>`)}
+                ${(this.pous ?? [])
+                  .filter((p) => p.kind === 'function_block' || p.kind === 'function')
+                  .map((p) => html`<option value=${p.name}></option>`)}
+              </datalist>`
+          : nothing}
+        ${this.boxStrip()}
         ${this.wireSrc
           ? html`<span class="plc-dim">wire: click destinations (Esc to finish)</span>`
           : nothing}
@@ -1089,7 +1192,11 @@ export class LdCanvas extends LitElement {
         ${liveText}
       </g>`;
     }
-    /* generic block: box with label */
+    /* generic block: box with type label, instance and param hints */
+    const paramHint = Object.entries(b.params)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(' ');
+    const sub = [b.instance, paramHint].filter(Boolean).join(' ');
     return html`<g class="ld-sym ${sel ? 'sel' : ''}"
         @pointerdown=${(e: PointerEvent) => this.onBlockDown(e, b)}
         @click=${(e: MouseEvent) => this.onBlockClick(e, b)}
@@ -1098,9 +1205,11 @@ export class LdCanvas extends LitElement {
         stroke=${stroke} rx="3" />
       ${this.editingBlock === b.id
         ? this.renameSvg(b, cx, y)
-        : html`<text x=${cx} y=${cy + 4} text-anchor="middle" class="ld-lbl">
+        : html`<text x=${cx} y=${cy - 2} text-anchor="middle" class="ld-lbl">
             ${label}
-          </text>`}
+          </text>${sub
+            ? html`<text x=${cx} y=${cy + 12} text-anchor="middle" class="ld-lbl ld-sub">${sub}</text>`
+            : nothing}`}
       ${liveText}
     </g>`;
   }

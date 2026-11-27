@@ -333,3 +333,53 @@ describe('ld-canvas editing parity', () => {
     cv.remove();
   });
 });
+
+describe('ld-canvas box placement', () => {
+  it('box tool places a TON as kind=fb with an auto instance and wires it into the rung series', async () => {
+    const pou = makeLdPou([
+      vblock(1, 'c1', 0, 0, 'in'),
+      vblock(2, 'q1', 300, 0, 'out'),
+    ]);
+    const cv = mount(pou);
+    await cv.updateComplete;
+    cv.tool = 'box';
+    cv.boxType = 'TON';
+    priv<(x: number, y: number) => void>(cv, 'placeBlock')(150, 0);
+    const net = pou.networks[0]!;
+    const box = net.blocks.find((b) => b.type_ref === 'TON');
+    expect(box).toBeDefined();
+    expect(box!.kind).toBe('fb');
+    expect(box!.instance).toBeTruthy();
+    /* series chain: contact → box → coil, all port 0 (= IN / Q) */
+    const intoBox = net.wires.find((w) => w.dsts.some((d) => d.block === box!.id));
+    const outOfBox = net.wires.find((w) => w.src.block === box!.id);
+    expect(intoBox).toBeDefined();
+    expect(outOfBox).toBeDefined();
+    expect(outOfBox!.dsts[0]!.block).toBe(2);
+    cv.remove();
+  });
+
+  it('contact rename auto-declares a BOOL interface var', async () => {
+    const pou = makeLdPou([vblock(1, 'c1', 0, 0, 'in')]);
+    const cv = mount(pou);
+    await cv.updateComplete;
+    (cv as unknown as { editingBlock: number }).editingBlock = 1;
+    priv<(id: number, v: string) => void>(cv, 'commitRename')(1, 'startButton');
+    expect(pou.interface.some((v) => v.name === 'startButton' && v.type === 'BOOL')).toBe(true);
+    expect(pou.networks[0]!.blocks[0]!.name).toBe('startButton');
+    cv.remove();
+  });
+
+  it('instance names do not collide across boxes', async () => {
+    const pou = makeLdPou([]);
+    const cv = mount(pou);
+    await cv.updateComplete;
+    cv.tool = 'box';
+    cv.boxType = 'TON';
+    priv<(x: number, y: number) => void>(cv, 'placeBlock')(100, 0);
+    priv<(x: number, y: number) => void>(cv, 'placeBlock')(100, 56);
+    const insts = pou.networks[0]!.blocks.map((b) => b.instance);
+    expect(new Set(insts).size).toBe(insts.length);
+    cv.remove();
+  });
+});

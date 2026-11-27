@@ -168,6 +168,98 @@ test.describe('TetherPLC IDE — live runtime', () => {
     await expect(progHead(page)).toContainText('running');
   });
 
+  test('LD rung: contact-TON-coil chain deploys and times live', async ({
+    page,
+  }) => {
+    /* full ladder flow: place contact/box/coil in one rung — the editor
+       wires the series chain, declares the BOOL vars and compiles the
+       box as kind=fb — deploy, drive the contact over the catalog and
+       watch the coil follow the timer. */
+    await freshPlcProject(page, LIVE_CTL);
+    await connectDashboard(page, 'operator', 'ws://127.0.0.1:8090/tether-io');
+    await openPlcIde(page);
+    await newPou(page, 'program');
+    await edKind(page, 'FBD');
+    await page.locator('button', { hasText: '+ ld' }).click();
+    await expect(page.locator('ld-canvas')).toBeVisible();
+
+    /* place the rung in canvas units through the same placeBlock path
+       clicks take — pixel placement is unsound here because the svg
+       height adapts to rung count, so the pixel→canvas transform
+       shifts under the test as content grows. contact left, TON box
+       middle, coil right, one rung row. */
+    await page.evaluate(() => {
+      const el = document.querySelector('ld-canvas') as any;
+      el.tool = 'no';
+      el.placeBlock(56, 168);
+      el.tool = 'box';
+      el.boxType = 'TON';
+      el.placeBlock(224, 168);
+      el.tool = 'coil';
+      el.placeBlock(392, 168);
+    });
+
+    /* the series chain and auto declarations must land in the model */
+    await expect
+      .poll(async () => {
+        const p = await projectJson(page);
+        const net = p.fbd.pous.flatMap((q: any) => q.networks).find((n: any) => n.kind === 'ld');
+        return net?.wires?.length ?? 0;
+      })
+      .toBeGreaterThanOrEqual(2);
+    let proj = await projectJson(page);
+    let net = proj.fbd.pous.flatMap((q: any) => q.networks).find((n: any) => n.kind === 'ld');
+    const fb = net.blocks.find((b: any) => b.kind === 'fb');
+    expect(fb.type_ref).toBe('TON');
+    expect(fb.instance).toBeTruthy();
+    const contact = net.blocks.find((b: any) => b.role === 'in');
+    const coil = net.blocks.find((b: any) => b.role === 'out');
+    const pou1 = proj.fbd.pous.find((p: any) => p.name === 'POU1') ?? proj.fbd.pous[0];
+    for (const nm of [contact.name, coil.name]) {
+      expect(
+        pou1.interface.some((v: any) => v.name === nm && v.type === 'BOOL'),
+      ).toBe(true);
+    }
+
+    /* select the box and give the timer a real PT through the strip */
+    await page.evaluate(() => {
+      const el = document.querySelector('ld-canvas') as any;
+      const fb = el.net?.blocks.find((b: any) => b.kind === 'fb');
+      el.selIds = new Set([fb.id]);
+      el.requestUpdate();
+    });
+    const ptIn = page.locator('ld-canvas .ld-paramin').first();
+    await expect(ptIn).toHaveCount(1);
+    await ptIn.fill('T#400ms');
+    await ptIn.evaluate((e: any) => e.dispatchEvent(new Event('change')));
+
+    /* deploy */
+    await act(page, 'Debug');
+    await pane(page, 'Run');
+    await clickAndConfirm(page, progOps(page, 'build & deploy'));
+    await expect(page.locator('.plc-status')).toContainText('deployed', {
+      timeout: 60_000,
+    });
+
+    /* drive the contact over the catalog: coil must stay off before
+       PT elapses, follow after, and drop on release — proving the FB
+       body scans unconditionally (a gated timer could never reset) */
+    await act(page, 'Debug');
+    await pane(page, 'Watch');
+    const crow = page.locator('tr', { hasText: `plc.POU1.${contact.name}` });
+    const qrow = page.locator('tr', { hasText: `plc.POU1.${coil.name}` });
+    await expect(qrow).toHaveCount(1, { timeout: 45_000 });
+    const qval = qrow.locator('td').nth(2);
+    await expect(qval).toHaveText(/false|0/i, { timeout: 20_000 });
+
+    await crow.locator('.plc-force-in').fill('true');
+    await crow.locator('button', { hasText: 'set' }).click();
+    await expect(qval).toHaveText(/true|1/i, { timeout: 10_000 });
+    await crow.locator('.plc-force-in').fill('false');
+    await crow.locator('button', { hasText: 'set' }).click();
+    await expect(qval).toHaveText(/false|0/i, { timeout: 10_000 });
+  });
+
   test('source breakpoints: gutter click arms, hit suspends the task', async ({
     page,
   }) => {
