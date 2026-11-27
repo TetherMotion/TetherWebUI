@@ -719,7 +719,16 @@ export class TetherPlcIde extends LitElement {
       else first program). */
   private devTargetPou = sessionStorage.getItem('plc.devTarget') ?? '';
   /** Debug → Simulate: steps text + last run output. */
-  private simSteps = 'step 4  time=1s\n';
+  private simSteps = [
+    '# step file — comments start with #',
+    '# step <n> time=<ns|us|ms|s> [in <byte>=<hex>] [expect <byte>=<hex>]',
+    '# each step is one scan at that sim time; in patches %I bytes,',
+    '# expect checks %Q bytes after the scan.',
+    '# example: input byte 0 = 01 at 10ms, output 0 must be 01 by 100ms:',
+    'step 1  time=10ms  in 0=01',
+    'step 2  time=100ms expect 0=01',
+    '',
+  ].join('\n');
   private simBusy = false;
   private simOut = '';
   private stateDiff: DbgStateDiff | undefined;
@@ -7837,7 +7846,10 @@ export class TetherPlcIde extends LitElement {
       });
       this.deployFrac = undefined;
       await this.activateDeployed(uuid);
-      this.flash(`deployed ${uuid.slice(0, 8)}`);
+      this.flash(
+        `deployed ${uuid.slice(0, 8)} — watch values in Debug → Watch, ` +
+          `toggle inputs in Debug → I/O Image → simulate inputs`,
+      );
       await this.refreshCtl();
     } catch (e) {
       this.ctlErr = e instanceof Error ? e.message : String(e);
