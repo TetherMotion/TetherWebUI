@@ -12,6 +12,8 @@ import {
   keymap,
   drawSelection,
   hoverTooltip,
+  gutter,
+  GutterMarker,
 } from '@codemirror/view';
 import { Compartment, EditorState, Prec } from '@codemirror/state';
 import {
@@ -27,6 +29,30 @@ import { st } from './st-lang';
 import { stCompletion, StSymbols } from './st-complete';
 import { signatureAt, findDefinition, findUsages, wordAt } from './stnav';
 import type { StWorld, DefTarget, Usage } from './stnav';
+
+/** gutter dot for a source breakpoint line. */
+class BreakMarker extends GutterMarker {
+  constructor(private readonly armed: boolean) {
+    super();
+  }
+  override toDOM(): Node {
+    const d = document.createElement('div');
+    d.className = this.armed ? 'st-bp st-bp-armed' : 'st-bp st-bp-idle';
+    d.title = this.armed
+      ? 'breakpoint armed — click to clear'
+      : 'breakpoint defined but not armed — click to arm';
+    return d;
+  }
+  override eq(other: BreakMarker): boolean {
+    return other.armed === this.armed;
+  }
+}
+
+/** detail payload of the `st-break` gutter-toggle event. */
+export interface StBreakEvent {
+  /** 1-based line number whose gutter was clicked */
+  line: number;
+}
 
 /** detail payload of the `st-nav` event the IDE listens for. */
 export interface StNavEvent {
@@ -48,6 +74,8 @@ export class StEditor extends LitElement {
   declare world: StWorld | undefined;
   /** name of the POU this editor buffer belongs to */
   declare pouName: string;
+  /** source breakpoints in this buffer: 1-based line → armed state */
+  declare breakLines: ReadonlyMap<number, boolean> | undefined;
 
   static properties = {
     value: { attribute: false },
@@ -55,11 +83,13 @@ export class StEditor extends LitElement {
     symbols: { attribute: false },
     world: { attribute: false },
     pouName: { attribute: false },
+    breakLines: { attribute: false },
   };
 
   private view?: EditorView;
   private symbolsComp = new Compartment();
   private navComp = new Compartment();
+  private breakComp = new Compartment();
   private debounceTimer?: number;
   private applying = false;
 
@@ -85,6 +115,7 @@ export class StEditor extends LitElement {
     this.symbols = { pous: [], vars: [] };
     this.world = undefined;
     this.pouName = '';
+    this.breakLines = undefined;
   }
 
   updated(changed: Map<string, unknown>): void {
@@ -94,6 +125,36 @@ export class StEditor extends LitElement {
       });
     if ((changed.has('world') || changed.has('pouName')) && this.view)
       this.view.dispatch({ effects: this.navComp.reconfigure(this.navExt()) });
+    if (changed.has('breakLines') && this.view)
+      this.view.dispatch({ effects: this.breakComp.reconfigure(this.breakGutterExt()) });
+  }
+
+  /** breakpoint gutter: dots from the breakLines property; clicking
+      the gutter on a line emits `st-break` for the IDE to toggle. */
+  private breakGutterExt() {
+    return gutter({
+      class: 'st-bp-gutter',
+      lineMarker: (view, line) => {
+        const no = view.state.doc.lineAt(line.from).number;
+        const armed = this.breakLines?.get(no);
+        if (armed === undefined) return null;
+        return new BreakMarker(armed);
+      },
+      initialSpacer: () => new BreakMarker(false),
+      domEventHandlers: {
+        click: (view, line) => {
+          const no = view.state.doc.lineAt(line.from).number;
+          this.dispatchEvent(
+            new CustomEvent<StBreakEvent>('st-break', {
+              detail: { line: no },
+              bubbles: true,
+              composed: true,
+            }),
+          );
+          return true;
+        },
+      },
+    });
   }
 
   /** semantic-nav extensions: signature hover + F12/Shift-F12/F2 keys.
@@ -169,6 +230,7 @@ export class StEditor extends LitElement {
       state: EditorState.create({
         doc: this.value,
         extensions: [
+          this.breakComp.of(this.breakGutterExt()),
           lineNumbers(),
           highlightActiveLine(),
           drawSelection(),

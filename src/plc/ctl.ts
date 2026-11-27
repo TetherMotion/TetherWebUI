@@ -150,6 +150,8 @@ export interface DbgBreak {
   stale: boolean;
   value: bigint;
   hits: bigint;
+  /** expression source text for expr triggers (empty/absent for cmp) */
+  src?: string;
 }
 
 /** cmp codes shared with the runtime's DBG_BREAK payload */
@@ -720,8 +722,9 @@ export class PlcCtl {
       const n = d.getUint32(0, true);
       const out: DbgBreak[] = [];
       let o = 4;
+      const dec = new TextDecoder();
       for (let i = 0; i < n; i++) {
-        out.push({
+        const row: DbgBreak = {
           handle: d.getUint32(o, true),
           taskIdx: d.getUint32(o + 4, true),
           offset: d.getBigUint64(o + 8, true),
@@ -731,8 +734,21 @@ export class PlcCtl {
           stale: r.payload[o + 22] !== 0,
           value: d.getBigUint64(o + 24, true),
           hits: d.getBigUint64(o + 32, true),
-        });
+        };
         o += 40;
+        /* trailing {u16 slen, char src[slen]} — expression source
+           text; absent in replies from older daemons */
+        if (o + 2 <= r.payload.length) {
+          const slen = d.getUint16(o, true);
+          o += 2;
+          if (o + slen <= r.payload.length) {
+            if (slen > 0) row.src = dec.decode(r.payload.slice(o, o + slen));
+            o += slen;
+          } else {
+            break; /* desynced — stop parsing rows */
+          }
+        }
+        out.push(row);
       }
       return out;
     });

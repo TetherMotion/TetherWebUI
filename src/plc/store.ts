@@ -37,6 +37,23 @@ export interface PlcProject {
   /** watch-pane expressions — persisted with the project so a debug
       session survives reloads and project switches. */
   watchExprs?: string[];
+  /** source-level breakpoints (ST editor gutter) — definitions persist;
+      armed state lives in the runtime and is reconciled by matching
+      the expression text reported in DBG_BREAK_LIST. */
+  srcBreaks?: SrcBreak[];
+}
+
+/** a source-level breakpoint definition: suspend the task at the scan
+    boundary when the expression (over this line's variable) turns true. */
+export interface SrcBreak {
+  /** editor buffer / symmap program name the line belongs to */
+  pou: string;
+  /** 1-based line number in the ST source */
+  line: number;
+  /** trigger expression, e.g. changed(Main.x) */
+  expr: string;
+  /** runtime task index the trigger is armed on */
+  taskIdx: number;
 }
 
 export function emptyPlcProject(): PlcProject {
@@ -63,6 +80,7 @@ export function loadProject(): PlcProject {
         watchExprs: Array.isArray(parsed.watchExprs)
           ? parsed.watchExprs.filter((x: unknown) => typeof x === 'string')
           : undefined,
+        srcBreaks: Array.isArray(parsed.srcBreaks) ? parsed.srcBreaks : undefined,
       };
     }
     // tolerate a bare fbd.v1 doc saved by an earlier version
@@ -104,6 +122,7 @@ export function plcProjectFromJson(parsed: unknown): PlcProject | undefined {
         watchExprs: Array.isArray(u.watchExprs)
           ? u.watchExprs.filter((x): x is string => typeof x === 'string')
           : undefined,
+        srcBreaks: Array.isArray(u.srcBreaks) ? (u.srcBreaks as never) : undefined,
       };
     }
   }

@@ -168,6 +168,57 @@ test.describe('TetherPLC IDE — live runtime', () => {
     await expect(progHead(page)).toContainText('running');
   });
 
+  test('source breakpoints: gutter click arms, hit suspends the task', async ({
+    page,
+  }) => {
+    /* full source-level flow: write ST, deploy, click the editor gutter
+       on the counter line — the IDE derives changed(cnt), arms it as an
+       expr trigger, and the hit suspends the scan task. */
+    await freshPlcProject(page, LIVE_CTL);
+    await connectDashboard(page, 'operator', 'ws://127.0.0.1:8090/tether-io');
+    await openPlcIde(page);
+    await newPou(page, 'program');
+    await edKind(page, 'ST');
+    await setStSource(
+      page,
+      'PROGRAM POU1\nVAR\n    cnt : DINT := 0;\nEND_VAR\ncnt := cnt + 1;\nEND_PROGRAM',
+    );
+    await act(page, 'Debug');
+    await pane(page, 'Run');
+    await clickAndConfirm(page, progOps(page, 'build & deploy'));
+    await expect(page.locator('.plc-status')).toContainText('deployed', {
+      timeout: 60_000,
+    });
+
+    /* back to the ST editor — the tab persists across activities */
+    await act(page, 'Program');
+    const line = page.locator('.cm-line', { hasText: 'cnt := cnt + 1' }).first();
+    await expect(line).toHaveCount(1, { timeout: 10_000 });
+    const gutters = page.locator('.cm-gutters').first();
+    const lb = await line.boundingBox();
+    const gb = await gutters.boundingBox();
+    if (!lb || !gb) throw new Error('editor geometry missing');
+    /* click inside the breakpoint gutter strip at the line's height */
+    await page.mouse.click(gb.x + 6, lb.y + lb.height / 2);
+    /* cnt increments every scan, so the hit flash overrides the arm
+       flash within milliseconds — the marker proves the armed state,
+       the hit flash proves the trigger fired */
+    await expect(page.locator('.st-bp-armed')).toHaveCount(1, { timeout: 10_000 });
+    await expect(page.locator('.plc-status')).toContainText('breakpoint hit: POU1 line 5', {
+      timeout: 20_000,
+    });
+
+    /* cleanup: clear all breakpoints and resume the task */
+    await act(page, 'Debug');
+    await pane(page, 'Tasks');
+    const clearAll = page.locator('button', { hasText: 'clear all' });
+    if (await clearAll.count()) await clearAll.first().click();
+    await act(page, 'Debug');
+    await pane(page, 'Run');
+    const resumeBtn = progTable(page).locator('button', { hasText: 'resume' }).first();
+    if (await resumeBtn.count()) await resumeBtn.click();
+  });
+
   test('build & deploy ships the project package to the live runtime', async ({
     page,
   }) => {
@@ -635,8 +686,8 @@ test.describe('TetherPLC IDE — live runtime', () => {
     const val = (name: string) => {
       const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       return page
-        .locator('td', { hasText: new RegExp(`^${esc}$`) })
-        .locator('xpath=following-sibling::td[2]');
+        .locator('.plc-entry-name', { hasText: new RegExp(`^${esc}$`) })
+        .locator('xpath=../following-sibling::td[2]');
     };
     const num = async (name: string) => Number(await val(name).textContent());
     try {

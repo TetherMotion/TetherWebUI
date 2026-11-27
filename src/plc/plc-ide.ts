@@ -107,6 +107,7 @@ import {
   remoteProjectInfo,
   saveProject,
   saveProjectRemote,
+  SrcBreak,
 } from './store';
 import * as pa from './projectapi';
 import { deleteSnapshot, diffSummary, getSnapshot, historyIndex, pushSnapshot } from './history';
@@ -668,6 +669,10 @@ export class TetherPlcIde extends LitElement {
   private traceChs: { name: string; off: bigint; len: number }[] = [];
   private watchExprInput = '';
   private watchCatFilter = '';
+  /** runtime handles of armed source breakpoints, keyed `pou:line` —
+      session state reconciled against DBG_BREAK_LIST by expr text */
+  private bpHandles = new Map<string, number>();
+  private bpLinesMemo = new Map<string, { sig: string; lines: Map<number, boolean> }>();
   /** watch expressions live in the project document — they persist
       across reloads and ride along into manifest.ui. */
   private get watchExprs(): string[] {
@@ -1423,6 +1428,154 @@ export class TetherPlcIde extends LitElement {
     else if (d.action === 'usages') this.usagesPanel = { name: d.name ?? '', list: d.usages ?? [] };
     else if (d.action === 'rename' && d.name !== undefined && d.from !== undefined)
       void this.stRename(d.name, pou, d.from);
+  }
+
+  // ---- source-level breakpoints --------------------------------------
+
+  /** gutter lines for an st-editor buffer: line → armed. Memoized — the
+      editor reconfigures its gutter whenever the Map identity changes,
+      so identical sets must reuse the object. */
+  private breakLinesFor(pouName: string): Map<number, boolean> {
+    const bps = (this.project.srcBreaks ?? []).filter((b) => b.pou === pouName);
+    const sig = bps
+      .map((b) => `${b.line}:${this.bpHandles.has(`${b.pou}:${b.line}`) ? 1 : 0}`)
+      .sort()
+      .join(',');
+    const memo = this.bpLinesMemo.get(pouName);
+    if (memo && memo.sig === sig) return memo.lines;
+    const lines = new Map<number, boolean>();
+    for (const b of bps) lines.set(b.line, this.bpHandles.has(`${b.pou}:${b.line}`));
+    this.bpLinesMemo.set(pouName, { sig, lines });
+    return lines;
+  }
+
+  /** toggle handler for `st-break` gutter clicks. */
+  private onStBreak(pouName: string, line: number): void {
+    const bps = this.project.srcBreaks ?? [];
+    const idx = bps.findIndex((b) => b.pou === pouName && b.line === line);
+    const key = `${pouName}:${line}`;
+    if (idx >= 0) {
+      const bp = bps[idx]!;
+      const handle = this.bpHandles.get(key);
+      if (handle !== undefined) {
+        /* armed — disarm and remove the definition entirely */
+        void this.ctlOp('breakpoint clear', () => this.ctl.dbgBreakClear(handle)).then(() => {
+          this.bpHandles.delete(key);
+          this.project.srcBreaks = (this.project.srcBreaks ?? []).filter(
+            (b) => !(b.pou === pouName && b.line === line),
+          );
+          this.save();
+          this.refreshCtl();
+        });
+      } else {
+        /* persisted but not armed (reload / stale) — re-arm */
+        void this.armSrcBreak(bp);
+      }
+      return;
+    }
+    /* new breakpoint: derive the trigger variable from the line */
+    const v = this.pickLineVar(pouName, line);
+    if (!v) {
+      this.flash('no variable on this line — breakpoints trigger on a variable change');
+      return;
+    }
+    const bp = { pou: pouName, line, expr: `changed(${v})`, taskIdx: 0 };
+    this.project.srcBreaks = [...bps, bp];
+    this.save();
+    void this.armSrcBreak(bp);
+  }
+
+  /** arm a source breakpoint on the runtime; the handle is session
+      state, reconciliation happens in refreshCtl via the expr text. */
+  private async armSrcBreak(bp: { pou: string; line: number; expr: string; taskIdx: number }): Promise<void> {
+    if (this.ctlOk === false) {
+      this.flash('backend unreachable — connect first, then click the breakpoint again');
+      this.requestUpdate();
+      return;
+    }
+    try {
+      const h = await this.ctl.dbgBreakExpr(bp.taskIdx, bp.expr);
+      this.bpHandles.set(`${bp.pou}:${bp.line}`, h);
+      this.flash(
+        `breakpoint armed: ${bp.expr} — task suspends at the scan boundary when it turns true`,
+      );
+      this.refreshCtl();
+    } catch (e) {
+      this.flash(`breakpoint arm failed: ${e instanceof Error ? e.message : e}`);
+      this.requestUpdate();
+    }
+  }
+
+  /** extract the trigger variable for a line: the assignment target if
+      present, else the first identifier that is a declared var of the
+      buffer. Returns the symmap path — BARE names (`x`, `t1.Q`):
+      program-instance prefixes are not part of the runtime resolver's
+      naming (verified against DBG_RESOLVE). */
+  private pickLineVar(pouName: string, line: number): string | undefined {
+    const text = this.project.stSources[pouName] ?? this.stSourcesOfPou(pouName) ?? '';
+    const lineText = text.split('\n')[line - 1] ?? '';
+    /* strip comments: (* … *) on one line, then // trailing */
+    const clean = lineText.replace(/\(\*.*?\*\)/g, ' ').replace(/\/\/.*/, ' ');
+    const KEYWORDS = new Set([
+      'if', 'then', 'else', 'elsif', 'end_if', 'for', 'to', 'by', 'do', 'end_for',
+      'while', 'end_while', 'repeat', 'until', 'end_repeat', 'case', 'of', 'end_case',
+      'var', 'end_var', 'var_input', 'var_output', 'var_in_out', 'var_global', 'var_temp',
+      'program', 'function_block', 'function', 'true', 'false', 'and', 'or', 'xor',
+      'not', 'mod', 'return', 'type', 'end_type', 'struct', 'end_struct', 'at',
+      'retain', 'constant', 'exit',
+    ]);
+    /* any non-keyword identifier is a candidate — ST-authored POUs
+       have no reliably parsed interface here, and the runtime
+       compile-checks the path at arm time anyway (errors name the
+       offending term, surfaced in the flash) */
+    const usable = (word: string): boolean => !KEYWORDS.has(word.toLowerCase());
+    /* assignment target first: `x :=` or `x[i] :=` — array/struct
+       roots trigger on any element change (whole-path compare) */
+    const assign = /\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*(?:\[[^\]]*\])?\s*:=/.exec(clean);
+    if (assign && usable(assign[1]!.split('.')[0]!)) return assign[1];
+    /* else first plain identifier that is usable — dotted FB member
+       paths (t1.Q) captured as one unit */
+    for (const m of clean.matchAll(/\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\b/g)) {
+      const w = m[1]!;
+      const root = w.split('.')[0]!;
+      if (!usable(root)) continue;
+      /* skip type names in declarations (x : INT) and FB call typing */
+      if (/^(bool|sint|int|dint|lint|usint|uint|udint|ulint|real|lreal|byte|word|dword|time|string|ton|tof|tp|r_trig|f_trig|ctu|ctd|ctud)(\..+)?$/i.test(w))
+        continue;
+      /* an instance name immediately followed by `(` is an FB call —
+         the instance itself is not scalar; its .Q output is the
+         meaningful trigger */
+      const after = clean.slice((m.index ?? 0) + w.length).trimStart();
+      if (!w.includes('.') && after.startsWith('(')) return `${w}.Q`;
+      return w;
+    }
+    return undefined;
+  }
+
+  /** st source text for a buffer name — fbd POU or library file. */
+  private stSourcesOfPou(pouName: string): string | undefined {
+    return this.project.stSources[pouName];
+  }
+
+  /** reconcile armed handles against the runtime break list — expr
+      triggers carry their source text since DBG_BREAK_LIST v2. */
+  private reconcileSrcBreaks(): void {
+    const bps = this.project.srcBreaks ?? [];
+    const runtime = (this.breaks ?? []).filter((b) => b.cmp === 0xff && b.src);
+    let changed = false;
+    for (const bp of bps) {
+      const key = `${bp.pou}:${bp.line}`;
+      const hit = runtime.find((r) => r.src === bp.expr && !r.stale);
+      const cur = this.bpHandles.get(key);
+      if (hit && cur !== hit.handle) {
+        this.bpHandles.set(key, hit.handle);
+        changed = true;
+      } else if (!hit && cur !== undefined) {
+        this.bpHandles.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) this.requestUpdate();
   }
 
   /** open `pouName`'s ST source (fbd POU or attached lib file) at `off`. */
@@ -2741,7 +2894,13 @@ export class TetherPlcIde extends LitElement {
     const pou = this.project.fbd.pous.find((p) => p.id === this.selPou) ?? this.project.fbd.pous[0];
     if (!pou) return html`<p class="plc-dim">No POU selected.</p>`;
     return html`
-      <h3>${pou.name} <span class="plc-dim">structured text</span></h3>
+      <h3>
+        ${pou.name} <span class="plc-dim">structured text</span>
+        <span class="plc-dim plc-st-hint"
+          >— click the left gutter to break when a line's variable changes; F12 goto ·
+          ⇧F12 usages · F2 rename</span
+        >
+      </h3>
       <st-editor
         class="plc-st-editor"
         .value=${this.project.stSources[pou.name] ?? ''}
@@ -2751,8 +2910,10 @@ export class TetherPlcIde extends LitElement {
         }}
         .world=${this.stNavWorld()}
         .pouName=${pou.name}
+        .breakLines=${this.breakLinesFor(pou.name)}
         @change=${(e: CustomEvent<string>) => this.onStEdit(pou, e.detail)}
         @st-nav=${(e: CustomEvent<StNavEvent>) => this.onStNav(e)}
+        @st-break=${(e: CustomEvent<{ line: number }>) => this.onStBreak(pou.name, e.detail.line)}
       ></st-editor>
       ${
         this.usagesPanel
@@ -2793,12 +2954,14 @@ export class TetherPlcIde extends LitElement {
         .symbols=${{ pous: [], vars: [] }}
         .world=${this.stNavWorld()}
         .pouName=${name}
+        .breakLines=${this.breakLinesFor(name)}
         @change=${(e: CustomEvent<string>) => {
           this.project.stSources[name] = e.detail;
           this.save();
           if (mirror) this.queueFileSync(name);
         }}
         @st-nav=${(e: CustomEvent<StNavEvent>) => this.onStNav(e)}
+        @st-break=${(e: CustomEvent<{ line: number }>) => this.onStBreak(name, e.detail.line)}
       ></st-editor>
     `;
   }
@@ -3405,7 +3568,7 @@ export class TetherPlcIde extends LitElement {
                         (e) => html`
                           <tr>
                             <td>
-                              ${e.name}
+                              <span class="plc-entry-name">${e.name}</span>
                               <button
                                 class="chip-btn plc-watch-add"
                                 title="add to the watch expression list"
@@ -6447,7 +6610,7 @@ export class TetherPlcIde extends LitElement {
                     ${b.taskIdx}
                     ${
                     b.cmp === 0xff
-                      ? 'expr'
+                      ? html`expr ${b.src ? html`<code>${b.src}</code>` : ''}`
                       : html`blob[${b.offset}..${b.len}] ${DBG_CMP[b.cmp] ?? b.cmp} ${b.value}`
                   }
                     · hits ${b.hits}
@@ -7940,7 +8103,24 @@ export class TetherPlcIde extends LitElement {
       }
       if (e.type === EV.DBG_BREAK && e.payload.length >= 8) {
         const d = new DataView(e.payload.buffer, e.payload.byteOffset);
-        this.flash(`trigger ${d.getUint32(0, true)} hit on task ${d.getUint32(4, true)}`);
+        const handle = d.getUint32(0, true);
+        const task = d.getUint32(4, true);
+        /* correlate with a source breakpoint when the handle is one of
+           ours — the flash then names the line instead of the handle */
+        const src = [...this.bpHandles.entries()].find(([, h]) => h === handle);
+        if (src) {
+          const [key] = src;
+          const bp = (this.project.srcBreaks ?? []).find(
+            (b) => `${b.pou}:${b.line}` === key,
+          );
+          this.flash(
+            bp
+              ? `breakpoint hit: ${bp.pou} line ${bp.line} — ${bp.expr}; task ${task} suspended`
+              : `breakpoint hit: ${key} — task ${task} suspended`,
+          );
+        } else {
+          this.flash(`trigger ${handle} hit on task ${task}`);
+        }
       }
       if (e.type === EV.DBG_WATCH && e.payload.length >= 16) {
         /* {u32 handle, u64 seq, u32 n, {u32 len, u8 data[]}*} */
@@ -8084,6 +8264,7 @@ export class TetherPlcIde extends LitElement {
           if (expired.length)
             this.forces = await this.ctl.dbgForceList().catch(() => this.forces);
         }
+        this.reconcileSrcBreaks();
         /* journal fetch only pays off while the Events pane is
            open — keep the map warm otherwise cheaply            */
         if (this.pane === 'events' && this.mqttConns?.length) {
