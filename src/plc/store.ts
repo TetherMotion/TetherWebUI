@@ -34,6 +34,9 @@ export interface PlcProject {
   /** user-defined alarm rules (Alarms pane) — compiled into the
       generated `AlarmRules` FBD program on demand. */
   alarms?: AlarmRule[];
+  /** watch-pane expressions — persisted with the project so a debug
+      session survives reloads and project switches. */
+  watchExprs?: string[];
 }
 
 export function emptyPlcProject(): PlcProject {
@@ -57,6 +60,9 @@ export function loadProject(): PlcProject {
             ? (parsed.fileMap as Record<string, string>)
             : undefined,
         alarms: Array.isArray(parsed.alarms) ? parsed.alarms : undefined,
+        watchExprs: Array.isArray(parsed.watchExprs)
+          ? parsed.watchExprs.filter((x: unknown) => typeof x === 'string')
+          : undefined,
       };
     }
     // tolerate a bare fbd.v1 doc saved by an earlier version
@@ -95,6 +101,9 @@ export function plcProjectFromJson(parsed: unknown): PlcProject | undefined {
             ? (u.fileMap as Record<string, string>)
             : undefined,
         alarms: Array.isArray(u.alarms) ? (u.alarms as never) : undefined,
+        watchExprs: Array.isArray(u.watchExprs)
+          ? u.watchExprs.filter((x): x is string => typeof x === 'string')
+          : undefined,
       };
     }
   }

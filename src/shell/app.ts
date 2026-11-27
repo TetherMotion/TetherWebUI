@@ -356,6 +356,12 @@ export class TetherShell extends TileElement {
         sub: hint,
         run: () => ide()?.command(name),
       });
+    items.push({
+      icon: 'list',
+      title: 'keyboard shortcuts',
+      sub: 'cheat sheet — also opens on ?',
+      run: () => ide()?.toggleShortcuts(),
+    });
     for (const s of this.hub?.signals ?? []) {
       if (s.name.startsWith('plc.'))
         items.push({

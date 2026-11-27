@@ -556,6 +556,7 @@ export class TetherPlcIde extends LitElement {
     historyOpen: { state: true },
     inputDlg: { state: true },
     confirmDlg: { state: true },
+    shortcutsOpen: { state: true },
   };
 
   declare pane: Pane;
@@ -606,6 +607,8 @@ export class TetherPlcIde extends LitElement {
   private inputDlgResolve?: (v: string | null) => void;
   private _inputDlgFocused = false;
   private _confirmDlgFocused = false;
+  /** keyboard-shortcut cheat sheet overlay. */
+  declare shortcutsOpen: boolean;
   /** modal confirm — replaces the native confirm() for destructive ops. */
   declare confirmDlg?: { title: string; body: string; okLabel: string };
   private confirmDlgResolve?: (v: boolean) => void;
@@ -656,8 +659,16 @@ export class TetherPlcIde extends LitElement {
   private dbgForceTtl = '0'; // minutes; '0' = until force-clear
   private traceChs: { name: string; off: bigint; len: number }[] = [];
   private watchExprInput = '';
-  private watchExprs: string[] = [];
-  private exprHistories: number[][] = [];
+  /** watch expressions live in the project document — they persist
+      across reloads and ride along into manifest.ui. */
+  private get watchExprs(): string[] {
+    if (!this.project.watchExprs) this.project.watchExprs = [];
+    return this.project.watchExprs;
+  }
+
+  /** sparkline sample history keyed by expression text — immune to
+      reorder/remove index drift and project switches. */
+  private exprHistories = new Map<string, number[]>();
   private traceNoFreeze = false;
   private watchChs: { name: string; off: bigint; len: number }[] = [];
   private watchVals = new Map<number, string[]>();
@@ -756,8 +767,22 @@ export class TetherPlcIde extends LitElement {
     return this;
   }
 
+  private onGlobalKey = (e: KeyboardEvent): void => {
+    const t = e.target as HTMLElement | null;
+    if (
+      t &&
+      (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+    )
+      return;
+    if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      this.toggleShortcuts();
+      e.preventDefault();
+    }
+  };
+
   connectedCallback(): void {
     super.connectedCallback();
+    this.addEventListener('keydown', this.onGlobalKey);
     this.syncHub();
     void this.loadCatalog();
     /* bring the ctl plane up on load: status, /ws event subscription,
@@ -803,6 +828,61 @@ export class TetherPlcIde extends LitElement {
     sessionStorage.setItem(TPL_PICKER_SESSION_KEY, '1');
     if (forever) localStorage.setItem(TPL_PICKER_FOREVER_KEY, '1');
     this.requestUpdate();
+  }
+
+  /** public toggle — the ⌘K palette reaches this through ide(). */
+  toggleShortcuts(): void {
+    this.shortcutsOpen = !this.shortcutsOpen;
+    this.requestUpdate();
+  }
+
+  private static SHORTCUTS: [string, string][] = [
+    ['⌘K / ctrl-K', 'jump anywhere — palette'],
+    ['?', 'this cheat sheet'],
+    ['F2', 'rename the symbol under the caret (ST)'],
+    ['B', 'block library (canvas)'],
+    ['P', 'probe the selected wire (canvas)'],
+    ['Del / ⌫', 'delete selection'],
+    ['Esc', 'cancel placing/wire — close dialogs'],
+    ['ctrl-Z / ctrl-Y', 'undo / redo'],
+    ['ctrl-C/V/D', 'copy / paste / duplicate blocks'],
+    ['ctrl-A', 'select all blocks in the network'],
+    ['dbl-click canvas', 'open the block library'],
+    ['dbl-click note/block', 'edit text inline'],
+    ['shift-click pin', 'negate the pin'],
+    ['shift-click library item', 'multi-place (library stays open)'],
+    ['drag background', 'box-select'],
+    ['ctrl/middle-drag', 'pan'],
+    ['wheel', 'zoom'],
+  ];
+
+  private shortcutsDialog(): unknown {
+    if (!this.shortcutsOpen) return nothing;
+    return html`
+      <div
+        class="plc-tpl-overlay"
+        @click=${(e: Event) => {
+          if (e.target === e.currentTarget) this.toggleShortcuts();
+        }}
+      >
+        <div class="plc-tpl-dialog" style="max-width:26rem">
+          <div class="plc-tpl-title">Keyboard shortcuts</div>
+          <table class="plc-table">
+            <tbody>
+              ${TetherPlcIde.SHORTCUTS.map(
+                ([k, d]) => html`<tr>
+                  <td><code>${k}</code></td>
+                  <td class="plc-dim">${d}</td>
+                </tr>`,
+              )}
+            </tbody>
+          </table>
+          <div class="plc-tpl-foot">
+            <button class="chip-btn" @click=${() => this.toggleShortcuts()}>close</button>
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   /** modal confirm — promise resolves true on ok, false otherwise. */
@@ -1091,6 +1171,7 @@ export class TetherPlcIde extends LitElement {
   }
 
   disconnectedCallback(): void {
+    this.removeEventListener('keydown', this.onGlobalKey);
     this.unsubs.forEach((u) => u());
     this.unsubs = [];
     this.bindingRelease?.();
@@ -1658,6 +1739,7 @@ export class TetherPlcIde extends LitElement {
         ${this.historyOpen ? this.historyDialog() : nothing}
         ${this.inputDlg ? this.inputDialog() : nothing}
         ${this.confirmDlg ? this.confirmDialog() : nothing}
+        ${this.shortcutsDialog()}
         ${this.projPickerOpen ? this.projectPicker() : nothing}
       </div>
     `;
@@ -2057,7 +2139,7 @@ export class TetherPlcIde extends LitElement {
   watchKey(name: string): void {
     if (!this.watchExprs.includes(name)) {
       this.watchExprs.push(name);
-      this.exprHistories.push([]);
+      this.save();
     }
     this.dockTab = 'watch';
     this.dockOpen = true;
@@ -3088,31 +3170,60 @@ export class TetherPlcIde extends LitElement {
   private sampleExprs(): void {
     const hub = this.hub;
     if (!hub) return;
-    this.watchExprs.forEach((ex, i) => {
+    for (const ex of this.watchExprs) {
       const v = evalWatchExpr(ex, (n) => {
         const raw = hub.values.get(n);
         return typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : undefined;
       });
-      if (v === undefined || !Number.isFinite(v)) return;
-      const h = this.exprHistories[i] ?? (this.exprHistories[i] = []);
+      if (v === undefined || !Number.isFinite(v)) continue;
+      let h = this.exprHistories.get(ex);
+      if (!h) this.exprHistories.set(ex, (h = []));
       if (h[h.length - 1] !== v) {
         h.push(v);
         if (h.length > 120) h.shift();
       }
-    });
+    }
   }
 
   private addWatchExpr(): void {
     const ex = this.watchExprInput.trim();
     if (!ex || this.watchExprs.includes(ex)) return;
     this.watchExprs.push(ex);
-    this.exprHistories.push([]);
     this.watchExprInput = '';
+    this.save();
     this.requestUpdate();
   }
 
-  private exprHistory(i: number): number[] {
-    return this.exprHistories[i] ?? [];
+  private removeWatchExpr(i: number): void {
+    const ex = this.watchExprs[i];
+    this.watchExprs.splice(i, 1);
+    if (ex) this.exprHistories.delete(ex);
+    this.save();
+    this.requestUpdate();
+  }
+
+  private moveWatchExpr(i: number, dir: -1 | 1): void {
+    const j = i + dir;
+    if (j < 0 || j >= this.watchExprs.length) return;
+    const arr = this.watchExprs;
+    [arr[i], arr[j]] = [arr[j]!, arr[i]!];
+    this.save();
+    this.requestUpdate();
+  }
+
+  /** download one expression's sampled history as CSV. */
+  private exportWatchCsv(ex: string): void {
+    const h = this.exprHistories.get(ex) ?? [];
+    const csv = `sample,${ex.replaceAll(',', ';')}\n${h.map((v, k) => `${k},${v}`).join('\n')}\n`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = `watch-${ex.replaceAll(/[^A-Za-z0-9_.-]+/g, '_').slice(0, 60)}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  private exprHistory(ex: string): number[] {
+    return this.exprHistories.get(ex) ?? [];
   }
 
   private watchPane(): TemplateResult {
@@ -3176,16 +3287,35 @@ export class TetherPlcIde extends LitElement {
                         <td class=${v === undefined ? 'plc-dim' : ''}>
                           ${v === undefined ? '—' : v}
                         </td>
-                        <td>${v === undefined ? nothing : sparkline(this.exprHistory(i))}</td>
-                        <td>
+                        <td>${v === undefined ? nothing : sparkline(this.exprHistory(ex))}</td>
+                        <td class="plc-watch-ops">
+                          <button
+                            class="chip-btn"
+                            title="move up"
+                            ?disabled=${i === 0}
+                            @click=${() => this.moveWatchExpr(i, -1)}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            class="chip-btn"
+                            title="move down"
+                            ?disabled=${i === this.watchExprs.length - 1}
+                            @click=${() => this.moveWatchExpr(i, 1)}
+                          >
+                            ↓
+                          </button>
+                          <button
+                            class="chip-btn"
+                            title="download the sampled history as CSV"
+                            @click=${() => this.exportWatchCsv(ex)}
+                          >
+                            csv
+                          </button>
                           <button
                             class="chip-btn"
                             title="remove this watch expression"
-                            @click=${() => {
-                              this.watchExprs.splice(i, 1);
-                              this.exprHistories.splice(i, 1);
-                              this.requestUpdate();
-                            }}
+                            @click=${() => this.removeWatchExpr(i)}
                           >
                             ×
                           </button>
