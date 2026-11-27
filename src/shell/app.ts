@@ -217,9 +217,14 @@ export class TetherShell extends TileElement {
     }));
     const tiles = autoBoardTiles(entries);
     if (tiles.length <= 1) {
+      /* guidance, not a dead-end error: the path is write logic →
+         build & deploy → come back — the catalog only exists once a
+         program runs */
       hub.toast(
-        'No plc.* catalog entries — deploy a PLC program first',
-        'error',
+        'No running PLC program yet — write logic in the Program activity, ' +
+          'build & deploy it, then create the Auto (PLC) board again: ' +
+          'it derives its tiles from the live program catalog',
+        'info',
       );
       return undefined;
     }
@@ -740,6 +745,16 @@ export class TetherShell extends TileElement {
         }}
       >
         ${icon('plug-zap')}<span class="rail-act-label">Connect</span>
+      </button>
+      <button
+        class="rail-btn rail-act"
+        title="Settings — poll/stream intervals, display"
+        @click=${() => {
+          this.overlay = this.overlay === 'settings' ? undefined : 'settings';
+          this.requestUpdate();
+        }}
+      >
+        ${icon('sliders-horizontal')}<span class="rail-act-label">Settings</span>
       </button>
     </aside>`;
   }

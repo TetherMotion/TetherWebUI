@@ -31,7 +31,7 @@ test.describe('rail + devices', () => {
     const labels = await page.locator('.rail .rail-act-label').allTextContents();
     expect(labels.map((s) => s.trim())).toEqual([
       'Configure', 'Program', 'Debug', 'Operate', 'Devices',
-      'Alarms', 'Events', 'Connect',
+      'Alarms', 'Events', 'Connect', 'Settings',
     ]);
 
     // uniform width: every button sits on the same rail-act column
