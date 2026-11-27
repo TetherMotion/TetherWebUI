@@ -208,6 +208,13 @@ test.describe('TetherPLC IDE — live runtime', () => {
       timeout: 20_000,
     });
 
+    /* the hit leaves the task suspended — the persistent toolbar chip
+       must warn (a stopped scan means the PLC is not controlling) and
+       offer resume */
+    const chip = page.locator('.plc-suspchip');
+    await expect(chip).toHaveCount(1, { timeout: 15_000 });
+    await expect(chip).toContainText('suspended');
+
     /* cleanup: clear all breakpoints and resume the task */
     await act(page, 'Debug');
     await pane(page, 'Tasks');

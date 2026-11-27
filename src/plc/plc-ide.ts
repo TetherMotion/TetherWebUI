@@ -1329,6 +1329,31 @@ export class TetherPlcIde extends LitElement {
     }, 3000);
   }
 
+  /** persistent toolbar warning while any runtime task is suspended —
+      a stopped scan means the PLC is not controlling, and breakpoint
+      hits land here. Offers resume directly. */
+  private suspendedTasksChip(): unknown {
+    const susp = (this.prog?.tasks ?? [])
+      .map((t, i) => ({ t, i }))
+      .filter(({ t }) => t.state === 2);
+    if (!susp.length) return nothing;
+    return html`<span
+      class="plc-suspchip fbd-warn"
+      title="a suspended task does not scan — the PLC is not controlling its outputs. Suspended by a breakpoint hit or Debug → Run."
+    >
+      ⚠ ${susp.length === 1 ? `task ${susp[0]!.i} suspended` : `${susp.length} tasks suspended`}
+      <button
+        class="chip-btn"
+        title="resume all suspended tasks"
+        @click=${() => {
+          for (const { i } of susp) void this.ctlOp('resume', () => this.ctl.taskResume(i));
+        }}
+      >
+        resume
+      </button>
+    </span>`;
+  }
+
   // ---- actions -------------------------------------------------------
 
   private onImport(): void {
@@ -1919,6 +1944,7 @@ export class TetherPlcIde extends LitElement {
             ${this.compiling ? 'checking…' : 'check'}
           </button>
           ${this.status ? html`<span class="plc-status">${this.status}</span>` : nothing}
+          ${this.suspendedTasksChip()}
           ${
             this.compileStatus
               ? html`<span
