@@ -1449,8 +1449,11 @@ export class TetherPlcIde extends LitElement {
     return lines;
   }
 
-  /** toggle handler for `st-break` gutter clicks. */
-  private onStBreak(pouName: string, line: number): void {
+  /** toggle handler for `st-break` gutter clicks. `custom` (shift-click)
+      opens the expression dialog instead of arming the derived
+      changed() default — any trigger expression over symmap paths is
+      valid (see Debug → Tasks → arm expr). */
+  private onStBreak(pouName: string, line: number, custom = false, text?: string): void {
     const bps = this.project.srcBreaks ?? [];
     const idx = bps.findIndex((b) => b.pou === pouName && b.line === line);
     const key = `${pouName}:${line}`;
@@ -1474,12 +1477,29 @@ export class TetherPlcIde extends LitElement {
       return;
     }
     /* new breakpoint: derive the trigger variable from the line */
-    const v = this.pickLineVar(pouName, line);
+    const v = this.pickLineVar(pouName, line, text);
     if (!v) {
       this.flash('no variable on this line — breakpoints trigger on a variable change');
       return;
     }
-    const bp = { pou: pouName, line, expr: `changed(${v})`, taskIdx: 0 };
+    const derived = `changed(${v})`;
+    if (custom) {
+      void this.promptInput(
+        `breakpoint at ${pouName} line ${line} — trigger expression`,
+        derived,
+        'paths are bare symmap names; changed()/rising()/falling(), comparisons, && || arithmetic. ' +
+          'The task suspends at the scan boundary when the expression turns true.',
+      ).then((text) => {
+        const expr = text?.trim();
+        if (!expr) return;
+        const bp = { pou: pouName, line, expr, taskIdx: 0 };
+        this.project.srcBreaks = [...(this.project.srcBreaks ?? []), bp];
+        this.save();
+        void this.armSrcBreak(bp);
+      });
+      return;
+    }
+    const bp = { pou: pouName, line, expr: derived, taskIdx: 0 };
     this.project.srcBreaks = [...bps, bp];
     this.save();
     void this.armSrcBreak(bp);
@@ -1511,9 +1531,16 @@ export class TetherPlcIde extends LitElement {
       buffer. Returns the symmap path — BARE names (`x`, `t1.Q`):
       program-instance prefixes are not part of the runtime resolver's
       naming (verified against DBG_RESOLVE). */
-  private pickLineVar(pouName: string, line: number): string | undefined {
-    const text = this.project.stSources[pouName] ?? this.stSourcesOfPou(pouName) ?? '';
-    const lineText = text.split('\n')[line - 1] ?? '';
+  private pickLineVar(pouName: string, line: number, clickText?: string): string | undefined {
+    /* the gutter click carries the line text (the editor document is
+       authoritative); falling back to the project model covers
+       programmatic callers */
+    const lineText =
+      clickText ??
+      (this.project.stSources[pouName] ?? this.stSourcesOfPou(pouName) ?? '').split('\n')[
+        line - 1
+      ] ??
+      '';
     /* strip comments: (* … *) on one line, then // trailing */
     const clean = lineText.replace(/\(\*.*?\*\)/g, ' ').replace(/\/\/.*/, ' ');
     const KEYWORDS = new Set([
@@ -2897,8 +2924,8 @@ export class TetherPlcIde extends LitElement {
       <h3>
         ${pou.name} <span class="plc-dim">structured text</span>
         <span class="plc-dim plc-st-hint"
-          >— click the left gutter to break when a line's variable changes; F12 goto ·
-          ⇧F12 usages · F2 rename</span
+          >— click the left gutter to break when a line's variable changes (shift-click:
+          custom expression); F12 goto · ⇧F12 usages · F2 rename</span
         >
       </h3>
       <st-editor
@@ -2913,7 +2940,8 @@ export class TetherPlcIde extends LitElement {
         .breakLines=${this.breakLinesFor(pou.name)}
         @change=${(e: CustomEvent<string>) => this.onStEdit(pou, e.detail)}
         @st-nav=${(e: CustomEvent<StNavEvent>) => this.onStNav(e)}
-        @st-break=${(e: CustomEvent<{ line: number }>) => this.onStBreak(pou.name, e.detail.line)}
+        @st-break=${(e: CustomEvent<{ line: number; custom?: boolean; text: string }>) =>
+          this.onStBreak(pou.name, e.detail.line, e.detail.custom, e.detail.text)}
       ></st-editor>
       ${
         this.usagesPanel
@@ -2961,7 +2989,8 @@ export class TetherPlcIde extends LitElement {
           if (mirror) this.queueFileSync(name);
         }}
         @st-nav=${(e: CustomEvent<StNavEvent>) => this.onStNav(e)}
-        @st-break=${(e: CustomEvent<{ line: number }>) => this.onStBreak(name, e.detail.line)}
+        @st-break=${(e: CustomEvent<{ line: number; custom?: boolean; text: string }>) =>
+          this.onStBreak(name, e.detail.line, e.detail.custom, e.detail.text)}
       ></st-editor>
     `;
   }

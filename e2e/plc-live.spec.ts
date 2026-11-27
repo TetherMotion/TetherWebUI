@@ -219,6 +219,40 @@ test.describe('TetherPLC IDE — live runtime', () => {
     if (await resumeBtn.count()) await resumeBtn.click();
   });
 
+  test('source breakpoints: shift-click opens the custom expression dialog', async ({
+    page,
+  }) => {
+    await freshPlcProject(page, LIVE_CTL);
+    await connectDashboard(page, 'operator', 'ws://127.0.0.1:8090/tether-io');
+    await openPlcIde(page);
+    await newPou(page, 'program');
+    await edKind(page, 'ST');
+    await setStSource(
+      page,
+      'PROGRAM POU1\nVAR\n    cnt : DINT := 0;\nEND_VAR\ncnt := cnt + 1;\nEND_PROGRAM',
+    );
+
+    const line = page.locator('.cm-line', { hasText: 'cnt := cnt + 1' }).first();
+    await expect(line).toHaveCount(1, { timeout: 10_000 });
+    const gb = await page.locator('.cm-gutters').first().boundingBox();
+    const lb = await line.boundingBox();
+    if (!lb || !gb) throw new Error('editor geometry missing');
+    /* shift-click: the input dialog opens with the derived expression */
+    await page.keyboard.down('Shift');
+    await page.mouse.click(gb.x + 6, lb.y + lb.height / 2);
+    await page.keyboard.up('Shift');
+    const dlgInput = page.locator('.plc-inputdlg-in');
+    await expect(dlgInput).toHaveCount(1, { timeout: 10_000 });
+    await expect(dlgInput).toHaveValue('changed(cnt)');
+    /* edit to a condition that never turns true, then cancel instead —
+       arming is covered by the other test; here we verify the dialog
+       contract (escape closes, no breakpoint defined) */
+    await page.keyboard.press('Escape');
+    await expect(dlgInput).toHaveCount(0);
+    await expect(page.locator('.st-bp-armed')).toHaveCount(0);
+    await expect(page.locator('.st-bp-idle')).toHaveCount(0);
+  });
+
   test('build & deploy ships the project package to the live runtime', async ({
     page,
   }) => {

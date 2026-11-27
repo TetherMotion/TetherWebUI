@@ -30,6 +30,19 @@ import { stCompletion, StSymbols } from './st-complete';
 import { signatureAt, findDefinition, findUsages, wordAt } from './stnav';
 import type { StWorld, DefTarget, Usage } from './stnav';
 
+/** invisible spacer sizing the gutter strip — must NOT carry the
+    breakpoint classes (tests and users read those as real markers) */
+class BreakSpacer extends GutterMarker {
+  override toDOM(): Node {
+    const d = document.createElement('div');
+    d.style.width = '10px';
+    return d;
+  }
+  override eq(other: BreakSpacer): boolean {
+    return other instanceof BreakSpacer;
+  }
+}
+
 /** gutter dot for a source breakpoint line. */
 class BreakMarker extends GutterMarker {
   constructor(private readonly armed: boolean) {
@@ -52,6 +65,12 @@ class BreakMarker extends GutterMarker {
 export interface StBreakEvent {
   /** 1-based line number whose gutter was clicked */
   line: number;
+  /** the line's text at click time — the editor document is
+      authoritative, the project model lags by the change debounce */
+  text: string;
+  /** shift held — request a custom trigger expression instead of
+      the derived changed() default */
+  custom?: boolean;
 }
 
 /** detail payload of the `st-nav` event the IDE listens for. */
@@ -140,13 +159,17 @@ export class StEditor extends LitElement {
         if (armed === undefined) return null;
         return new BreakMarker(armed);
       },
-      initialSpacer: () => new BreakMarker(false),
+      initialSpacer: () => new BreakSpacer(),
       domEventHandlers: {
-        click: (view, line) => {
-          const no = view.state.doc.lineAt(line.from).number;
+        click: (view, line, ev) => {
+          const ln = view.state.doc.lineAt(line.from);
           this.dispatchEvent(
             new CustomEvent<StBreakEvent>('st-break', {
-              detail: { line: no },
+              detail: {
+                line: ln.number,
+                text: ln.text,
+                custom: (ev as MouseEvent).shiftKey || undefined,
+              },
               bubbles: true,
               composed: true,
             }),
