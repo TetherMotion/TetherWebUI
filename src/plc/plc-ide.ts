@@ -659,6 +659,7 @@ export class TetherPlcIde extends LitElement {
   private dbgForceTtl = '0'; // minutes; '0' = until force-clear
   private traceChs: { name: string; off: bigint; len: number }[] = [];
   private watchExprInput = '';
+  private watchCatFilter = '';
   /** watch expressions live in the project document — they persist
       across reloads and ride along into manifest.ui. */
   private get watchExprs(): string[] {
@@ -3228,9 +3229,12 @@ export class TetherPlcIde extends LitElement {
 
   private watchPane(): TemplateResult {
     const hub = this.hub;
+    const q = this.watchCatFilter.trim().toLowerCase();
     const entries = hub
       ? [...hub.params, ...hub.signals].filter(
-          (e) => e.name.startsWith('plc.') || e.group.startsWith('plc'),
+          (e) =>
+            (e.name.startsWith('plc.') || e.group.startsWith('plc')) &&
+            (!q || e.name.toLowerCase().includes(q)),
         )
       : [];
     /* evaluate watch expressions against live catalog values */
@@ -3332,8 +3336,20 @@ export class TetherPlcIde extends LitElement {
                   No live data connection — use the plug icon in the left rail to connect, then
                   values stream in.
                 </p>`
-            : entries.length
+            : entries.length || q
               ? html`
+                  <div class="plc-ops">
+                    <input
+                      class="fbd-in"
+                      placeholder="filter catalog entries…"
+                      .value=${this.watchCatFilter}
+                      @input=${(e: Event) => {
+                        this.watchCatFilter = (e.target as HTMLInputElement).value;
+                        this.requestUpdate();
+                      }}
+                    />
+                    <span class="plc-dim">${entries.length} entries</span>
+                  </div>
                   <table class="plc-table">
                     <thead>
                       <tr>
@@ -3348,7 +3364,22 @@ export class TetherPlcIde extends LitElement {
                       ${entries.map(
                         (e) => html`
                           <tr>
-                            <td>${e.name}</td>
+                            <td>
+                              ${e.name}
+                              <button
+                                class="chip-btn plc-watch-add"
+                                title="add to the watch expression list"
+                                @click=${() => {
+                                  if (!this.watchExprs.includes(e.name)) {
+                                    this.watchExprs.push(e.name);
+                                    this.save();
+                                    this.requestUpdate();
+                                  }
+                                }}
+                              >
+                                +watch
+                              </button>
+                            </td>
                             <td>${e.kind}</td>
                             <td>${hub.values.get(e.name) ?? '—'}</td>
                             <td>${sparkline(hub.history.get(e.name) ?? [])}</td>
