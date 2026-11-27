@@ -1245,6 +1245,13 @@ export class FbdCanvas extends LitElement {
                 x="${r.pos.x * GX}" y="${r.pos.y * GX}"
                 @pointerdown=${(e: PointerEvent) => this.onNoteDown(e, 'return', r.id)}>RET</text>`,
           )}
+          ${net.blocks.length === 0 && !net.wires.length
+            ? svg`<g class="fbd-emptyhint" transform="translate(60 60)">
+                <text class="fbd-emptyhint-t" x="0" y="0">empty network — double-click or press B to add a block</text>
+                <text class="fbd-emptyhint-t" x="0" y="22">wire by dragging from a round pin to another pin</text>
+                <text class="fbd-emptyhint-t" x="0" y="44">inputs/outputs: Devices &amp; I/O in the library — one click, addresses auto-allocated</text>
+              </g>`
+            : nothing}
           ${net.wires.map((w) => this.wireSvg(w, net))}
           ${net.blocks.map((b) => this.blockSvg(b, net))}
           ${this.pending ? this.pendingSvg(net) : nothing}
@@ -1273,8 +1280,8 @@ export class FbdCanvas extends LitElement {
             const warns = issues.length - errs;
             if (!issues.length)
               return html`<span class="plc-dim"
-                >ok · drag bg = box select · ctrl/middle-drag = pan · shift-click pin
-                negates</span
+                >ok · drag pin→pin = wire · drag bg = box select · ctrl/middle-drag = pan
+                · ? = shortcuts</span
               >`;
             return html`<span class=${errs ? 'fbd-warn' : 'fbd-note-warn'}
               >${errs} error${errs === 1 ? '' : 's'}${warns

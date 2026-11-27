@@ -1465,6 +1465,16 @@ tile-frame {
   font-size: 11px;
 }
 
+.fbd-emptyhint {
+  pointer-events: none;
+}
+
+.fbd-emptyhint-t {
+  font-size: 13px;
+  fill: var(--text-muted);
+  opacity: 0.75;
+}
+
 .fbd-warn {
   color: var(--status-offline);
 }
