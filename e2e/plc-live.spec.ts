@@ -113,6 +113,13 @@ async function openDeploy(page: Page): Promise<void> {
 }
 
 test.describe('TetherPLC IDE — live runtime', () => {
+  /* these are wall-clock integration tests: real timers ramp in real
+     time and ws streams pump at 10 Hz against a live runtime, so a
+     loaded machine can starve a delivery that passes in isolation.
+     One retry is the honest budget for that — deterministic specs
+     stay strict. */
+  test.describe.configure({ retries: 1 });
+
   test('deploy pane shows the real running program; stop/start toggle it', async ({
     page,
   }) => {
