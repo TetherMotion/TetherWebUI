@@ -333,6 +333,43 @@ test.describe('FBD interaction regressions', () => {
     expect(Number(rect)).toBe(b.w);
   });
 
+  test('block drag and resize track the pointer at 100% zoom', async ({ page }) => {
+    await openFreshIde(page);
+    await newPou(page, 'program');
+    await edKind(page, 'FBD');
+    await page.waitForSelector('fbd-canvas svg');
+    await page.locator('fbd-canvas .fbd-palette button[title*="variable input"]').click();
+    const b = exactBlock(page, 'v0');
+    const rect = b.locator('.fbd-rect');
+    await rect.click();
+    const before = await rect.boundingBox();
+    await page.mouse.move(before!.x + before!.width / 2, before!.y + before!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(
+      before!.x + before!.width / 2 + 120,
+      before!.y + before!.height / 2 + 80,
+      { steps: 10 },
+    );
+    await page.mouse.up();
+    const moved = await rect.boundingBox();
+    expect(Math.abs(moved!.x - before!.x - 120)).toBeLessThan(18);
+    expect(Math.abs(moved!.y - before!.y - 80)).toBeLessThan(18);
+
+    const preResize = await rect.boundingBox();
+    const handle = await page.locator('fbd-canvas .fbd-resize').boundingBox();
+    await page.mouse.move(handle!.x + handle!.width / 2, handle!.y + handle!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(
+      handle!.x + handle!.width / 2 + 120,
+      handle!.y + handle!.height / 2 + 70,
+      { steps: 10 },
+    );
+    await page.mouse.up();
+    const postResize = await rect.boundingBox();
+    expect(Math.abs(postResize!.width - preResize!.width - 120)).toBeLessThan(18);
+    expect(Math.abs(postResize!.height - preResize!.height - 70)).toBeLessThan(18);
+  });
+
   test('double-click and context menu open the full block settings dialog', async ({ page }) => {
     await openFreshIde(page);
     await newPou(page, 'program');

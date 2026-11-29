@@ -730,8 +730,20 @@ export class LdCanvas extends LitElement {
   // ---- pointer / keyboard -----------------------------------------------
 
   private svgPt(e: { clientX: number; clientY: number }): { x: number; y: number } {
-    const el = this.querySelector('svg');
+    const el = this.querySelector('svg') as SVGSVGElement | null;
     if (!el) return { x: 0, y: 0 };
+    try {
+      const m = el.getScreenCTM?.();
+      if (m) {
+        const inv = m.inverse();
+        return {
+          x: inv.a * e.clientX + inv.c * e.clientY + inv.e,
+          y: inv.b * e.clientX + inv.d * e.clientY + inv.f,
+        };
+      }
+    } catch {
+      /* fall through */
+    }
     const r = el.getBoundingClientRect();
     const vw = VB_W / this.vb.s;
     const vh = VB_H / this.vb.s;

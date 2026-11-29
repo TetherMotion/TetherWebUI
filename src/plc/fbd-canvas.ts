@@ -42,7 +42,7 @@ import {
   typeSize,
   type DiscoveredDeviceSpec,
 } from './deploymap';
-import type { ProjectBinding } from './deploymap';
+import type { ProjectBinding } from './plc-ide';
 import { showContextMenu, type CtxItem } from '../ctxmenu';
 import { profileGroupAt } from './curve';
 import { TUNER_FB_TYPES, tuneGroupAt } from './tune';
@@ -1025,13 +1025,48 @@ export class FbdCanvas extends LitElement {
   // ---- events ----------------------------------------------------------
 
   private svgPt(e: { clientX: number; clientY: number }): { x: number; y: number } {
-    const el = this.querySelector('svg');
+    const el = this.querySelector('svg') as SVGSVGElement | null;
     if (!el) return { x: 0, y: 0 };
     const r = el.getBoundingClientRect();
+    if (r.width && r.height) {
+      try {
+        const m = el.getScreenCTM?.();
+        if (m) {
+          const inv = m.inverse();
+          return {
+            x: inv.a * e.clientX + inv.c * e.clientY + inv.e,
+            y: inv.b * e.clientX + inv.d * e.clientY + inv.f,
+          };
+        }
+      } catch {
+        /* fall through */
+      }
+    }
+    if (!r.width || !r.height) {
+      return {
+        x: (e.clientX - r.left) / this.vb.s + this.vb.x,
+        y: (e.clientY - r.top) / this.vb.s + this.vb.y,
+      };
+    }
+    const vw = 1200 / this.vb.s;
+    const vh = 700 / this.vb.s;
     return {
-      x: (e.clientX - r.left) / this.vb.s + this.vb.x,
-      y: (e.clientY - r.top) / this.vb.s + this.vb.y,
+      x: this.vb.x + ((e.clientX - r.left) / r.width) * vw,
+      y: this.vb.y + ((e.clientY - r.top) / r.height) * vh,
     };
+  }
+
+  private svgScale(): { x: number; y: number } {
+    const el = this.querySelector('svg') as SVGSVGElement | null;
+    if (!el) return { x: 1, y: 1 };
+    try {
+      const m = el.getScreenCTM?.();
+      if (m && m.a && m.d) return { x: 1 / m.a, y: 1 / m.d };
+    } catch {
+      /* fall through */
+    }
+    const r = el.getBoundingClientRect();
+    return { x: 1200 / this.vb.s / r.width, y: 700 / this.vb.s / r.height };
   }
 
   private onKey = (e: KeyboardEvent): void => {
@@ -1132,10 +1167,11 @@ export class FbdCanvas extends LitElement {
     this.selWire = undefined;
     this.selNote = undefined;
     const { w, h } = this.blockSize(b);
+    const p = this.svgPt(e);
     this.resize = {
       id: b.id,
-      sx: e.clientX,
-      sy: e.clientY,
+      sx: p.x,
+      sy: p.y,
       startW: w,
       startH: h,
       moved: false,
@@ -1308,10 +1344,11 @@ export class FbdCanvas extends LitElement {
 
   private onSvgMove(e: PointerEvent): void {
     if (this.pan) {
+      const k = this.svgScale();
       this.vb = {
         ...this.vb,
-        x: this.pan.vx - (e.clientX - this.pan.sx) / this.vb.s,
-        y: this.pan.vy - (e.clientY - this.pan.sy) / this.vb.s,
+        x: this.pan.vx - (e.clientX - this.pan.sx) * k.x,
+        y: this.pan.vy - (e.clientY - this.pan.sy) * k.y,
       };
       return;
     }
@@ -1320,8 +1357,8 @@ export class FbdCanvas extends LitElement {
       const r = this.resize;
       const b = this.net?.blocks.find((x) => x.id === r.id);
       if (!b) return;
-      const w = Math.max(4 * GX, Math.round((r.startW + (e.clientX - r.sx) / this.vb.s) / GX) * GX);
-      const h = Math.max(2 * ROW, Math.round((r.startH + (e.clientY - r.sy) / this.vb.s) / GX) * GX);
+      const w = Math.max(4 * GX, Math.round((r.startW + (p.x - r.sx)) / GX) * GX);
+      const h = Math.max(2 * ROW, Math.round((r.startH + (p.y - r.sy)) / GX) * GX);
       if (w !== r.startW || h !== r.startH) {
         if (!r.moved) this.snapshot();
         r.moved = true;
@@ -2498,7 +2535,15 @@ export class FbdCanvas extends LitElement {
         ),
       ),
     );
-    const spec = mkTerminalDeviceEx(this.ioBindings ?? [], usedEndpoints, t);
+    /* Prefer the live bus terminal: its endpoint is bus-qualified and
+       its pins are bit-exact, so the project↔bus diff recognizes it. */
+    const live = (this.discoveredDevices ?? []).find(
+      (s) =>
+        s.endpoint &&
+        !usedEndpoints.has(s.endpoint) &&
+        s.type_ref.toUpperCase() === part.toUpperCase(),
+    );
+    const spec = live ?? mkTerminalDeviceEx(this.ioBindings ?? [], usedEndpoints, t);
     if (!spec) return;
     this.insertDeviceSpec(spec);
   }
