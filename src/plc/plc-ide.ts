@@ -5528,11 +5528,12 @@ export class TetherPlcIde extends LitElement {
   /** The default (root) bus card — unqualified endpoints, artifacts
       in simdir directly. Can be configured + pump-managed like any
       named bus ('default' in buses.json). */
-  private busDefaultCard(): TemplateResult {
+  private busDefaultCard(): TemplateResult | typeof nothing {
     const def = (this.busData?.buses ?? []).find((b) => b.name === 'default');
     const d = def ? this.busDraftFor(def) : this.busDraft('');
     const managed = def?.configured !== false && !!def;
     const hasArtifacts = !!(this.busData?.topology || this.busData?.fleet || this.busData?.bus);
+    if (!def && !hasArtifacts) return nothing;
     return html`
       <div class="plc-buscard">
         <div class="plc-buscard-h">
@@ -5566,14 +5567,16 @@ export class TetherPlcIde extends LitElement {
                     @click=${() => void this.onBusStartStop('default', false)}
                   >
                     ■ stop
-                  </button>
-                  <button
-                    class="chip-btn"
-                    title="remove the default bus config — artifacts stay on disk"
-                    @click=${() => void this.onBusDelete('default')}
-                  >
-                    remove
                   </button>`
+              : nothing}
+            ${def || hasArtifacts
+              ? html`<button
+                  class="chip-btn"
+                  title="remove the default bus — stops its pump and deletes root bus artifacts"
+                  @click=${() => void this.onBusDelete('default')}
+                >
+                  remove
+                </button>`
               : nothing}
           </span>
         </div>
@@ -5716,7 +5719,7 @@ export class TetherPlcIde extends LitElement {
   private busAddRow(): TemplateResult {
     const d = this.busDraft('*');
     const name = this.busNewName.trim();
-    const nameOk = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(name) && name !== 'default';
+    const nameOk = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(name);
     return html`
       <div class="plc-buscard plc-buscard-new">
         <div class="plc-buscard-h">
@@ -5742,8 +5745,8 @@ export class TetherPlcIde extends LitElement {
             class="chip-btn"
             ?disabled=${!nameOk}
             title=${nameOk
-              ? 'save the bus config — tplc serve manages a dedicated pump for it'
-              : "bus name: 1-32 chars of [A-Za-z0-9_.-], not 'default'"}
+              ? `save the bus config — 'default' is the unqualified root bus`
+              : 'bus name: 1-32 chars of [A-Za-z0-9_.-]'}
             @click=${() => void this.onBusSaveNew()}
           >
             add bus
@@ -6018,8 +6021,8 @@ export class TetherPlcIde extends LitElement {
   /** Add-bus form submit — validates the name then saves. */
   private async onBusSaveNew(): Promise<void> {
     const name = this.busNewName.trim();
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(name) || name === 'default') {
-      this.busDraft('*').log = "bus name: 1-32 chars of [A-Za-z0-9_.-], not 'default'";
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(name)) {
+      this.busDraft('*').log = 'bus name: 1-32 chars of [A-Za-z0-9_.-]';
       this.requestUpdate();
       return;
     }
@@ -6350,8 +6353,10 @@ export class TetherPlcIde extends LitElement {
     }
     const ni = this.deviceTargetNet(p);
     const net = p.networks[ni]!;
+    let nextId = nextNodeId(p);
+    const allocId = () => nextId++;
     const blk: Block = {
-      id: nextNodeId(p),
+      id: allocId(),
       kind: 'device',
       type_ref: spec.type_ref,
       pos: { x: 20, y: 2 + Math.floor(net.blocks.length / 6) * 12 },
@@ -6381,14 +6386,14 @@ export class TetherPlcIde extends LitElement {
         p.interface.push({ name, kind: 'var', type: pin.type });
         const sink = pin.kind === 'var_output';
         const vb: Block = {
-          id: nextNodeId(p),
+          id: allocId(),
           kind: 'variable',
           type_ref: '',
           role: sink ? 'out' : 'in',
           name,
           pos: sink
-            ? { x: 42, y: 2 + pi }
-            : { x: 2, y: 2 + pi },
+            ? { x: 42, y: 2 + pi * 4 }
+            : { x: 2, y: 2 + pi * 4 },
           params: {},
           exec_order: 0,
           negated: [],
@@ -6398,12 +6403,12 @@ export class TetherPlcIde extends LitElement {
         wires.push(
           sink
             ? {
-                id: nextNodeId(p),
+                id: allocId(),
                 src: { block: blk.id, port: pin.name },
                 dsts: [{ block: vb.id, port: '' }],
               }
             : {
-                id: nextNodeId(p),
+                id: allocId(),
                 src: { block: vb.id, port: '' },
                 dsts: [{ block: blk.id, port: pin.name }],
               },

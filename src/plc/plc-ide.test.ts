@@ -240,6 +240,15 @@ describe('plc-ide discovery card', () => {
     (el as unknown as { ctl: { meta: typeof meta } }).ctl = { meta };
   };
 
+  const showDefaultDiscovery = async (el: TetherPlcIde) => {
+    (el as unknown as { busData: unknown }).busData = {
+      simdir: '/tmp/x',
+      topology: '{"v":3,"slaves":[]}',
+      buses: [],
+    };
+    await showDiscovery(el);
+  };
+
   it('auto-picks raw NIC transport when iface_list yields a sole physical NIC', async () => {
     seed();
     const el = await mount();
@@ -256,7 +265,7 @@ describe('plc-ide discovery card', () => {
       return { exit: 0, stderr: '', fleet: '' };
     });
     stubCtl(el, meta);
-    await showDiscovery(el);
+    await showDefaultDiscovery(el);
 
     /* the default (root) bus card is the first .plc-buscard — the
        "+ bus" form renders a second .plc-buslink row */
@@ -294,6 +303,59 @@ describe('plc-ide discovery card', () => {
     el.remove();
   });
 
+  it('removes an unmanaged default bus and hides it once artifacts are gone', async () => {
+    seed();
+    const el = await mount();
+    const meta = vi.fn(async (op: string, _fields: Record<string, unknown> = {}) => {
+      if (op === 'iface_list') return { ifaces: [], auto: '' };
+      if (op === 'bus_delete')
+        return { deleted: 'default', existed: true, stopped: false, purged: true };
+      return { exit: 0, stderr: '', fleet: '' };
+    });
+    stubCtl(el, meta);
+    (el as unknown as { busData: unknown }).busData = {
+      simdir: '/tmp/x',
+      topology: '{"v":3,"slaves":[]}',
+      buses: [],
+    };
+    await showDiscovery(el);
+
+    const cards = () =>
+      [...el.querySelectorAll<HTMLElement>('.plc-buscard')].filter(
+        (c) => !c.classList.contains('plc-buscard-new'),
+      );
+    expect(cards()).toHaveLength(1);
+    const remove = [...cards()[0]!.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'remove',
+    )!;
+    expect(remove).toBeTruthy();
+    remove.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(meta.mock.calls.find(([op]) => op === 'bus_delete')?.[1]).toEqual({
+      name: 'default',
+    });
+
+    (el as unknown as { busData: unknown }).busData = { simdir: '/tmp/x', buses: [] };
+    el.requestUpdate();
+    await el.updateComplete;
+    expect(cards()).toHaveLength(0);
+
+    const nameIn = el.querySelector<HTMLInputElement>('.plc-buscard-new input[placeholder="bus name"]')!;
+    nameIn.value = 'default';
+    nameIn.dispatchEvent(new Event('input'));
+    await el.updateComplete;
+    const add = [...el.querySelectorAll<HTMLButtonElement>('.plc-buscard-new button')].find(
+      (b) => b.textContent?.trim() === 'add bus',
+    )!;
+    expect(add.disabled).toBe(false);
+    add.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(meta.mock.calls.find(([op]) => op === 'bus_save')?.[1]).toMatchObject({
+      name: 'default',
+    });
+    el.remove();
+  });
+
   it('defaults to UDP with peer/port when no NIC can be auto-selected', async () => {
     seed();
     const el = await mount();
@@ -309,7 +371,7 @@ describe('plc-ide discovery card', () => {
       return { exit: 0, stderr: '', fleet: '' };
     });
     stubCtl(el, meta);
-    await showDiscovery(el);
+    await showDefaultDiscovery(el);
 
     const card = el.querySelector<HTMLElement>('.plc-buscard')!;
     const active = card.querySelector<HTMLButtonElement>('.plc-ops .chip-btn.active');
@@ -337,7 +399,7 @@ describe('plc-ide discovery card', () => {
         ? { ifaces: [{ name: 'eth0', kind: 'ethernet', state: 'up', mac: 'aa', mtu: '1500' }], auto: 'eth0' }
         : { exit: 0, stderr: '', fleet: '' },
     );
-    await showDiscovery(el);
+    await showDefaultDiscovery(el);
 
     const card = el.querySelector<HTMLElement>('.plc-buscard')!;
     // raw → select; switch to udp → peer input appears, select gone
@@ -375,7 +437,7 @@ describe('plc-ide discovery card', () => {
           }
         : { exit: 0, stderr: '', fleet: '' },
     );
-    await showDiscovery(el);
+    await showDefaultDiscovery(el);
 
     const warn = el.querySelector('.plc-ops .plc-warn');
     expect(warn).toBeTruthy();
@@ -396,7 +458,7 @@ describe('plc-ide discovery card', () => {
           }
         : { exit: 0, stderr: '', fleet: '' },
     );
-    await showDiscovery(el);
+    await showDefaultDiscovery(el);
     expect(el.querySelector('.plc-ops .plc-warn')).toBeFalsy();
     el.remove();
   });
@@ -413,7 +475,7 @@ describe('plc-ide discovery card', () => {
     // force raw mode with no iface_list data and no iface picked —
     // drafts replaced the old busLink field
     (el as unknown as { busDraft(n: string): { link: string } }).busDraft('').link = 'raw';
-    await showDiscovery(el);
+    await showDefaultDiscovery(el);
 
     const card = el.querySelector<HTMLElement>('.plc-buscard')!;
     [...card.querySelectorAll<HTMLButtonElement>('.plc-ops .chip-btn')]
@@ -720,10 +782,20 @@ describe('plc-ide devices panel (fbd workbench)', () => {
     );
     const net = p.networks[0];
     expect(net.blocks.some((b: { kind: string }) => b.kind === 'device')).toBe(true);
-    expect(net.blocks.filter((b: { kind: string }) => b.kind === 'variable')).toHaveLength(8);
+    const vars = net.blocks.filter((b: { kind: string }) => b.kind === 'variable');
+    expect(vars).toHaveLength(8);
     expect(net.wires.length).toBeGreaterThan(0);
-    // declared vars for each channel
     expect(p.interface.length).toBe(8);
+    const ids = [...net.blocks, ...net.wires].map((x: { id: number }) => x.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const ys = vars.map((b: { pos: { y: number } }) => b.pos.y).sort((a: number, b: number) => a - b);
+    for (let i = 1; i < ys.length; i++) expect(ys[i]! - ys[i - 1]!).toBeGreaterThanOrEqual(4);
+    for (const w of net.wires) {
+      const src = net.blocks.find((b: { id: number }) => b.id === w.src.block);
+      const dst = net.blocks.find((b: { id: number }) => b.id === w.dsts[0]!.block);
+      expect(src.kind).toBe('variable');
+      expect(dst.kind).toBe('device');
+    }
     el.remove();
   });
 });

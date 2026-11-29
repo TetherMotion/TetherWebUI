@@ -8,6 +8,7 @@
  */
 import { CurveProfile } from './curve';
 import { emptyProject, FbdProject, isFbdProject } from './model';
+import { normalizeFbdNodeIds } from './normalize';
 import type { MetaChannel } from './build';
 import * as pa from './projectapi';
 import { TuneCfg } from './tune';
@@ -66,6 +67,7 @@ export function loadProject(): PlcProject {
     if (!raw) return emptyPlcProject();
     const parsed = JSON.parse(raw);
     if (parsed && isFbdProject(parsed.fbd)) {
+      normalizeFbdNodeIds(parsed.fbd);
       return {
         fbd: parsed.fbd,
         stSources: parsed.stSources && typeof parsed.stSources === 'object' ? parsed.stSources : {},
@@ -84,7 +86,10 @@ export function loadProject(): PlcProject {
       };
     }
     // tolerate a bare fbd.v1 doc saved by an earlier version
-    if (isFbdProject(parsed)) return { fbd: parsed, stSources: {} };
+    if (isFbdProject(parsed)) {
+      normalizeFbdNodeIds(parsed);
+      return { fbd: parsed, stSources: {} };
+    }
   } catch {
     /* fall through to empty */
   }
@@ -105,6 +110,7 @@ export function plcProjectFromJson(parsed: unknown): PlcProject | undefined {
   if (parsed && typeof parsed === 'object') {
     const u = parsed as Record<string, unknown>;
     if (u.fbd && isFbdProject(u.fbd)) {
+      normalizeFbdNodeIds(u.fbd);
       return {
         fbd: u.fbd,
         stSources:
@@ -172,6 +178,7 @@ export async function remoteProjectInfo(ch: MetaChannel): Promise<pa.ProjectInfo
 export function importFbdJson(text: string): PlcProject {
   const parsed: unknown = JSON.parse(text);
   if (!isFbdProject(parsed)) throw new Error('not an fbd.v1 project document');
+  normalizeFbdNodeIds(parsed);
   return { fbd: parsed, stSources: {} };
 }
 
