@@ -250,6 +250,28 @@ describe('plc-ide discovery card', () => {
     await showDiscovery(el);
   };
 
+  it('adds a Home Assistant discovery bus from Discovery', async () => {
+    seed();
+    const el = await mount();
+    await showDefaultDiscovery(el);
+
+    // the bus is opt-in: the add row is the entry point
+    const add = [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-add .chip-btn')].find((b) =>
+      b.textContent?.includes('add HA bus'),
+    )!;
+    expect(add).toBeTruthy();
+    add.click();
+    await el.updateComplete;
+
+    const txt = el.querySelector<HTMLElement>('.tile-scroll')?.textContent ?? '';
+    expect(txt).toContain('Home Assistant');
+    expect(txt).toContain('long-lived access token');
+    expect(txt).toContain('PLC signals');
+    expect(txt).toContain('mqtt_statestream');
+    expect(el.querySelector('.plc-ha-card.plc-ha')).toBeTruthy();
+    el.remove();
+  });
+
   it('auto-picks raw NIC transport when iface_list yields a sole physical NIC', async () => {
     seed();
     const el = await mount();
@@ -845,6 +867,8 @@ describe('plc-ide Home Assistant panel', () => {
     });
     const p: PlcProject = { fbd, stSources: {} };
     localStorage.setItem(KEY, JSON.stringify(p));
+    // the HA section is gated behind the discovery-bus add row
+    localStorage.setItem('plc.ha.bus', '1');
     return p;
   };
 

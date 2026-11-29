@@ -3301,13 +3301,15 @@ tile-frame {
 
 /* bus manager — one card per EtherCAT segment (default + named
    buses), each with its own link editor, pump lifecycle and tree */
-.plc-buscard {
+.plc-buscard,
+.plc-ha-card {
   border: 1px solid var(--glass-border);
   border-radius: 8px;
   padding: 8px 12px;
   margin: 8px 0;
 }
-.plc-buscard-new {
+.plc-buscard-new,
+.plc-ha-add {
   border-style: dashed;
 }
 .plc-buscard-h {
@@ -3417,7 +3419,12 @@ tile-frame {
   padding: 0 4px;
 }
 
-/* Home Assistant discovery + signal onboarding (Devices doc) */
+/* Home Assistant discovery + signal onboarding (Devices + Discovery) */
+.plc-ha-help {
+  line-height: 1.45;
+  margin: 2px 0 6px;
+  max-width: 110ch;
+}
 .plc-ha-conn,
 .plc-ha-filter {
   display: flex;

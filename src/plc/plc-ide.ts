@@ -548,6 +548,7 @@ export class TetherPlcIde extends LitElement {
     haSignalDevCls: { state: true },
     haNewName: { state: true },
     haNewType: { state: true },
+    haBusAdded: { state: true },
     haBroker: { state: true },
   };
 
@@ -662,6 +663,8 @@ export class TetherPlcIde extends LitElement {
   /** "create signal" row — a new POU variable, exposed immediately. */
   declare haNewName: string;
   declare haNewType: string;
+  /** true once the user added a Home Assistant discovery bus. */
+  declare haBusAdded: boolean;
   declare haBroker: HaBroker;
 
   private ctl = new PlcCtl();
@@ -825,6 +828,7 @@ export class TetherPlcIde extends LitElement {
     this.haSignalDevCls = '';
     this.haNewName = '';
     this.haNewType = 'LREAL';
+    this.haBusAdded = localStorage.getItem('plc.ha.bus') === '1';
     this.haBroker = loadHaBroker();
   }
 
@@ -5324,9 +5328,22 @@ export class TetherPlcIde extends LitElement {
           .map((b) => ({ pou: p.name, b })),
       ),
     );
+    const haPou = this.busDeviceTarget();
     return html`
       <div class="tile-scroll">
-        <h3>Discovery <span class="plc-dim">fieldbus terminals + endpoints</span></h3>
+        <h3>
+          Discovery
+          <span class="plc-dim">fieldbus terminals · Home Assistant · endpoints</span>
+        </h3>
+        ${
+          haPou
+            ? this.haBusAdded
+              ? this.haSection(haPou, true)
+              : this.haBusAddRow()
+            : html`<p class="plc-dim">
+                Home Assistant onboarding needs a POU — add a program with <b>+PRG</b> first.
+              </p>`
+        }
         <h4>
           project endpoints
           <span class="plc-dim">${devices.length ? ` · ${devices.length}` : ''}</span>
@@ -6143,7 +6160,7 @@ export class TetherPlcIde extends LitElement {
             )}
           </div>`;
         })}
-        ${this.haSection(pou)}
+        ${this.haBusAdded ? this.haSection(pou) : this.haBusAddRow()}
         ${entities.length
           ? html`<div class="plc-dev-sec">
               <h5 class="plc-busseg-h">entities <span class="plc-dim">homeassistant · mqtt · fieldbus services</span></h5>
@@ -6423,6 +6440,49 @@ export class TetherPlcIde extends LitElement {
   private setHaBroker(patch: Partial<HaBroker>): void {
     this.haBroker = { ...this.haBroker, ...patch };
     localStorage.setItem('plc.ha.broker', JSON.stringify(this.haBroker));
+  }
+
+  private addHaBus(): void {
+    this.haBusAdded = true;
+    localStorage.setItem('plc.ha.bus', '1');
+    this.requestUpdate();
+  }
+
+  private removeHaBus(): void {
+    this.haBusAdded = false;
+    localStorage.setItem('plc.ha.bus', '0');
+    this.haEntities = undefined;
+    this.haErr = '';
+    this.haSel = new Set();
+    this.haSigSel = new Set();
+    this.requestUpdate();
+  }
+
+  /** "+ Home Assistant bus" card — the add row for the discovery bus. */
+  private haBusAddRow(): TemplateResult {
+    return html`
+      <div class="plc-ha-card plc-ha-add">
+        <div class="plc-buscard-h">
+          <b>+ Home Assistant bus</b>
+          <span class="plc-dim">
+            REST scan + MQTT link — discover HA entities and add them as PLC signals
+          </span>
+        </div>
+        <div class="plc-ops">
+          <button
+            class="chip-btn"
+            title="add a Home Assistant discovery bus"
+            @click=${() => this.addHaBus()}
+          >
+            + add HA bus
+          </button>
+          <span class="plc-dim">
+            needs an HA URL + long-lived access token; import uses HA
+            <code>mqtt_statestream</code>
+          </span>
+        </div>
+      </div>
+    `;
   }
 
   private async haScan(): Promise<void> {
@@ -6716,17 +6776,38 @@ export class TetherPlcIde extends LitElement {
 
   /** Home Assistant section of the Devices document: REST discovery,
       entity import, and project-signal export. */
-  private haSection(pou: Pou): TemplateResult {
+  private haSection(pou: Pou, asBus = false): TemplateResult {
     const ents = this.haEntities;
     const filtered = this.haFiltered();
     const rows = this.haSignalRows(pou);
     const sel = this.haSel;
     return html`
-      <div class="plc-dev-sec plc-ha">
+      <div class=${asBus ? 'plc-ha-card plc-ha' : 'plc-dev-sec plc-ha'}>
         <h5 class="plc-busseg-h">
           Home Assistant
           <span class="plc-dim">discovery · signals · target ${pou.name}</span>
+          ${asBus
+            ? html`<span class="plc-busstat"
+                  >${this.haEntities ? `${this.haEntities.length} entities` : 'not scanned'}</span
+                >
+                <button
+                  class="chip-btn"
+                  title="remove this Home Assistant discovery bus"
+                  @click=${() => this.removeHaBus()}
+                >
+                  remove
+                </button>`
+            : nothing}
         </h5>
+        <p class="plc-dim plc-ha-help">
+          <b>1.</b> Enter the HA URL and a long-lived access token (HA <i>Profile → Security →
+          Long-lived access tokens</i>), then <b>scan</b>.
+          <b>2.</b> Tick entities and press <b>import selected</b> to mirror their state into PLC
+          variables — this is read-only and needs HA's <code>mqtt_statestream</code> integration.
+          <b>3.</b> To create <i>new</i> HA entities from PLC variables, use the <b>PLC signals</b>
+          table below (pick a kind, optionally name/unit/device class, then <b>+ expose</b>).
+          The broker under <b>MQTT broker / device</b> is what the generated blocks connect to.
+        </p>
         <div class="plc-ha-conn">
           <input
             class="fbd-in wide"
