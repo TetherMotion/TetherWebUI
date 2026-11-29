@@ -6836,9 +6836,15 @@ export class TetherPlcIde extends LitElement {
           </button>
         </div>
         ${this.haErr ? html`<p class="fbd-warn">${this.haErr}</p>` : nothing}
-        <details class="plc-ha-broker">
+        <details
+          class="plc-ha-broker"
+          ?open=${this.haBroker.host === HA_BROKER_DEFAULT.host && !this.haBroker.user}
+        >
           <summary class="plc-dim">
-            MQTT broker / device — ${this.haBroker.dev} @ ${this.haBroker.host}:${this.haBroker.port}
+            MQTT broker / device — ${this.haBroker.dev} @ ${this.haBroker.host}:${this.haBroker.port}${this
+              .haBroker.user
+              ? ''
+              : ' — click to configure host / credentials / TLS'}
           </summary>
           ${this.haBrokerCard()}
         </details>
@@ -6999,7 +7005,30 @@ export class TetherPlcIde extends LitElement {
               this.setHaBroker({ port: Number((e.target as HTMLInputElement).value) || 1883 })}
           />
         </label>
-        ${text('user', 'user', b.user)} ${text('pass', 'pass', b.pass)}
+        ${text('user', 'user', b.user)}
+        <label class="plc-ha-field"
+          >pass
+          <input
+            class="fbd-in"
+            type="password"
+            .value=${b.pass}
+            @change=${(e: Event) => this.setHaBroker({ pass: (e.target as HTMLInputElement).value })}
+          />
+        </label>
+        <label class="plc-ha-field"
+          >transport
+          <select
+            title="MQTT transport — auto picks from the port/TLS flag; ws/wss for brokers behind a websocket listener"
+            @change=${(e: Event) =>
+              this.setHaBroker({ transport: Number((e.target as HTMLSelectElement).value) })}
+          >
+            <option value="0" ?selected=${b.transport === 0}>auto</option>
+            <option value="1" ?selected=${b.transport === 1}>tcp</option>
+            <option value="2" ?selected=${b.transport === 2}>ssl</option>
+            <option value="3" ?selected=${b.transport === 3}>ws</option>
+            <option value="4" ?selected=${b.transport === 4}>wss</option>
+          </select>
+        </label>
         <label class="plc-ha-field plc-ha-check"
           ><input
             type="checkbox"
@@ -7018,6 +7047,42 @@ export class TetherPlcIde extends LitElement {
           />
           insecure</label
         >
+        ${b.useTls || b.transport === 2 || b.transport === 4
+          ? html`
+              <label class="plc-ha-field"
+                >ca file
+                <input
+                  class="fbd-in"
+                  placeholder="(broker verification)"
+                  title="CA certificate path on the PLC runtime host — empty uses the system trust store"
+                  .value=${b.ca}
+                  @change=${(e: Event) =>
+                    this.setHaBroker({ ca: (e.target as HTMLInputElement).value })}
+                />
+              </label>
+              <label class="plc-ha-field"
+                >cert file
+                <input
+                  class="fbd-in"
+                  placeholder="(mutual TLS)"
+                  title="client certificate path — only for brokers requiring mutual TLS"
+                  .value=${b.cert}
+                  @change=${(e: Event) =>
+                    this.setHaBroker({ cert: (e.target as HTMLInputElement).value })}
+                />
+              </label>
+              <label class="plc-ha-field"
+                >key file
+                <input
+                  class="fbd-in"
+                  title="client key path — pairs with the cert file"
+                  .value=${b.key}
+                  @change=${(e: Event) =>
+                    this.setHaBroker({ key: (e.target as HTMLInputElement).value })}
+                />
+              </label>
+            `
+          : nothing}
         <label class="plc-ha-field"
           >cycle
           <input
