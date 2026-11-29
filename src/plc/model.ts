@@ -106,6 +106,8 @@ export interface IfaceVar {
   init?: string;
   at?: string;
   retain?: boolean;
+  /** source doc comment for the pin (library/project ST declarations). */
+  description?: string;
 }
 
 export interface Network {
@@ -130,6 +132,8 @@ export interface Pou {
   networks: Network[];
   /** declared return type — kind === 'function' only. */
   ret_ty?: string;
+  /** block documentation from the ST source declaration. */
+  description?: string;
 }
 
 export type TaskKind = 'cyclic' | 'freewheeling' | 'event';

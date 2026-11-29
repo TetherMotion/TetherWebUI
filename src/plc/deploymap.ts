@@ -268,8 +268,17 @@ export async function generateDeployMap(
             warnings.push(`${blk.type_ref}: ${badRegion.p.name} AT ${badRegion.p.at} is %${badRegion.a!.region} but belongs in %${wantRegion}`);
             continue;
           }
-          const off = Math.min(...parsed.map((x) => x.a!.byte));
-          const end = Math.max(...parsed.map((x) => x.a!.byte + Math.max(1, typeSize(x.p.type))));
+          let off = Math.min(...parsed.map((x) => x.a!.byte));
+          let end = Math.max(...parsed.map((x) => x.a!.byte + Math.max(1, typeSize(x.p.type))));
+          /* SII-described devices carry the exact SM byte span in params:
+             padding/status-only head/tail bytes are part of the PDO even
+             when no representable pin covers them. */
+          const exactOff = Number(blk.params?.[`pdo_${dir}_off`]);
+          const exactBytes = Number(blk.params?.[`pdo_${dir}_bytes`]);
+          if (Number.isFinite(exactOff) && Number.isFinite(exactBytes) && exactBytes > 0) {
+            off = exactOff;
+            end = exactOff + exactBytes;
+          }
           const size = end - off;
           const key = `${blk.endpoint}.${dir === 'in' ? 'tx' : 'rx'}`;
           /* endpoint uniqueness: two blocks on one PDO endpoint is a
@@ -420,6 +429,20 @@ export function parseBusCatalog(text: string): BusEndpoint[] {
   return out;
 }
 
+/** one PDO entry inside a slave process image, as reported by the
+    slave's SII category data (topology v3). `bitoff` is the bit offset
+    within the direction's sync-manager image. */
+export interface BusPdoEntry {
+  dir: 'tx' | 'rx';
+  pdo: number;
+  index: number;
+  sub: number;
+  /** CiA 301 data-type code (1 BOOL, 3 INT16, 6 UINT16, 8 REAL32, …) */
+  type: number;
+  bits: number;
+  bitoff: number;
+}
+
 /** one row of the ecpump `.topology` artifact — the discovered
     terminal view. `tx`/`rx` are PDO byte counts per direction.
     v2 adds SII identity (`name`/`rev`/`serial`), Tether-catalog
@@ -448,6 +471,11 @@ export interface BusSlave {
   rx?: number;
   /** false = on the bus but not in Tether's catalog (v2) */
   supported?: boolean;
+  /** true when tx/rx/entries come from the slave's SII rather than the
+      legacy fixed-layout catalog (v3) */
+  sii?: boolean;
+  /** bit-exact PDO entries in wire order (v3) */
+  entries?: BusPdoEntry[];
 }
 
 /** Parse the `.topology` JSON ({slaves:[…]}); malformed JSON → []. */
@@ -494,6 +522,14 @@ export function busSegments(slaves: BusSlave[]): BusSegment[] {
 
 /** Compact channel summary for a terminal row: "4 DI", "8 DO · 4 AI". */
 export function channelSummary(s: BusSlave): string {
+  if (s.sii && s.entries?.length) {
+    const tx = s.entries.filter((e) => e.dir === 'tx' && e.index !== 0).length;
+    const rx = s.entries.filter((e) => e.dir === 'rx' && e.index !== 0).length;
+    const parts: string[] = [];
+    if (tx) parts.push(`${tx} in field${tx === 1 ? '' : 's'}`);
+    if (rx) parts.push(`${rx} out field${rx === 1 ? '' : 's'}`);
+    if (parts.length) return parts.join(' · ');
+  }
   const bits: string[] = [];
   if (s.di) bits.push(`${s.di} DI`);
   if (s.do) bits.push(`${s.do} DO`);
@@ -558,6 +594,9 @@ export interface DiscoveredDeviceSpec {
   endpoint: string;
   comment: string;
   pins: IfaceVar[];
+  /** optional device-block parameters; SII devices use these to carry
+      exact PDO byte sizes and image bases into deploy-map generation */
+  params?: Record<string, string>;
 }
 
 /** Endpoint keys already claimed by project device blocks — used to
@@ -571,11 +610,68 @@ export function projectEndpointKeys(fbd: FbdProject): Set<string> {
   return s;
 }
 
+/** IEC type for a CiA 301 data-type code.  Returns undefined for
+    string/domain/bitfield types that cannot be represented as one IEC
+    scalar located variable. */
+export function ciaEntryIecType(type: number, bits: number): string | undefined {
+  switch (type) {
+    case 0x0001: return 'BOOL';
+    case 0x0002: return 'SINT';
+    case 0x0003: return 'INT';
+    case 0x0004: return 'DINT';
+    case 0x0005: return 'USINT';
+    case 0x0006: return 'UINT';
+    case 0x0007: return 'UDINT';
+    case 0x0008: return 'REAL';
+    case 0x0011: return 'LREAL';
+    case 0x0015: return 'LINT';
+    case 0x001b: return 'ULINT';
+    default:
+      if (bits === 1) return 'BOOL';
+      if (bits === 8) return 'USINT';
+      if (bits === 16) return 'UINT';
+      if (bits === 32) return 'UDINT';
+      if (bits === 64) return 'ULINT';
+      return undefined;
+  }
+}
+
+function widthForBytes(n: number): string {
+  return n === 1 ? 'B' : n === 2 ? 'W' : n === 4 ? 'D' : 'L';
+}
+
+/** Located-var pin for one SII PDO entry.  Only exactly representable
+    entries are emitted: 1-bit entries at any bit offset, and 8/16/32/64-bit
+    entries at byte boundaries.  Multi-bit unaligned bitfields are visible in
+    the topology metadata but have no exact IEC located-var representation. */
+export function siiEntryPin(
+  e: BusPdoEntry,
+  base: number,
+  name: string,
+): IfaceVar | undefined {
+  const tx = e.dir === 'tx';
+  const region = tx ? 'I' : 'Q';
+  const kind = tx ? 'var_output' : 'var_input';
+  const ty = ciaEntryIecType(e.type, e.bits);
+  if (!ty || !e.bits) return undefined;
+  const byte = base + Math.floor(e.bitoff / 8);
+  if (e.bits === 1) {
+    return { name, kind, type: 'BOOL', at: `%${region}X${byte}.${e.bitoff % 8}` };
+  }
+  if ((e.bitoff % 8) !== 0 || ![8, 16, 32, 64].includes(e.bits)) return undefined;
+  const width = widthForBytes(e.bits / 8);
+  return { name, kind, type: ty, at: `%${region}${width}${byte}.0` };
+}
+
 /** Build a device-block spec for a supported, non-coupler bus slave.
     Returns undefined for couplers, unsupported slaves, and terminals
-    with no process image (tx==0 && rx==0). EL convention: digital →
-    BOOL bits, analog → INT channels pitched 2 (int16 counts — scale
-    in logic), matching the TERMINALS catalog and .bus PDO sizes. */
+    with no process image (tx==0 && rx==0).
+
+    Topology v3 slaves use the slave's own SII PDO entries: pins land at
+    bit-exact process-image offsets and the whole sync-manager byte span is
+    carried in device params so deploy-map generation copies the exact PDO
+    payload, including status/padding bytes that have no pin.  Legacy v2
+    slaves keep the old packed-digital/int16-analog model. */
 export function mkDiscoveredDevice(
   project: { fbd: FbdProject; stSources?: Record<string, string> },
   s: BusSlave,
@@ -588,6 +684,46 @@ export function mkDiscoveredDeviceEx(
   s: BusSlave,
 ): DiscoveredDeviceSpec | undefined {
   if (s.coupler || s.supported === false) return undefined;
+
+  if (s.sii) {
+    const needI = s.tx ?? 0, needQ = s.rx ?? 0;
+    if (!needI && !needQ) return undefined;
+    const baseI = needI ? nextFreeBaseFor(bindings, 'I', needI) : 0;
+    const baseQ = needQ ? nextFreeBaseFor(bindings, 'Q', needQ) : 0;
+    const pins: IfaceVar[] = [];
+    const entries = s.entries ?? [];
+    const seq = { DI: 0, AI: 0, DO: 0, AO: 0 };
+    for (const e of entries) {
+      if (e.index === 0) continue;   // padding entry
+      const tx = e.dir === 'tx';
+      const base = tx ? baseI : baseQ;
+      const family = e.bits === 1 ? (tx ? 'DI' : 'DO') : (tx ? 'AI' : 'AO');
+      const name = `${family}${seq[family]++}`;
+      const pin = siiEntryPin(e, base, name);
+      if (pin) pins.push(pin);
+    }
+    if (!entries.length) {
+      /* Some fixed-PDO terminals expose SM lengths but no PDO-entry
+         category.  Keep their process data usable as raw bytes rather than
+         silently dropping the terminal. */
+      for (let i = 0; i < needI; ++i)
+        pins.push({ name: `DIB${i}`, kind: 'var_output', type: 'BYTE', at: `%IB${baseI + i}.0` });
+      for (let i = 0; i < needQ; ++i)
+        pins.push({ name: `DOB${i}`, kind: 'var_input', type: 'BYTE', at: `%QB${baseQ + i}.0` });
+    }
+    const summary = channelSummary(s);
+    return {
+      type_ref: s.part,
+      endpoint: s.key,
+      comment: `${s.part} — ${summary}${s.name ? ` — ${s.name}` : ''} — SII PDO layout`,
+      pins,
+      params: {
+        pdo_in_off: String(baseI), pdo_in_bytes: String(needI),
+        pdo_out_off: String(baseQ), pdo_out_bytes: String(needQ),
+      },
+    };
+  }
+
   const di = s.di ?? 0, dout = s.do ?? 0;
   const ai = s.ai ?? 0, ao = s.ao ?? 0;
   const diB = Math.ceil(di / 8), doB = Math.ceil(dout / 8);

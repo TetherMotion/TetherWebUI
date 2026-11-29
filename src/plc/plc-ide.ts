@@ -6371,7 +6371,7 @@ export class TetherPlcIde extends LitElement {
       kind: 'device',
       type_ref: spec.type_ref,
       pos: { x: 20, y: baseY },
-      params: {},
+      params: spec.params ?? {},
       exec_order: 0,
       negated: [],
       comment: spec.comment,

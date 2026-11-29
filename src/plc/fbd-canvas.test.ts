@@ -113,6 +113,31 @@ describe('fbd-canvas', () => {
     cv.remove();
   });
 
+  it('searches descriptions and shows a visual documentation card', async () => {
+    const { cv } = mount();
+    await cv.updateComplete;
+    cv.querySelector<HTMLButtonElement>('.fbd-libbtn')!.click();
+    await cv.updateComplete;
+    const q = cv.querySelector<HTMLInputElement>('.fbd-lib-q')!;
+    q.value = 'on-delay timer';
+    q.dispatchEvent(new Event('input'));
+    await cv.updateComplete;
+    const labels = [...cv.querySelectorAll('.fbd-lib .fbd-lib-label')].map((b) => b.textContent);
+    expect(labels).toEqual(['TON']);
+
+    const btn = cv.querySelector<HTMLButtonElement>('.fbd-lib-item')!;
+    btn.dispatchEvent(new Event('pointerenter'));
+    const tip = document.body.querySelector('.block-doc-tip');
+    expect(tip).not.toBeNull();
+    expect(tip!.textContent).toContain('On-delay timer');
+    expect(tip!.textContent).toContain('PT');
+    expect(tip!.textContent).toContain('TIME');
+    expect(tip!.querySelectorAll('.block-doc-pins tbody tr').length).toBe(4);
+    btn.dispatchEvent(new Event('pointerleave'));
+    expect(document.body.querySelector('.block-doc-tip')).toBeNull();
+    cv.remove();
+  });
+
   it('typechecks wires and pins, with severities', async () => {
     const { cv, pou } = mount();
     pou.interface = [

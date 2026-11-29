@@ -17,6 +17,7 @@ export interface CatalogPin {
   dir: 'in' | 'out' | 'inout';
   ty: string;
   init?: string;
+  description?: string;
 }
 
 export interface CatalogBlock {
@@ -24,6 +25,8 @@ export interface CatalogBlock {
   kind: 'fb' | 'function';
   ret_ty?: string | null;
   file: string;
+  /** declaration comment block from the ST source. */
+  description?: string;
   pins: CatalogPin[];
 }
 
@@ -99,6 +102,7 @@ export function catalogPous(libs: CatalogLib[]): Pou[] {
         kind: PIN_DIR[p.dir],
         type: p.ty,
         ...(p.init !== undefined ? { init: p.init } : {}),
+        ...(p.description ? { description: p.description } : {}),
       }));
       out.push({
         id: `lib:${l.name}:${b.name}`,
@@ -108,6 +112,7 @@ export function catalogPous(libs: CatalogLib[]): Pou[] {
         interface: iface,
         networks: [],
         ...(b.kind === 'function' && b.ret_ty ? { ret_ty: b.ret_ty } : {}),
+        ...(b.description ? { description: b.description } : {}),
       });
     }
   }
@@ -144,6 +149,7 @@ export function catalogGroups(libs: CatalogLib[]): PaletteGroup[] {
         type: b.name,
         label: b.name,
         hint: `${b.kind === 'function' ? 'FUNCTION' : 'FUNCTION_BLOCK'} ${b.name} — ${g.lib.name}/${g.file}`,
+        description: b.description,
         lib: g.lib.name,
         srcFile: g.file === '(unknown)' ? undefined : g.file,
       }));
@@ -174,10 +180,7 @@ const POU_DECL =
  * same-named library attach. Feed the result through `blockSource` —
  * refs that aren't catalog blocks resolve to undefined.
  */
-export function projectLibRefs(
-  fbd: FbdProject,
-  stSources: Record<string, string>,
-): Set<string> {
+export function projectLibRefs(fbd: FbdProject, stSources: Record<string, string>): Set<string> {
   const refs = new Set<string>();
   const declared = new Set<string>();
   const addTy = (ty: string | undefined): void => {

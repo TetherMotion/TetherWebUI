@@ -280,6 +280,12 @@ describe('palette', () => {
       expect(types).toContain(fb);
   });
 
+  it('documents every built-in palette item', () => {
+    for (const i of [...PALETTE.flatMap((g) => g.items), ...castGroup().items]) {
+      expect(i.description?.trim(), i.type).toBeTruthy();
+    }
+  });
+
   it('offers conversions for scalar pairs', () => {
     const casts = castGroup().items;
     expect(casts.some((c) => c.type === 'REAL_TO_DINT')).toBe(true);
@@ -294,9 +300,10 @@ describe('palette', () => {
     expect(items[0]!.hint).toContain('X');
 
     const lib =
-      'FUNCTION_BLOCK FB_AtcPid\nEND_FUNCTION_BLOCK\nFUNCTION_BLOCK FB_AtcProfile\nEND_FUNCTION_BLOCK\n';
+      '// FB_AtcPid — temperature PID controller.\nFUNCTION_BLOCK FB_AtcPid\nEND_FUNCTION_BLOCK\nFUNCTION_BLOCK FB_AtcProfile\nEND_FUNCTION_BLOCK\n';
     const libs = libraryFbItems([lib], []);
     expect(libs.map((i) => i.type)).toEqual(['FB_AtcPid', 'FB_AtcProfile']);
+    expect(libs[0]!.description).toContain('temperature PID controller');
     // project POUs shadow library names
     expect(libraryFbItems([lib], [pou('FB_AtcPid', 'function_block')]).map((i) => i.type)).toEqual([
       'FB_AtcProfile',

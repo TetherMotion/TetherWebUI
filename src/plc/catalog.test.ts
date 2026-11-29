@@ -9,6 +9,7 @@ import {
   type CatalogLib,
 } from './catalog';
 import { emptyProject, type Block, type Network, type Pou } from './model';
+import { filterGroup } from './palette';
 import { blockSig } from './sigs';
 import { parseTy } from './types';
 
@@ -25,8 +26,9 @@ const LIBS: CatalogLib[] = [
           name: 'FB_AtcPid',
           kind: 'fb',
           file: '/libs/tempctrl/atc_tempctrl.st',
+          description: 'PID controller with anti-windup.',
           pins: [
-            { name: 'Setpoint', dir: 'in', ty: 'REAL' },
+            { name: 'Setpoint', dir: 'in', ty: 'REAL', description: 'target value' },
             { name: 'Actual', dir: 'in', ty: 'REAL' },
             { name: 'Out', dir: 'out', ty: 'REAL' },
             { name: 'SEG', dir: 'inout', ty: 'ARRAY[1..32] OF ST_AtcSeg' },
@@ -78,6 +80,8 @@ describe('catalog', () => {
     const pid = pous.find((p) => p.name === 'FB_AtcPid')!;
     expect(pid.id).toBe('lib:tempctrl:FB_AtcPid');
     expect(pid.kind).toBe('function_block');
+    expect(pid.description).toBe('PID controller with anti-windup.');
+    expect(pid.interface[0]!.description).toBe('target value');
     expect(pid.interface.map((v) => `${v.kind}:${v.name}`)).toEqual([
       'var_input:Setpoint',
       'var_input:Actual',
@@ -89,13 +93,31 @@ describe('catalog', () => {
     expect(fn.ret_ty).toBe('REAL');
     // signature resolution sees catalog blocks exactly like project POUs
     const sig = blockSig(
-      { id: 1, kind: 'fb', type_ref: 'FB_AtcPid', pos: { x: 0, y: 0 }, params: {}, exec_order: 0, negated: [], comment: '' },
+      {
+        id: 1,
+        kind: 'fb',
+        type_ref: 'FB_AtcPid',
+        pos: { x: 0, y: 0 },
+        params: {},
+        exec_order: 0,
+        negated: [],
+        comment: '',
+      },
       pous,
     );
     expect(sig.ins).toEqual(['Setpoint', 'Actual', 'SEG']);
     expect(sig.outs).toEqual(['Out']);
     const fnSig = blockSig(
-      { id: 2, kind: 'function', type_ref: 'F_Clamp', pos: { x: 0, y: 0 }, params: {}, exec_order: 0, negated: [], comment: '' },
+      {
+        id: 2,
+        kind: 'function',
+        type_ref: 'F_Clamp',
+        pos: { x: 0, y: 0 },
+        params: {},
+        exec_order: 0,
+        negated: [],
+        comment: '',
+      },
       pous,
     );
     // FUNCTION return value is the first output pin
@@ -104,16 +126,15 @@ describe('catalog', () => {
 
   it('groups palette items per library file with attach metadata', () => {
     const groups = catalogGroups(LIBS);
-    expect(groups.map((g) => g.name).sort()).toEqual([
-      'tc2 · tc2_math',
-      'tempctrl · atc_tempctrl',
-    ]);
+    expect(groups.map((g) => g.name).sort()).toEqual(['tc2 · tc2_math', 'tempctrl · atc_tempctrl']);
     const g = groups.find((x) => x.name === 'tempctrl · atc_tempctrl')!;
     expect(new Set(g.items.map((i) => i.type))).toEqual(new Set(['F_Clamp', 'FB_AtcPid']));
     const pid = g.items.find((i) => i.type === 'FB_AtcPid')!;
     expect(pid.kind).toBe('fb');
     expect(pid.lib).toBe('tempctrl');
     expect(pid.srcFile).toBe('atc_tempctrl.st');
+    expect(pid.description).toBe('PID controller with anti-windup.');
+    expect(filterGroup(g, 'anti-windup')?.items.map((i) => i.type)).toEqual(['FB_AtcPid']);
   });
 
   it('resolves block → source for auto-attach', () => {
@@ -141,12 +162,25 @@ describe('projectLibRefs', () => {
     ...patch,
   });
   const net = (blocks: Block[]): Network => ({
-    id: 'n1', kind: 'fbd', label: '', comments: [], assocs: [],
-    labels: [], jumps: [], returns: [], blocks, wires: [],
+    id: 'n1',
+    kind: 'fbd',
+    label: '',
+    comments: [],
+    assocs: [],
+    labels: [],
+    jumps: [],
+    returns: [],
+    blocks,
+    wires: [],
   });
   const pou = (patch: Partial<Pou> = {}): Pou => ({
-    id: 'p1', name: 'Main', kind: 'program', en_eno: 'off',
-    interface: [], networks: [], ...patch,
+    id: 'p1',
+    name: 'Main',
+    kind: 'program',
+    en_eno: 'off',
+    interface: [],
+    networks: [],
+    ...patch,
   });
 
   it('collects refs from block types, pins, interface, and globals', () => {
@@ -175,9 +209,7 @@ describe('projectLibRefs', () => {
     fbd.pous.push(
       pou({
         networks: [
-          net([
-            blk('st', { params: { CODE: 'VAR\n  tuner : FB_AtcTune;\nEND_VAR\nOut := 1;' } }),
-          ]),
+          net([blk('st', { params: { CODE: 'VAR\n  tuner : FB_AtcTune;\nEND_VAR\nOut := 1;' } })]),
         ],
       }),
     );

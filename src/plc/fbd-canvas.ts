@@ -46,6 +46,7 @@ import type { ProjectBinding } from './plc-ide';
 import { showContextMenu, type CtxItem } from '../ctxmenu';
 import { profileGroupAt } from './curve';
 import { TUNER_FB_TYPES, tuneGroupAt } from './tune';
+import { blockDocForBlock, blockDocForItem, hideBlockDoc, showBlockDoc } from './block-doc';
 
 /** Compact live-value formatting for pin labels. */
 function fmtLive(v: unknown): string {
@@ -116,6 +117,8 @@ const CONVERT_ITEM: PaletteItem = {
   type: 'CAST',
   label: 'Convert value…',
   hint: 'type conversion — pick FROM → TO',
+  description:
+    'Explicit IEC type conversion. Pick a source and target scalar type, then place the resulting X_TO_Y block and wire its IN/OUT pins.',
 };
 
 /** Short kind badge shown on library items. */
@@ -258,6 +261,7 @@ export class FbdCanvas extends LitElement {
 
   disconnectedCallback(): void {
     this.removeEventListener('keydown', this.onKey);
+    hideBlockDoc();
     super.disconnectedCallback();
   }
 
@@ -1033,6 +1037,7 @@ export class FbdCanvas extends LitElement {
   };
 
   private onBlockDown(e: PointerEvent, b: Block): void {
+    hideBlockDoc();
     if (this.pending || e.button !== 0) return;
     if (e.shiftKey) {
       const s = new Set(this.selIds);
@@ -1867,6 +1872,9 @@ export class FbdCanvas extends LitElement {
       hint: `${t.label} — one click: channel pins + auto %I/%Q base${
         t.pdoKey ? ` · pdo ${t.pdoKey}.cN` : ' · file channel'
       }`,
+      description: `${t.label}. One click creates a device block with ${
+        t.pdoKey ? `PDO endpoint ${t.pdoKey}.cN` : 'file-transport channels'
+      }, auto-allocated %I/%Q bases, and one pin per channel.`,
       terminal: t.part,
     }));
     items.push({
@@ -1874,13 +1882,58 @@ export class FbdCanvas extends LitElement {
       type: '',
       label: 'custom terminal…',
       hint: 'open the device wizard — arbitrary channel count, type and PDO endpoint',
+      description:
+        'Open the device wizard to create a terminal block with an arbitrary channel count, IEC type, process-image base, and optional PDO endpoint.',
     });
     return { name: 'Devices & I/O', items };
   }
 
+  /** Palette metadata for a block type — used as documentation fallback. */
+  private itemForType(type: string): PaletteItem | undefined {
+    const up = type.toUpperCase();
+    return [
+      ...PALETTE.flatMap((g) => g.items),
+      ...(this.catalog ?? []).flatMap((g) => g.items),
+    ].find((i) => i.type.toUpperCase() === up);
+  }
+
+  private itemDoc(i: PaletteItem): ReturnType<typeof blockDocForItem> {
+    return blockDocForItem(i, this.pous ?? []);
+  }
+
+  /** Documentation card for a block on the canvas, including inferred pin types. */
+  private blockDoc(b: Block): ReturnType<typeof blockDocForBlock> {
+    const types = new Map<string, string>();
+    if (this.inf) {
+      const sig = blockSig(b, this.pous);
+      sig.ins.forEach((p, i) => {
+        const t = this.inf?.pin.get(`${b.id}:in:${i}`);
+        if (t) types.set(`in:${p}`, tyName(t));
+      });
+      sig.outs.forEach((p, i) => {
+        const t = this.inf?.pin.get(`${b.id}:out:${i}`);
+        if (t) types.set(`out:${p}`, tyName(t));
+      });
+    }
+    return blockDocForBlock(b, this.pous ?? [], types, this.itemForType(b.type_ref));
+  }
+
+  private onItemDocEnter(e: Event, i: PaletteItem): void {
+    const el = e.currentTarget as Element | null;
+    if (el) showBlockDoc(el, this.itemDoc(i));
+  }
+
+  private onBlockDocEnter(e: Event, b: Block): void {
+    const el = e.currentTarget as Element | null;
+    if (el) showBlockDoc(el, this.blockDoc(b));
+  }
+
   private toggleLib(): void {
     this.libOpen = !this.libOpen;
-    if (!this.libOpen) this.libCast = false;
+    if (!this.libOpen) {
+      this.libCast = false;
+      hideBlockDoc();
+    }
   }
 
   /** Pick a library item — the single dispatch point for toolbar,
@@ -1889,6 +1942,7 @@ export class FbdCanvas extends LitElement {
   private pickItem(i: PaletteItem, keepOpen = false): void {
     if (i.disabled) return;
     const close = (): void => {
+      hideBlockDoc();
       if (!keepOpen) {
         this.libOpen = false;
         this.libCast = false;
@@ -1943,6 +1997,7 @@ export class FbdCanvas extends LitElement {
       FROM→TO conversion picker. */
   private blockLibrary(): TemplateResult {
     const close = () => {
+      hideBlockDoc();
       this.libOpen = false;
       this.libCast = false;
     };
@@ -2007,6 +2062,7 @@ export class FbdCanvas extends LitElement {
               placeholder="find block…  (Enter = first match)"
               .value=${this.paletteQ}
               @input=${(e: Event) => {
+                hideBlockDoc();
                 this.paletteQ = (e.target as HTMLInputElement).value;
               }}
             />
@@ -2029,6 +2085,10 @@ export class FbdCanvas extends LitElement {
                                 class="fbd-lib-item"
                                 title=${i.hint}
                                 ?disabled=${!!i.disabled}
+                                @pointerenter=${(e: Event) => this.onItemDocEnter(e, i)}
+                                @pointerleave=${hideBlockDoc}
+                                @focus=${(e: Event) => this.onItemDocEnter(e, i)}
+                                @blur=${hideBlockDoc}
                                 @click=${(e: MouseEvent) => this.pickItem(i, e.shiftKey)}
                               >
                                 <span class="fbd-lib-label">${i.label}</span>
@@ -2776,6 +2836,8 @@ export class FbdCanvas extends LitElement {
       `${bad(pn) ? 'err' : warn(pn) ? 'warn' : ''}${dir === 'in' && neg.has(ins.indexOf(pn)) ? ' negated' : ''}`;
     return svg`
       <g class="fbd-block ${sel ? 'sel' : ''} ${flagged || bad() ? 'diag' : ''}" transform="translate(${x} ${y})"
+         @pointerenter=${(e: Event) => this.onBlockDocEnter(e, b)}
+         @pointerleave=${hideBlockDoc}
          @pointerdown=${(e: PointerEvent) => this.onBlockDown(e, b)}
          @dblclick=${(e: MouseEvent) => this.onBlockDblClick(e, b)}
          @contextmenu=${(e: MouseEvent) => this.onBlockMenu(e, b)}>
