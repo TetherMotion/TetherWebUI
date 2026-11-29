@@ -8,6 +8,7 @@
  */
 import { Block, Pou } from './model';
 import { blockSig } from './sigs';
+import type { DiscoveredDeviceSpec } from './deploymap';
 
 export interface PaletteItem {
   /** block kind the canvas creates ('function' for FUNCTION POUs). */
@@ -22,6 +23,8 @@ export interface PaletteItem {
   template?: DeviceTemplate;
   /** TERMINALS part number — one-click device-block placement. */
   terminal?: string;
+  discovered?: DiscoveredDeviceSpec;
+  disabled?: boolean;
   /** catalog blocks: library dir name + source file for auto-attach. */
   lib?: string;
   srcFile?: string;

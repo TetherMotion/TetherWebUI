@@ -35,10 +35,12 @@ import {
   deviceStDecls,
   mkTerminalDeviceEx,
   nextFreeBaseFor,
+  parseAt,
   suggestEndpoint,
   terminalSpec,
   TERMINALS,
   typeSize,
+  type DiscoveredDeviceSpec,
 } from './deploymap';
 import type { ProjectBinding } from './plc-ide';
 import { showContextMenu, type CtxItem } from '../ctxmenu';
@@ -137,6 +139,7 @@ interface DeviceForm {
   endpoint: string;
   /** catalog part the form was seeded from (drives PDO validation). */
   part?: string;
+  discovered?: string;
 }
 
 export class FbdCanvas extends LitElement {
@@ -155,6 +158,7 @@ export class FbdCanvas extends LitElement {
     devForm: { state: true },
     ioBindings: { attribute: false },
     catalog: { attribute: false },
+    discoveredDevices: { attribute: false },
     paletteQ: { state: true },
     libOpen: { state: true },
     libCast: { state: true },
@@ -187,6 +191,7 @@ export class FbdCanvas extends LitElement {
   declare ioBindings?: ProjectBinding[];
   /** installed-library palette groups (from the /ws blocks catalog). */
   declare catalog?: PaletteGroup[];
+  declare discoveredDevices?: DiscoveredDeviceSpec[];
   /** block-library dialog open. */
   declare libOpen?: boolean;
   /** library dialog showing the conversion picker instead of groups. */
@@ -1584,6 +1589,8 @@ export class FbdCanvas extends LitElement {
       this.devForm = { ...f, ...patch };
       this.requestUpdate();
     };
+    const editF = (patch: Partial<DeviceForm>) => setF({ ...patch, discovered: undefined });
+    const discovered = (this.discoveredDevices ?? []).filter((spec) => spec.endpoint);
     const digital = f.channel === 'DI' || f.channel === 'DO';
     const region = f.channel === 'DO' || f.channel === 'AO' ? '%Q' : '%I';
     const width = digital ? 'X' : 'D';
@@ -1611,14 +1618,26 @@ export class FbdCanvas extends LitElement {
         <div class="fbd-devdlg-box">
           <b>Add device / terminal</b>
           <label>terminal
-            <select class="fbd-in" .value=${f.part ?? ''}
+            <select class="fbd-in" .value=${f.discovered ? `~${f.discovered}` : (f.part ?? '')}
               @change=${(e: Event) => {
-                const part = (e.target as HTMLSelectElement).value;
-                const t = part ? terminalSpec(part) : undefined;
-                if (!t) { setF({ part: undefined }); return; }
+                const sel = (e.target as HTMLSelectElement).value;
+                if (sel.startsWith('~')) {
+                  const endpoint = sel.slice(1);
+                  const spec = discovered.find((s) => s.endpoint === endpoint);
+                  if (!spec) return;
+                  setF({
+                    ...this.seedDiscoveredForm(spec),
+                    discovered: spec.endpoint,
+                    part: undefined,
+                  });
+                  return;
+                }
+                const t = sel ? terminalSpec(sel) : undefined;
+                if (!t) { setF({ part: undefined, discovered: undefined }); return; }
                 const g = t.groups[0]!;
                 setF({
                   part: t.part,
+                  discovered: undefined,
                   name: t.part,
                   channel: g.channel,
                   count: g.count,
@@ -1627,17 +1646,28 @@ export class FbdCanvas extends LitElement {
                   endpoint: t.pdoKey ? suggestEndpoint(t.pdoKey, usedEndpoints) : '',
                 });
               }}>
+              ${discovered.length
+                ? html`<optgroup label="auto-discovered">
+                    ${discovered.map(
+                      (spec) => html`<option value=${`~${spec.endpoint}`} ?disabled=${this.endpointUsed(spec.endpoint)}>
+                        ${spec.type_ref} · ${spec.endpoint}
+                      </option>`,
+                    )}
+                  </optgroup>`
+                : nothing}
               <option value="">custom…</option>
-              ${TERMINALS.map((t) => html`<option value=${t.part}>${t.label}</option>`)}
+              <optgroup label="terminal catalog">
+                ${TERMINALS.map((t) => html`<option value=${t.part}>${t.label}</option>`)}
+              </optgroup>
             </select></label>
           <label>name <input class="fbd-in" .value=${f.name}
-            @change=${(e: Event) => setF({ name: (e.target as HTMLInputElement).value })} /></label>
+            @change=${(e: Event) => editF({ name: (e.target as HTMLInputElement).value })} /></label>
           <label>channels
             <select class="fbd-in" .value=${f.channel}
               @change=${(e: Event) => {
                 const c = (e.target as HTMLSelectElement).value as DeviceForm['channel'];
                 const digital2 = c === 'DI' || c === 'DO';
-                setF({
+                editF({
                   channel: c,
                   ty: digital2 ? 'BOOL' : (spec && (c === 'AI' || c === 'AO') ? 'INT' : 'REAL'),
                   pitch: digital2 ? 0 : (spec && (c === 'AI' || c === 'AO') ? 2 : 4),
@@ -1649,10 +1679,10 @@ export class FbdCanvas extends LitElement {
               <option value="AO">analog out (logic → device, %Q)</option>
             </select></label>
           <label>count <input class="fbd-in num" type="number" min="1" max="64" .value=${f.count}
-            @change=${(e: Event) => setF({ count: Math.max(1, Math.min(64, Number((e.target as HTMLInputElement).value) || 1)) })} /></label>
+            @change=${(e: Event) => editF({ count: Math.max(1, Math.min(64, Number((e.target as HTMLInputElement).value) || 1)) })} /></label>
           <label>type
             <select class="fbd-in" .value=${f.ty}
-              @change=${(e: Event) => setF({ ty: (e.target as HTMLSelectElement).value })}>
+              @change=${(e: Event) => editF({ ty: (e.target as HTMLSelectElement).value })}>
               ${['BOOL', 'SINT', 'INT', 'DINT', 'USINT', 'UINT', 'UDINT', 'REAL', 'LREAL'].map(
                 (t) => html`<option value=${t}>${t}</option>`,
               )}
@@ -1660,23 +1690,26 @@ export class FbdCanvas extends LitElement {
           ${digital
             ? nothing
             : html`<label>pitch (B/ch) <input class="fbd-in num" type="number" min="1" max="8" .value=${f.pitch || 4}
-                @change=${(e: Event) => setF({ pitch: Math.max(1, Number((e.target as HTMLInputElement).value) || 4) })} /></label>`}
+                @change=${(e: Event) => editF({ pitch: Math.max(1, Number((e.target as HTMLInputElement).value) || 4) })} /></label>`}
           <label>base byte
             <span class="fbd-devbase">
               <input class="fbd-in num" type="number" min="0" .value=${f.base}
-                @change=${(e: Event) => setF({ base: Math.max(0, Number((e.target as HTMLInputElement).value) || 0) })} />
+                @change=${(e: Event) => editF({ base: Math.max(0, Number((e.target as HTMLInputElement).value) || 0) })} />
               <button class="chip-btn" title="allocate lowest free base"
-                @click=${() => setF({ base: autoBase })}>auto</button>
+                @click=${() => editF({ base: autoBase })}>auto</button>
             </span></label>
           <label>PDO endpoint
             <input class="fbd-in" .value=${f.endpoint} placeholder="el1014.c1 — empty = file channel"
-              @change=${(e: Event) => setF({ endpoint: (e.target as HTMLInputElement).value.trim() })} /></label>
+              @change=${(e: Event) => editF({ endpoint: (e.target as HTMLInputElement).value.trim() })} /></label>
           <div class="plc-dim">
             e.g. ${preview.map((p) => p.at ?? '?').join(', ')}${f.count > 4 ? ' …' : ''}
             <br />${region}${width}${f.base}.0 … — channels become block pins
             ${this.devDlg?.tpl?.channel2
               ? html`<br />+ ${this.devDlg.tpl.count2 ?? 8}× ${this.devDlg.tpl.channel2} (${this.devDlg.tpl.ty2 ?? 'BOOL'})`
               : ''}
+            ${f.discovered
+              ? html`<br />auto-discovered — Add inserts the exact scanned channel layout; editing a field makes it custom`
+              : nothing}
             ${collision
               ? html`<br /><b class="plc-warn">⚠ base ${f.base} overlaps an existing ${region} binding</b>`
               : html`<br />next free base: ${autoBase}`}
@@ -1787,7 +1820,9 @@ export class FbdCanvas extends LitElement {
     const rest: PaletteGroup[] = [];
     for (const g of this.catalog ?? [])
       (g.items.some((i) => i.lib && ENTITY_LIB_RE.test(i.lib)) ? entities : rest).push(g);
+    const discovered = this.discoveredDeviceGroup();
     return [
+      ...(discovered ? [discovered] : []),
       this.deviceGroup(),
       ...entities,
       ...PALETTE.filter((g) => g.name !== 'Devices'),
@@ -1798,6 +1833,26 @@ export class FbdCanvas extends LitElement {
     ]
       .map((g) => filterGroup(g, q))
       .filter((g): g is PaletteGroup => !!g && g.items.length > 0);
+  }
+
+  private discoveredDeviceGroup(): PaletteGroup | undefined {
+    const items = (this.discoveredDevices ?? [])
+      .filter((spec) => spec.endpoint)
+      .map((spec) => {
+        const used = this.endpointUsed(spec.endpoint);
+        return {
+          kind: 'device' as const,
+          type: spec.type_ref,
+          label: `${spec.type_ref} · ${spec.endpoint}`,
+          hint: `auto-discovered — ${spec.comment} · exact channel pins, auto %I/%Q base, endpoint ${spec.endpoint}${
+            used ? ' · already mapped in the project' : ''
+          }`,
+          discovered: spec,
+          disabled: used,
+        };
+      });
+    if (!items.length) return undefined;
+    return { name: 'Discovered devices', items };
   }
 
   /** One-click I/O: every catalog terminal places a device block with
@@ -1831,6 +1886,7 @@ export class FbdCanvas extends LitElement {
       dialog and wire-pick flows. `keepOpen` (shift-click) multi-places:
       the dialog stays up so the next block is one click away. */
   private pickItem(i: PaletteItem, keepOpen = false): void {
+    if (i.disabled) return;
     const close = (): void => {
       if (!keepOpen) {
         this.libOpen = false;
@@ -1868,6 +1924,12 @@ export class FbdCanvas extends LitElement {
     }
     if (i.kind === 'fb' || i.kind === 'function') this.addFb(i.type, i.kind);
     else if (i.kind === 'device') {
+      if (i.discovered) {
+        this.libOpen = false;
+        this.libCast = false;
+        this.addDiscoveredQuick(i.discovered);
+        return;
+      }
       close();
       if (i.terminal) this.addTerminalQuick(i.terminal);
       else this.openDeviceWizard(i.template);
@@ -1965,6 +2027,7 @@ export class FbdCanvas extends LitElement {
                               <button
                                 class="fbd-lib-item"
                                 title=${i.hint}
+                                ?disabled=${!!i.disabled}
                                 @click=${(e: MouseEvent) => this.pickItem(i, e.shiftKey)}
                               >
                                 <span class="fbd-lib-label">${i.label}</span>
@@ -1996,7 +2059,7 @@ export class FbdCanvas extends LitElement {
     if (e.key === 'Enter') {
       const t = e.target as HTMLElement;
       if (t?.classList?.contains('fbd-lib-q')) {
-        const first = this.libGroups().flatMap((g) => g.items)[0];
+        const first = this.libGroups().flatMap((g) => g.items).find((i) => !i.disabled);
         if (first) {
           e.preventDefault();
           this.pickItem(first);
@@ -2078,6 +2141,63 @@ export class FbdCanvas extends LitElement {
     });
   }
 
+  private endpointUsed(endpoint: string): boolean {
+    return (this.pous ?? []).some((p) =>
+      p.networks.some((n) =>
+        n.blocks.some((b) => b.kind === 'device' && b.endpoint === endpoint),
+      ),
+    );
+  }
+
+  private insertDeviceSpec(spec: DiscoveredDeviceSpec): void {
+    const pou = this.pou;
+    if (!this.net || !pou) return;
+    this.mutate((n) => {
+      n.blocks.push({
+        id: nextNodeId(pou),
+        kind: 'device',
+        type_ref: spec.type_ref,
+        pos: { x: this.nextBlockX(n, 'device'), y: 2 },
+        params: {},
+        exec_order: 0,
+        negated: [],
+        comment: spec.comment,
+        endpoint: spec.endpoint || undefined,
+        pins: spec.pins.map((p) => ({ ...p })),
+      });
+      this.selIds = new Set([n.blocks[n.blocks.length - 1]!.id]);
+    });
+  }
+
+  private addDiscoveredQuick(spec: DiscoveredDeviceSpec): void {
+    if (spec.endpoint && this.endpointUsed(spec.endpoint)) return;
+    this.insertDeviceSpec(spec);
+  }
+
+  private seedDiscoveredForm(spec: DiscoveredDeviceSpec): Partial<DeviceForm> {
+    const first = spec.pins[0];
+    const m = /^(DI|DO|AI|AO)/.exec(first?.name ?? '');
+    const channel = (m?.[1] ?? 'DI') as DeviceForm['channel'];
+    const pins = spec.pins.filter((p) => p.name.startsWith(channel));
+    const addrs = pins.map((p) => (p.at ? parseAt(p.at) : undefined));
+    const analog = channel === 'AI' || channel === 'AO';
+    const pitch =
+      analog && addrs.length > 1 && addrs[0] && addrs[1]
+        ? Math.max(1, addrs[1].byte - addrs[0].byte)
+        : analog
+          ? Math.max(1, typeSize(pins[0]?.type))
+          : 0;
+    return {
+      name: spec.type_ref,
+      channel,
+      count: Math.max(1, pins.length),
+      ty: pins[0]?.type ?? (analog ? 'INT' : 'BOOL'),
+      pitch,
+      base: addrs[0]?.byte ?? 0,
+      endpoint: spec.endpoint,
+    };
+  }
+
   /** image bytes the form's pins cover (for allocation + PDO check). */
   private deviceSpan(f: { channel: 'DI' | 'DO' | 'AI' | 'AO'; count: number; ty: string; pitch: number }): number {
     const digital = f.channel === 'DI' || f.channel === 'DO';
@@ -2122,6 +2242,13 @@ export class FbdCanvas extends LitElement {
     const tpl = this.devDlg?.tpl;
     this.devDlg = undefined;
     this.devForm = undefined;
+    if (f.discovered) {
+      const spec = (this.discoveredDevices ?? []).find((s) => s.endpoint === f.discovered);
+      if (spec) {
+        if (!this.endpointUsed(spec.endpoint)) this.insertDeviceSpec(spec);
+        return;
+      }
+    }
     const pins = this.devicePins(f);
     /* mixed terminals (EK1110 DI+DO, EK1122 AI+AO): the template's
        second group lands in the other %I/%Q region or a different pin
@@ -2175,21 +2302,7 @@ export class FbdCanvas extends LitElement {
     );
     const spec = mkTerminalDeviceEx(this.ioBindings ?? [], usedEndpoints, t);
     if (!spec) return;
-    this.mutate((n) => {
-      n.blocks.push({
-        id: nextNodeId(pou),
-        kind: 'device',
-        type_ref: spec.type_ref,
-        pos: { x: this.nextBlockX(n, 'device'), y: 2 },
-        params: {},
-        exec_order: 0,
-        negated: [],
-        comment: spec.comment,
-        endpoint: spec.endpoint || undefined,
-        pins: spec.pins,
-      });
-      this.selIds = new Set([n.blocks[n.blocks.length - 1]!.id]);
-    });
+    this.insertDeviceSpec(spec);
   }
 
   /**

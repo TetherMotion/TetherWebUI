@@ -580,6 +580,13 @@ export function mkDiscoveredDevice(
   project: { fbd: FbdProject; stSources?: Record<string, string> },
   s: BusSlave,
 ): DiscoveredDeviceSpec | undefined {
+  return mkDiscoveredDeviceEx(projectIoBindingsEx(project), s);
+}
+
+export function mkDiscoveredDeviceEx(
+  bindings: ProjectBinding[],
+  s: BusSlave,
+): DiscoveredDeviceSpec | undefined {
   if (s.coupler || s.supported === false) return undefined;
   const di = s.di ?? 0, dout = s.do ?? 0;
   const ai = s.ai ?? 0, ao = s.ao ?? 0;
@@ -587,7 +594,6 @@ export function mkDiscoveredDevice(
   const needI = diB + ai * 2, needQ = doB + ao * 2;
   if (!needI && !needQ) return undefined;
 
-  const bindings = projectIoBindingsEx(project);
   const baseI = needI ? nextFreeBaseFor(bindings, 'I', needI) : 0;
   const baseQ = needQ ? nextFreeBaseFor(bindings, 'Q', needQ) : 0;
 

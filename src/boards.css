@@ -2129,9 +2129,14 @@ tile-frame {
   min-width: 0;
 }
 
-.fbd-lib-item:hover {
+.fbd-lib-item:hover:not(:disabled) {
   border-color: var(--blue);
   background: var(--row-hover);
+}
+
+.fbd-lib-item:disabled {
+  opacity: 0.42;
+  cursor: default;
 }
 
 .fbd-lib-label {

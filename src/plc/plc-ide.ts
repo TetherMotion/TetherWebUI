@@ -53,6 +53,7 @@ import {
   endpointCollisions,
   generateDeployMap,
   mkDiscoveredDevice,
+  mkDiscoveredDeviceEx,
   mkTerminalDevice,
   serializeDeployMap,
   parseAt,
@@ -789,6 +790,7 @@ export class TetherPlcIde extends LitElement {
     bus?: string;
     buses?: BusArtifact[];
   };
+  private busDataLoading = false;
   /** Per-bus scan/link drafts — key '' is the default (root) bus,
       '*' the "add bus" form. Named buses key by bus name. */
   private busDrafts = new Map<string, BusDraft>();
@@ -3489,6 +3491,7 @@ export class TetherPlcIde extends LitElement {
   // ---- FBD -----------------------------------------------------------
 
   private fbdPane(): TemplateResult {
+    this.ensureBusData();
     const pou = this.project.fbd.pous.find((p) => p.id === this.selPou);
     const net = pou?.networks[this.selNet];
     if (!pou || !net) {
@@ -3550,6 +3553,7 @@ export class TetherPlcIde extends LitElement {
                 .libSources=${Object.values(this.project.stSources)}
                 .catalog=${this.catGroups}
                 .ioBindings=${projectIoBindingsEx(this.project)}
+                .discoveredDevices=${this.discoveredDeviceSpecs()}
                 @change=${() => this.save()}
                 @need-libsrc=${(e: CustomEvent<{ lib: string; file: string }>) => this.onNeedLibSrc(e)}
                 @edit-curve=${(e: CustomEvent<{ pou: Pou; netIndex: number; blockId: number }>) =>
@@ -5355,7 +5359,7 @@ export class TetherPlcIde extends LitElement {
 
   /** Discovery — what the project talks to + bus-scan status. */
   private discoverySection(): TemplateResult {
-    if (!this.busData) void this.refreshBus();
+    this.ensureBusData();
     if (!this.busIfacesFetched) void this.refreshIfaces();
     const devices = this.project.fbd.pous.flatMap((p) =>
       p.networks.flatMap((n) =>
@@ -5432,16 +5436,24 @@ export class TetherPlcIde extends LitElement {
     `;
   }
 
+  private ensureBusData(): void {
+    if (this.busData || this.busDataLoading) return;
+    this.busDataLoading = true;
+    void this.refreshBus().finally(() => {
+      this.busDataLoading = false;
+    });
+  }
+
   /** GET /bus — ecpump's published artifacts (.topology/.fleet/.bus). */
   private async refreshBus(): Promise<void> {
     try {
       const r = await fetch(`${this.ctl.url}/bus`);
       if (!r.ok) return;
       this.busData = (await r.json()) as typeof this.busData;
+      this.requestUpdate();
     } catch {
       /* backend down — leave stale/empty state */
     }
-    this.requestUpdate();
   }
 
   /** `iface_list` meta-op — host NICs for the raw-NIC select. Applies the
@@ -5793,6 +5805,24 @@ export class TetherPlcIde extends LitElement {
     return out;
   }
 
+  private discoveredDeviceSpecs(): DiscoveredDeviceSpec[] {
+    const out: DiscoveredDeviceSpec[] = [];
+    const seen = new Set<string>();
+    const bindings = projectIoBindingsEx(this.project);
+    for (const be of this.busTopologyEntries()) {
+      if (!be.topology) continue;
+      for (const slave of parseBusTopology(be.topology)) {
+        const spec = mkDiscoveredDeviceEx(bindings, slave);
+        if (!spec?.endpoint) continue;
+        if (be.prefix) spec.endpoint = `${be.prefix}/${spec.endpoint}`;
+        if (seen.has(spec.endpoint)) continue;
+        seen.add(spec.endpoint);
+        out.push(spec);
+      }
+    }
+    return out;
+  }
+
   /** Link picker fields shared by every bus card — transport seg
       (EtherCAT/UDP vs raw NIC), transport fields, cycle rate. */
   private busLinkFields(d: BusDraft): TemplateResult {
@@ -6087,7 +6117,7 @@ export class TetherPlcIde extends LitElement {
       (HomeAssistant, MQTT, IO-Link, …) and the offline terminal
       catalog. Inserts land in the chosen target POU's FBD network. */
   private devicesDoc(): TemplateResult {
-    if (!this.busData) void this.refreshBus();
+    this.ensureBusData();
     const pou =
       this.project.fbd.pous.find((p) => p.id === this.devTargetPou) ??
       this.busDeviceTarget();
@@ -6487,7 +6517,7 @@ export class TetherPlcIde extends LitElement {
 
   /** I/O Mapping — deploy map moved out of the old Deploy pane. */
   private iomapSection(): TemplateResult {
-    if (!this.busData) void this.refreshBus();
+    this.ensureBusData();
     return html`
       <div class="tile-scroll">
         <h3>

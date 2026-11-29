@@ -681,6 +681,31 @@ describe('plc-ide devices panel (fbd workbench)', () => {
     el.remove();
   });
 
+  it('passes scan-ordered discovered devices into the FBD canvas, prefixed per bus', async () => {
+    seedWithNet();
+    const el = await mount();
+    (el as unknown as { busData: unknown }).busData = {
+      simdir: '/tmp/x',
+      topology: topo,
+      buses: [{ name: 'fast', topology: topo }],
+    };
+    el.activity = 'program';
+    el.requestUpdate();
+    await el.updateComplete;
+
+    el.querySelector<HTMLElement>('.plc-tree-pou')!.click();
+    await el.updateComplete;
+    const cv = el.querySelector('fbd-canvas') as unknown as {
+      discoveredDevices?: { endpoint: string; type_ref: string }[];
+    };
+    expect(cv).toBeTruthy();
+    expect(cv.discoveredDevices?.map((d) => `${d.type_ref}:${d.endpoint}`)).toEqual([
+      'EL2008:el2008.c1',
+      'EL2008:fast/el2008.c1',
+    ]);
+    el.remove();
+  });
+
   it('adds an offline catalog terminal wired (vars + wires) via ⚡', async () => {
     seedWithNet();
     const el = await openDevices();

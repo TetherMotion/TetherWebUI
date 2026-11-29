@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import './fbd-canvas';
 import type { FbdCanvas } from './fbd-canvas';
 import { Pou } from './model';
+import { deviceChannelPins, type DiscoveredDeviceSpec } from './deploymap';
 
 function makePou(): Pou {
   return {
@@ -58,6 +59,18 @@ function mount(): { cv: FbdCanvas; pou: Pou } {
   cv.pous = [pou];
   document.body.appendChild(cv);
   return { cv, pou };
+}
+
+function scannedSpec(): DiscoveredDeviceSpec {
+  return {
+    type_ref: 'EL1110',
+    endpoint: 'el1110.c1',
+    comment: 'EL1110 — 4 DI · 4 DO',
+    pins: [
+      ...deviceChannelPins({ channel: 'DI', count: 4, ty: 'BOOL', base: 1 }),
+      ...deviceChannelPins({ channel: 'DO', count: 4, ty: 'BOOL', base: 0 }),
+    ],
+  };
 }
 
 describe('fbd-canvas', () => {
@@ -498,6 +511,77 @@ describe('fbd-canvas', () => {
     )!;
     expect(blk.querySelectorAll('.fbd-pin.in').length).toBe(8);
     expect(blk.querySelectorAll('.fbd-pin.out').length).toBe(0);
+    cv.remove();
+  });
+
+  it('puts auto-discovered devices ahead of the terminal catalog and inserts their exact layout', async () => {
+    const { cv, pou } = mount();
+    const spec = scannedSpec();
+    cv.discoveredDevices = [spec];
+    await cv.updateComplete;
+    cv.querySelector<HTMLButtonElement>('.fbd-libbtn')!.click();
+    await cv.updateComplete;
+
+    const groups = [...cv.querySelectorAll('.fbd-lib-group')];
+    expect(groups[0]?.querySelector('.fbd-lib-gname')?.textContent).toContain('Discovered devices');
+    expect(groups[1]?.querySelector('.fbd-lib-gname')?.textContent).toContain('Devices & I/O');
+
+    const btn = [...groups[0]!.querySelectorAll<HTMLButtonElement>('.fbd-lib-item')].find(
+      (b) => b.querySelector('.fbd-lib-label')?.textContent === 'EL1110 · el1110.c1',
+    )!;
+    expect(btn.disabled).toBe(false);
+    btn.click();
+    await cv.updateComplete;
+
+    const dev = pou.networks[0]!.blocks.find((b) => b.kind === 'device')!;
+    expect(dev.type_ref).toBe('EL1110');
+    expect(dev.endpoint).toBe('el1110.c1');
+    expect(dev.pins).toEqual(spec.pins);
+    expect(dev.pins).not.toBe(spec.pins);
+
+    cv.querySelector<HTMLButtonElement>('.fbd-libbtn')!.click();
+    await cv.updateComplete;
+    const again = [...cv.querySelectorAll<HTMLButtonElement>('.fbd-lib-item')].find(
+      (b) => b.querySelector('.fbd-lib-label')?.textContent === 'EL1110 · el1110.c1',
+    )!;
+    expect(again.disabled).toBe(true);
+    cv.remove();
+  });
+
+  it('wizard lists discovered devices first and Add keeps the scanned multi-group layout', async () => {
+    const { cv, pou } = mount();
+    const spec = scannedSpec();
+    cv.discoveredDevices = [spec];
+    await cv.updateComplete;
+    cv.querySelector<HTMLButtonElement>('.fbd-libbtn')!.click();
+    await cv.updateComplete;
+    const custom = [...cv.querySelectorAll<HTMLButtonElement>('.fbd-lib-item')].find(
+      (b) => b.querySelector('.fbd-lib-label')?.textContent === 'custom terminal…',
+    )!;
+    custom.click();
+    await cv.updateComplete;
+
+    const dlg = cv.querySelector('.fbd-devdlg-box')!.parentElement!;
+    const sel = dlg.querySelector<HTMLSelectElement>('select.fbd-in')!;
+    const optionTexts = [...sel.querySelectorAll('option')].map((o) => o.textContent?.trim());
+    expect(optionTexts[0]).toBe('EL1110 · el1110.c1');
+    expect(optionTexts[1]).toBe('custom…');
+    expect(optionTexts).toContain('EK1108 — 8-ch digital input');
+
+    sel.value = '~el1110.c1';
+    sel.dispatchEvent(new Event('change'));
+    await cv.updateComplete;
+    expect(sel.value).toBe('~el1110.c1');
+    const add = [...dlg.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Add',
+    )!;
+    add.click();
+    await cv.updateComplete;
+
+    const dev = pou.networks[0]!.blocks.find((b) => b.kind === 'device')!;
+    expect(dev.type_ref).toBe('EL1110');
+    expect(dev.endpoint).toBe('el1110.c1');
+    expect(dev.pins).toEqual(spec.pins);
     cv.remove();
   });
 
