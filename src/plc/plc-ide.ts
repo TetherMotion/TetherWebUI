@@ -83,7 +83,7 @@ import {
 import type { DefTarget, StWorld, Usage } from './stnav';
 import { ENTITY_LIB_RE, type PaletteItem } from './palette';
 import { ALARM_OPS, buildAlarmPou, defaultRule, ruleStem, type AlarmRule } from './alarms';
-import { Block, FbdProject, IfaceKind, IfaceVar, Pou, Task, TaskTrigger, nextNodeId } from './model';
+import { Block, FbdProject, IfaceKind, IfaceVar, Network, Pou, Task, TaskTrigger, nextNodeId } from './model';
 import { entryWritable, writeScalar } from './mon';
 import {
   codecFromSchema,
@@ -6339,6 +6339,16 @@ export class TetherPlcIde extends LitElement {
       this.project.fbd.pous[pi] = { ...pou, networks: [...pou.networks] };
   }
 
+  private deviceInsertBaseY(net: Network): number {
+    const rows = (b: Block): number => {
+      if (b.kind === 'variable') return 4;
+      if (b.kind === 'device' || b.kind === 'st')
+        return Math.max(2, (b.pins?.length ?? 0) + 1) * 12 / 7;
+      return 8;
+    };
+    return net.blocks.reduce((y, b) => Math.max(y, b.pos.y + Math.ceil(rows(b)) + 2), 2);
+  }
+
   /** Insert a device block for a discovered terminal or catalog
       template into `pou`'s target FBD network. With `wire`, every
       channel additionally gets a declared POU var + a variable block
@@ -6355,11 +6365,12 @@ export class TetherPlcIde extends LitElement {
     const net = p.networks[ni]!;
     let nextId = nextNodeId(p);
     const allocId = () => nextId++;
+    const baseY = this.deviceInsertBaseY(net);
     const blk: Block = {
       id: allocId(),
       kind: 'device',
       type_ref: spec.type_ref,
-      pos: { x: 20, y: 2 + Math.floor(net.blocks.length / 6) * 12 },
+      pos: { x: 20, y: baseY },
       params: {},
       exec_order: 0,
       negated: [],
@@ -6392,8 +6403,8 @@ export class TetherPlcIde extends LitElement {
           role: sink ? 'out' : 'in',
           name,
           pos: sink
-            ? { x: 42, y: 2 + pi * 4 }
-            : { x: 2, y: 2 + pi * 4 },
+            ? { x: 42, y: baseY + pi * 4 }
+            : { x: 2, y: baseY + pi * 4 },
           params: {},
           exec_order: 0,
           negated: [],
