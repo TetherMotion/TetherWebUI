@@ -132,6 +132,7 @@ import {
   tplPickerWanted,
   type ProjectTemplate,
 } from './templates';
+import { icon } from '../icons';
 
 /** Workflow activity the IDE is embedded in (shell activity bar). */
 export type Activity = 'configure' | 'program' | 'debug';
@@ -179,30 +180,43 @@ const IFACE_KINDS: IfaceKind[] = [
 
 /** Activity → its sections. Workflow order per TODO-UI-CONCEPT.md:
     Configure defines the system, Program edits it, Debug runs it. */
-export const SECTIONS: Record<Activity, { id: Pane; label: string }[]> = {
+export const SECTIONS: Record<Activity, { id: Pane; label: string; icon: string }[]> = {
   configure: [
-    { id: 'project', label: 'Project' },
-    { id: 'target', label: 'Target' },
-    { id: 'discovery', label: 'Discovery' },
-    { id: 'iomap', label: 'I/O Map' },
-    { id: 'tasks', label: 'Tasks' },
-    { id: 'libraries', label: 'Libraries' },
-    { id: 'services', label: 'Services' },
-    { id: 'commissioning', label: 'Commissioning' },
+    { id: 'project', label: 'Project', icon: 'folder' },
+    { id: 'target', label: 'Target', icon: 'crosshair' },
+    { id: 'discovery', label: 'Discovery', icon: 'radar' },
+    { id: 'iomap', label: 'I/O Map', icon: 'waypoints' },
+    { id: 'tasks', label: 'Tasks', icon: 'timer' },
+    { id: 'libraries', label: 'Libraries', icon: 'book-open' },
+    { id: 'services', label: 'Services', icon: 'server' },
+    { id: 'commissioning', label: 'Commissioning', icon: 'clipboard-check' },
   ],
   /* Program has no sections — it renders the workbench (explorer
      sidebar + editor tabs + inspector) instead of nav+section. */
   program: [],
   debug: [
-    { id: 'run', label: 'Run' },
-    { id: 'tasksrt', label: 'Tasks' },
-    { id: 'watch', label: 'Watch' },
-    { id: 'ioimage', label: 'I/O Image' },
-    { id: 'events', label: 'Events & Alarms' },
-    { id: 'diagnostics', label: 'Diagnostics' },
-    { id: 'simulate', label: 'Simulate' },
-    { id: 'explore', label: 'Explore' },
+    { id: 'run', label: 'Run', icon: 'play' },
+    { id: 'tasksrt', label: 'Tasks', icon: 'activity' },
+    { id: 'watch', label: 'Watch', icon: 'eye' },
+    { id: 'ioimage', label: 'I/O Image', icon: 'memory-stick' },
+    { id: 'events', label: 'Events & Alarms', icon: 'bell' },
+    { id: 'diagnostics', label: 'Diagnostics', icon: 'stethoscope' },
+    { id: 'simulate', label: 'Simulate', icon: 'flask-conical' },
+    { id: 'explore', label: 'Explore', icon: 'binoculars' },
   ],
+};
+
+const TEMPLATE_ICONS: Record<string, string> = {
+  'temperature-cell': 'flask-conical',
+  'device-terminals': 'cpu',
+  'profile-loop': 'chart-line',
+  'ton-debounce': 'timer',
+  'motor-control': 'zap',
+  'safety-circuit': 'lock',
+  'ha-bridge': 'waypoints',
+  'ha-entity': 'boxes',
+  'mqtt-link': 'server',
+  'atc-recipe': 'list-checks',
 };
 
 /** A workbench tab. `key` is the document id: pou.id for POU tabs,
@@ -1144,7 +1158,7 @@ export class TetherPlcIde extends LitElement {
                   title=${`create the project from the "${t.name}" template`}
                   @click=${() => void this.applyTemplate(t)}
                 >
-                  <span class="plc-tpl-name">${t.name}</span>
+                  <span class="plc-tpl-name">${icon(TEMPLATE_ICONS[t.id] ?? 'layout-template')} ${t.name}</span>
                   <span class="plc-tpl-desc">${t.desc}</span>
                 </button>
               `,
@@ -1942,7 +1956,7 @@ export class TetherPlcIde extends LitElement {
           <span class="plc-brand">TetherPLC</span>
           <span class="plc-proj">${fbd.project}</span>
           <span class="spacer"></span>
-          <button class="chip-btn" title="import a project file (.fbd.json / ST sources)" @click=${this.onImport}>Import…</button>
+          <button class="chip-btn" title="import a project file (.fbd.json / ST sources)" @click=${this.onImport}>${icon('file-input')} Import…</button>
           <button
             class="chip-btn"
             title="open the project template picker"
@@ -1950,9 +1964,9 @@ export class TetherPlcIde extends LitElement {
               this.tplPicker = true;
             }}
           >
-            Templates…
+            ${icon('layout-template')} Templates…
           </button>
-          <button class="chip-btn" title="download the project as .fbd.json" @click=${this.onExport}>Export .fbd.json</button>
+          <button class="chip-btn" title="download the project as .fbd.json" @click=${this.onExport}>${icon('download')} Export .fbd.json</button>
           <button
             class="chip-btn"
             title="open project snapshot history — restore or delete autosaved states"
@@ -1960,16 +1974,16 @@ export class TetherPlcIde extends LitElement {
               this.historyOpen = true;
             }}
           >
-            History
+            ${icon('history')} History
           </button>
-          <button class="chip-btn" title="export the project as PLCopen XML" @click=${this.onExportXml}>Export .xml</button>
+          <button class="chip-btn" title="export the project as PLCopen XML" @click=${this.onExportXml}>${icon('file-code')} Export .xml</button>
           <button
             class="chip-btn"
             title="compile-check the project and refresh the Problems dock"
             ?disabled=${this.compiling}
             @click=${() => void this.onCheck()}
           >
-            ${this.compiling ? 'checking…' : 'check'}
+            ${this.compiling ? 'checking…' : html`${icon('clipboard-check')} check`}
           </button>
           ${this.status ? html`<span class="plc-status">${this.status}</span>` : nothing}
           ${this.suspendedTasksChip()}
@@ -1998,7 +2012,7 @@ export class TetherPlcIde extends LitElement {
                         if (CTL_REFRESH_PANES.has(p.id)) void this.refreshCtl();
                       }}
                     >
-                      ${p.label}
+                      ${icon(p.icon)} ${p.label}
                     </button>
                   `,
                 )}
@@ -2116,12 +2130,14 @@ export class TetherPlcIde extends LitElement {
       t.editor === 'devices' ? 'DEV' :
       t.editor === 'fbd' ? 'FBD' : t.editor === 'st' || t.editor === 'lib' ? 'ST'
       : t.editor === 'curve' ? 'Curve' : t.editor === 'tune' ? 'Tune' : 'VAR';
+    const tabIcon =
+      t.kind === 'globals' ? 'braces' : t.kind === 'devices' ? 'cpu' : t.kind === 'lib' ? 'code' : 'boxes';
     return html`<span
         class="plc-tab ${this.activeTab === t.key ? 'active' : ''}"
         title=${`${label} — ${kind}`}
         @click=${() => this.activateTab(t)}
       >
-        ${label} <span class="plc-tab-kind">${kind}</span></span
+        ${icon(tabIcon)} ${label} <span class="plc-tab-kind">${kind}</span></span
       ><button
         class="plc-tab-x"
         title="close tab"
@@ -2136,11 +2152,11 @@ export class TetherPlcIde extends LitElement {
 
   /** per-tab editor-kind switcher for POU documents. */
   private editorKindBar(tab: EditorTab): TemplateResult {
-    const kinds: { id: EditorTab['editor']; label: string }[] = [
-      { id: 'fbd', label: 'FBD' },
-      { id: 'st', label: 'ST' },
-      { id: 'curve', label: 'Curve' },
-      { id: 'tune', label: 'Tune' },
+    const kinds: { id: EditorTab['editor']; label: string; icon: string }[] = [
+      { id: 'fbd', label: 'FBD', icon: 'workflow' },
+      { id: 'st', label: 'ST', icon: 'code' },
+      { id: 'curve', label: 'Curve', icon: 'chart-line' },
+      { id: 'tune', label: 'Tune', icon: 'sliders-horizontal' },
     ];
     return html`<div class="plc-edkind">
       ${kinds.map(
@@ -2152,7 +2168,7 @@ export class TetherPlcIde extends LitElement {
             this.requestUpdate();
           }}
         >
-          ${k.label}
+          ${icon(k.icon)} ${k.label}
         </button>`,
       )}
     </div>`;
@@ -2230,10 +2246,10 @@ export class TetherPlcIde extends LitElement {
        problems/watch surface to pin it to */
     if (this.activity === 'configure') return nothing;
     const diags = this.diags?.length ?? 0;
-    const tabs: { id: DockTab; label: string }[] = [
-      { id: 'problems', label: `Problems${diags ? ` (${diags})` : ''}` },
-      { id: 'watch', label: 'Watch' },
-      { id: 'events', label: 'Events' },
+    const tabs: { id: DockTab; label: string; icon: string }[] = [
+      { id: 'problems', label: `Problems${diags ? ` (${diags})` : ''}`, icon: 'triangle-alert' },
+      { id: 'watch', label: 'Watch', icon: 'eye' },
+      { id: 'events', label: 'Events', icon: 'bell' },
     ];
     return html`
       <div class="plc-dock">
@@ -2250,7 +2266,7 @@ export class TetherPlcIde extends LitElement {
                 }
               }}
             >
-              ${t.label}
+              ${icon(t.icon)} ${t.label}
             </button>`,
           )}
           <span class="spacer"></span>
@@ -2598,13 +2614,14 @@ export class TetherPlcIde extends LitElement {
           class="plc-tree-head plc-tree-proj"
           title="the open project — select or create another from the top bar"
         >
+          ${icon('folder')}
           <span class="plc-tree-projname">${this.projInfo?.name ?? fbd.project}</span>
           <span class="plc-dim plc-tree-proot"
             >${this.projInfo ? this.projInfo.root : 'browser-local — no workspace'}</span
           >
         </div>
         <div class="plc-tree-head">
-          <span>POUs</span>
+          ${icon('boxes')}<span>POUs</span>
           <button class="chip-btn" title="add a new program (PRG)" @click=${() => this.onNewPou('program')}>+PRG</button>
           <button class="chip-btn" title="add a new function block (FB)" @click=${() => this.onNewPou('function_block')}>+FB</button>
           <button class="chip-btn" title="add a new function (FUN)" @click=${() => this.onNewPou('function')}>+FN</button>
@@ -2618,6 +2635,7 @@ export class TetherPlcIde extends LitElement {
                 this.openTab(pou.id, 'fbd');
               }}
             >
+              ${icon(pou.kind === 'program' ? 'boxes' : pou.kind === 'function_block' ? 'workflow' : 'code')}
               <span class="plc-kind"
                 >${pou.kind === 'program' ? 'PRG' : pou.kind === 'function_block' ? 'FB' : 'FUN'}</span
               >
@@ -2647,17 +2665,17 @@ export class TetherPlcIde extends LitElement {
           class="plc-tree-pou ${this.selPou === '__globals' ? 'sel' : ''}"
           @click=${() => this.openTab('__globals', 'globals')}
         >
-          <span class="plc-kind">VAR</span> globals
+          ${icon('braces')} <span class="plc-kind">VAR</span> globals
         </div>
         <div
           class="plc-tree-pou ${this.selPou === '__devices' ? 'sel' : ''}"
           @click=${() => this.openTab('__devices', 'devices')}
         >
-          <span class="plc-kind">DEV</span> devices
+          ${icon('cpu')} <span class="plc-kind">DEV</span> devices
         </div>
         ${
           fbd.tasks.length
-            ? html`<div class="plc-tree-head"><span>Tasks</span></div>
+            ? html`<div class="plc-tree-head">${icon('timer')}<span>Tasks</span></div>
                 ${fbd.tasks.map(
                   (t) =>
                     html`<div class="plc-tree-net">
@@ -2667,7 +2685,7 @@ export class TetherPlcIde extends LitElement {
             : nothing
         }
         <div class="plc-tree-head">
-          <span>Libraries</span>
+          ${icon('book-open')}<span>Libraries</span>
           <label
             class="chip-btn"
             title="attach a .st source file manually — installed libraries are added automatically when the project uses them"
@@ -2708,7 +2726,7 @@ export class TetherPlcIde extends LitElement {
             this.openTab(n, 'lib');
           }}
         >
-          ${n} <span class="plc-dim">${this.project.stSources[n]!.length} B</span>
+          ${icon('code')} ${n} <span class="plc-dim">${this.project.stSources[n]!.length} B</span>
           <button
             class="chip-btn"
             title="detach source"
@@ -5621,7 +5639,7 @@ export class TetherPlcIde extends LitElement {
     return html`
       <div class="plc-runbar">
         <span class="plc-runstate ${p ? `s${p.state}` : ''}">
-          ${p ? '●' : '○'} ${state}
+          ${p ? icon('circle-dot') : icon('circle')} ${state}
         </span>
         <span class="plc-dim">
           ${p ? `${p.name}${p.epoch !== undefined ? ` · epoch ${p.epoch}` : ''}${p.version ? ` · ${p.version}` : ''}${p.deployedAtNs ? ` · deployed ${new Date(Number(p.deployedAtNs / 1_000_000n)).toLocaleTimeString()}` : ''}` : 'connect to a target — Debug → Run refreshes'}
@@ -5634,35 +5652,35 @@ export class TetherPlcIde extends LitElement {
           ?disabled=${this.compiling}
           @click=${() => void this.onBuildDeploy()}
         >
-          ${this.compiling ? 'building…' : 'build & deploy'}
+          ${this.compiling ? 'building…' : html`${icon('save')} build & deploy`}
         </button>
         <button
           class="chip-btn"
           title="deploy a pre-built .tplc package file instead of compiling"
           @click=${() => this.querySelector<HTMLInputElement>('#plc-pkg')?.click()}
         >
-          .tplc…
+          ${icon('file-input')} .tplc…
         </button>
         <button
           class="chip-btn"
           title="start the deployed program on the target"
           @click=${() => this.ctlOp('start', () => ctl.progStart())}
         >
-          start
+          ${icon('play')} start
         </button>
         <button
           class="chip-btn"
           title="stop the running program on the target"
           @click=${() => this.ctlOp('stop', () => ctl.progStop())}
         >
-          stop
+          ${icon('square')} stop
         </button>
         <button
           class="chip-btn"
           title="rollback to the previously deployed program version"
           @click=${() => this.ctlOp('rollback', () => ctl.progRollback())}
         >
-          rollback
+          ${icon('rotate-ccw')} rollback
         </button>
         ${
           this.deployFrac !== undefined

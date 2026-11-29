@@ -177,6 +177,24 @@ export class TetherShell extends TileElement {
     return this.boards.find((b) => b.id === this.activeId);
   }
 
+  private boardIcon(board: BoardDoc): string {
+    if (board.source === 'profile') return 'lock';
+    switch (board.id) {
+      case 'builtin.machine':
+        return 'cpu';
+      case 'builtin.motion':
+        return 'move-3d';
+      case 'builtin.analyze':
+        return 'chart-line';
+      case 'builtin.service':
+        return 'wrench';
+      case 'builtin.plc':
+        return 'square-pen';
+      default:
+        return 'layout-dashboard';
+    }
+  }
+
   private persist(): void {
     saveBoards(this.boards);
   }
@@ -317,14 +335,15 @@ export class TetherShell extends TileElement {
     if (sections)
       for (const [a, list] of Object.entries(sections)) {
         const act = a as PlcActivity;
-        for (const s of list as { id: Pane; label: string }[])
+        for (const s of list as { id: Pane; label: string; icon: string }[])
           items.push({
-            icon: 'list',
+            icon: s.icon,
             title: `${act} → ${s.label}`,
             sub: 'section',
             run: () => ide()?.navigate(act, s.id),
           });
       }
+    const editorIcons = { fbd: 'workflow', st: 'code', curve: 'chart-line', tune: 'sliders-horizontal' } as const;
     for (const p of this.plcState?.pous ?? [])
       for (const [ed, tag] of [
         ['fbd', 'FBD'],
@@ -333,25 +352,25 @@ export class TetherShell extends TileElement {
         ['tune', 'tune'],
       ] as const)
         items.push({
-          icon: 'square-pen',
+          icon: editorIcons[ed],
           title: `pou: ${p.name} (${tag})`,
           sub: p.kind,
           run: () => ide()?.openEditor(p.name, ed),
         });
-    const cmds: [string, string][] = [
-      ['check', 'compile + diagnose the project'],
-      ['deploy', 'build & deploy to the target'],
-      ['start', 'start the program'],
-      ['stop', 'stop the program'],
-      ['rollback', 'roll back the deployed program'],
-      ['refresh', 'refresh runtime state'],
-      ['new-program', 'new POU: program'],
-      ['new-fb', 'new POU: function block'],
-      ['new-fn', 'new POU: function'],
+    const cmds: [string, string, string][] = [
+      ['check', 'clipboard-check', 'compile + diagnose the project'],
+      ['deploy', 'save', 'build & deploy to the target'],
+      ['start', 'play', 'start the program'],
+      ['stop', 'square', 'stop the program'],
+      ['rollback', 'rotate-ccw', 'roll back the deployed program'],
+      ['refresh', 'refresh-cw', 'refresh runtime state'],
+      ['new-program', 'plus', 'new POU: program'],
+      ['new-fb', 'plus', 'new POU: function block'],
+      ['new-fn', 'plus', 'new POU: function'],
     ];
-    for (const [name, hint] of cmds)
+    for (const [name, ic, hint] of cmds)
       items.push({
-        icon: 'play',
+        icon: ic,
         title: `cmd: ${name}`,
         sub: hint,
         run: () => ide()?.command(name),
@@ -428,8 +447,8 @@ export class TetherShell extends TileElement {
     const machine = hub?.machineDescriptor?.displayName ?? hub?.prefs.url ?? 'Tether';
     return html`<header class="status-strip">
       <span class="conn-dot ${this.connState()}"></span>
-      <strong class="machine-name">${machine}</strong>
-      <span class="status-item">${this.connLabel()}</span>
+      <strong class="machine-name">${icon('cpu')} ${machine}</strong>
+      <span class="status-item">${icon('activity')} ${this.connLabel()}</span>
       ${
         this.plcState
           ? html`<button
@@ -441,8 +460,8 @@ export class TetherShell extends TileElement {
             </button>`
           : nothing
       }
-      <span class="status-item">${lease}</span>
-      ${age !== undefined ? html`<span class="status-item">data ${Math.round(age / 100) / 10}s</span>` : nothing}
+      <span class="status-item">${icon('lock')} ${lease}</span>
+      ${age !== undefined ? html`<span class="status-item">${icon('history')} data ${Math.round(age / 100) / 10}s</span>` : nothing}
       ${this.plcStripItems()}
       ${
         alarms
@@ -492,7 +511,7 @@ export class TetherShell extends TileElement {
               title="program ${s.runState}${s.epoch !== undefined ? ` · epoch ${s.epoch}` : ''} — Debug → Run"
               @click=${go((ide) => ide.navigate('debug', 'run'))}
             >
-              ${s.runState === 'running' ? '▶' : s.runState === 'fault' ? '⚠' : '■'}
+              ${s.runState === 'running' ? icon('play') : s.runState === 'fault' ? icon('triangle-alert') : icon('square')}
               ${s.runState}${s.epoch !== undefined ? ` · e${s.epoch}` : ''}
             </button>`
           : nothing
@@ -518,7 +537,7 @@ export class TetherShell extends TileElement {
               title="${s.forces} forced value(s) — Debug → Watch"
               @click=${go((ide) => ide.navigate('debug', 'watch'))}
             >
-              ⚡${s.forces}
+              ${icon('zap')} ${s.forces}
             </button>`
           : nothing
       }
@@ -556,7 +575,7 @@ export class TetherShell extends TileElement {
         title=${title}
         @click=${on}
       >
-        ${state === 'done' ? '✓' : state === 'active' ? '●' : '○'} ${label}
+        ${state === 'done' ? icon('check') : state === 'active' ? icon('circle-dot') : icon('circle')} ${label}
       </button>
     `;
     return html`<span class="plc-flow">
@@ -601,7 +620,7 @@ export class TetherShell extends TileElement {
               this.requestUpdate();
             }}
           >
-            ${b.source === 'profile' ? icon('lock', 'tab-icon') : nothing}${b.title}
+            ${icon(this.boardIcon(b), 'tab-icon')}${b.title}
             ${
               b.source === 'user'
                 ? html`<span
@@ -626,7 +645,7 @@ export class TetherShell extends TileElement {
               ${
                 board.source === 'profile'
                   ? html`<button class="chip-btn" title="clone this profile board into an editable copy" @click=${() => this.cloneBoard(board)}>
-                      Clone to editable
+                      ${icon('copy')} Clone to editable
                     </button>`
                   : html`<button
                         class="chip-btn"
@@ -635,10 +654,10 @@ export class TetherShell extends TileElement {
                           this.exportBoard(board);
                         }}
                       >
-                        Export
+                        ${icon('download')} Export
                       </button>
                       <label class="chip-btn" title="Import board JSON">
-                        Import
+                        ${icon('file-input')} Import
                         <input
                           type="file"
                           accept=".json,application/json"
@@ -664,7 +683,7 @@ export class TetherShell extends TileElement {
                         }
                       }}
                     >
-                      Reset
+                      ${icon('rotate-ccw')} Reset
                     </button>`
                   : nothing
               }
@@ -1168,7 +1187,7 @@ export class TetherShell extends TileElement {
                 class=${i === this.paletteIndex ? 'active' : ''}
                 @click=${() => pick(i)}
               >
-                ${r.title} <small>${r.sub}</small>
+                ${icon(r.icon)} ${r.title} <small>${r.sub}</small>
               </li>`,
           )}
           ${!results.length ? html`<li class="empty">${this.paletteQuery ? 'No matches' : 'Type to filter — activities, sections, POUs, commands, signals'}</li>` : nothing}
