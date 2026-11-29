@@ -3670,19 +3670,32 @@ tile-frame {
 }
 .plc-ha-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 6px 10px;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px 10px;
   margin: 6px 0;
 }
 .plc-ha-field {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
+  min-width: 0;
   font-size: 11px;
   color: var(--dim, #5a6470);
 }
-.plc-ha-field .fbd-in {
+.plc-ha-flabel {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--dim, #5a6470);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.plc-ha-field .fbd-in,
+.plc-ha-field select {
   width: 100%;
+  min-width: 0;
 }
 .plc-ha-url {
   grid-column: 1 / -1;
@@ -3696,6 +3709,30 @@ tile-frame {
 .plc-ha-check input[type='checkbox'] {
   min-width: 0;
   width: auto;
+}
+.plc-ha-checkrow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  color: var(--dim, #5a6470);
+  font-size: 11px;
+}
+.plc-ha-checkrow input[type='checkbox'] {
+  min-width: 0;
+  width: auto;
+  margin: 0;
+}
+.plc-ha-probe {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 6px 0 4px;
+  font-size: 11px;
+}
+.plc-ha-probefail {
+  color: var(--err, #e5534b);
 }
 .plc-ha-table td,
 .plc-ha-table th {

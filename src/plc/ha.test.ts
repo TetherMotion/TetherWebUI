@@ -15,6 +15,7 @@ import {
   linkCode,
   mqttEndpointLabel,
   parseMqttUrl,
+  probeMqttBroker,
   signalBinding,
   stLit,
   tyForKind,
@@ -199,6 +200,41 @@ describe('MQTT broker URLs', () => {
     );
     expect(mqttEndpointLabel({ ...broker, url: 'wss://user:secret@broker.example:443/mqtt' })).toBe(
       'wss://broker.example:443/mqtt',
+    );
+  });
+
+  it('probes the broker through the mqtt_probe meta-op', async () => {
+    const result = {
+      connected: true,
+      detail: 'connected',
+      transport: 'wss',
+      tls: true,
+      mqttVersion: 5,
+      elapsedMs: 42,
+    };
+    const meta = {
+      meta: vi.fn(async () => result),
+    } as unknown as MetaChannel;
+    const broker = {
+      ...HA_BROKER_DEFAULT,
+      url: 'wss://user:secret@broker.example:443/mqtt',
+      host: 'broker.example/mqtt',
+      port: 443,
+      transport: 4,
+      useTls: true,
+      user: 'user',
+      pass: 'secret',
+    };
+    await expect(probeMqttBroker(meta, broker)).resolves.toEqual(result);
+    expect(meta.meta).toHaveBeenCalledWith(
+      'mqtt_probe',
+      expect.objectContaining({
+        url: 'wss://user:secret@broker.example:443/mqtt',
+        user: 'user',
+        pass: 'secret',
+        transport: 4,
+        mqtt_ver: 5,
+      }),
     );
   });
 });

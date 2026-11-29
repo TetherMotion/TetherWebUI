@@ -112,12 +112,14 @@ import {
   mqttEndpointLabel,
   objIdFromVar,
   parseMqttUrl,
+  probeMqttBroker,
   signalBinding,
   tyForKind,
   type HaBinding,
   type HaBroker,
   type HaEntity,
   type HaInstanceConfig,
+  type MqttProbeResult,
 } from './ha';
 import { ALARM_OPS, buildAlarmPou, defaultRule, ruleStem, type AlarmRule } from './alarms';
 import {
@@ -503,6 +505,13 @@ function evalWatchExpr(
 
 type HaSubtab = 'inputs' | 'outputs' | 'connection';
 
+/** live MQTT broker probe state (mqtt_probe meta-op). */
+type HaProbeState =
+  | { state: 'idle' }
+  | { state: 'testing' }
+  | { state: 'ok'; detail: string; transport: string; ms: number }
+  | { state: 'fail'; detail: string };
+
 function cleanHaBroker(saved?: Partial<HaBroker>): HaBroker {
   const merged = { ...HA_BROKER_DEFAULT, ...(saved ?? {}) };
   if (typeof saved?.url !== 'string') merged.url = formatMqttUrl(merged);
@@ -638,6 +647,7 @@ export class TetherPlcIde extends LitElement {
     haNewType: { state: true },
     haBusAdded: { state: true },
     haBroker: { state: true },
+    haProbe: { state: true },
     haInstances: { state: true },
     haActiveId: { state: true },
     haSubtab: { state: true },
@@ -765,6 +775,10 @@ export class TetherPlcIde extends LitElement {
       mirror of haInstances.length for the Devices document). */
   declare haBusAdded: boolean;
   declare haBroker: HaBroker;
+  /** last mqtt_probe result for the active instance's broker. */
+  declare haProbe: HaProbeState;
+  private haProbeTimer?: number;
+  private haProbeSeq = 0;
   /** named HA instances; the scalar haUrl/haBroker/scan fields above
       are the active instance's working copy. */
   declare haInstances: HaInstanceConfig[];
@@ -968,6 +982,7 @@ export class TetherPlcIde extends LitElement {
     this.haNewType = 'LREAL';
     this.haBusAdded = this.haInstances.length > 0;
     this.haBroker = ha0 ? { ...ha0.broker } : loadHaBroker();
+    this.haProbe = { state: 'idle' };
     this.haSubtab = 'inputs';
     this.haInstName = '';
     this.haInputName = '';
@@ -1449,6 +1464,11 @@ export class TetherPlcIde extends LitElement {
       clearInterval(this.mqttTimer);
       this.mqttTimer = undefined;
     }
+    if (this.haProbeTimer !== undefined) {
+      clearTimeout(this.haProbeTimer);
+      this.haProbeTimer = undefined;
+    }
+    this.haProbeSeq++; // invalidate any in-flight probe result
     if (this.imageTimer !== undefined) {
       clearInterval(this.imageTimer);
       this.imageTimer = undefined;
@@ -7005,6 +7025,8 @@ export class TetherPlcIde extends LitElement {
     this.haUrl = inst.url;
     this.haBroker = { ...inst.broker };
     this.restoreHaSnapshot(id);
+    this.haProbe = { state: 'idle' };
+    this.scheduleHaProbe();
     this.requestUpdate();
   }
 
@@ -7068,6 +7090,7 @@ export class TetherPlcIde extends LitElement {
       this.haErr = '';
       this.haSel = new Set();
       this.haSigSel = new Set();
+      this.haProbe = { state: 'idle' };
     }
     this.haBusAdded = this.haInstances.length > 0;
     localStorage.setItem('plc.ha.bus', this.haBusAdded ? '1' : '0');
@@ -7105,6 +7128,7 @@ export class TetherPlcIde extends LitElement {
     }
     this.haBroker = next;
     this.syncHaInstance();
+    this.scheduleHaProbe();
   }
 
   private setHaBrokerUrl(raw: string): void {
@@ -7122,6 +7146,49 @@ export class TetherPlcIde extends LitElement {
       }
     }
     this.setHaBroker(patch);
+  }
+
+  /* ---- live MQTT broker probe (mqtt_probe meta-op) ----------------- */
+
+  /** Debounced auto-probe: any committed broker edit re-checks the
+      connection shortly after, so the status line is live feedback
+      rather than a manual step. */
+  private scheduleHaProbe(): void {
+    if (this.haProbeTimer !== undefined) window.clearTimeout(this.haProbeTimer);
+    const url = this.haBroker.url.trim();
+    if (!url || !parseMqttUrl(url)) {
+      this.haProbe = { state: 'idle' };
+      return;
+    }
+    this.haProbeTimer = window.setTimeout(() => void this.runHaProbe(), 700);
+  }
+
+  private async runHaProbe(): Promise<void> {
+    const seq = ++this.haProbeSeq;
+    const broker = { ...this.haBroker };
+    if (!broker.url.trim() || !parseMqttUrl(broker.url)) {
+      this.haProbe = { state: 'idle' };
+      return;
+    }
+    this.haProbe = { state: 'testing' };
+    try {
+      const r: MqttProbeResult = await probeMqttBroker(this.ctl, broker);
+      if (seq !== this.haProbeSeq) return; // a newer probe superseded this one
+      this.haProbe = r.connected
+        ? {
+            state: 'ok',
+            detail: r.detail,
+            transport: `${r.transport}${r.tls ? ' + TLS' : ''} · mqtt v${r.mqttVersion}`,
+            ms: r.elapsedMs,
+          }
+        : { state: 'fail', detail: r.detail };
+    } catch (e) {
+      if (seq !== this.haProbeSeq) return;
+      this.haProbe = {
+        state: 'fail',
+        detail: e instanceof Error ? e.message : String(e),
+      };
+    }
   }
 
   /** Devices-document entry point: instances are configured in the HA
@@ -8264,144 +8331,222 @@ export class TetherPlcIde extends LitElement {
     `;
   }
 
+  /** One labelled form field — the single field system for the whole
+      broker card so labels/inputs align on the shared grid and never
+      overlap. `ctl` is the input/select/checkbox itself. */
+  private haField(
+    label: string,
+    title: string,
+    ctl: TemplateResult,
+    cls = '',
+  ): TemplateResult {
+    return html`<label class="plc-ha-field ${cls}" title=${title}>
+      <span class="plc-ha-flabel">${label}</span>${ctl}
+    </label>`;
+  }
+
   private haBrokerCard(): TemplateResult {
     const b = this.haBroker;
     const urlBad = b.url.trim() !== '' && !parseMqttUrl(b.url);
-    const text = (key: keyof HaBroker, label: string, val: string) => html`
-      <label class="plc-ha-field"
-        >${label}
-        <input
+    /* effective TLS mirrors the runtime: transport ssl/wss always;
+       auto honours useTls; explicit tcp/ws ignore it. */
+    const tlsActive = b.transport === 2 || b.transport === 4 || (b.transport === 0 && b.useTls);
+    const textIn = (
+      key: keyof HaBroker,
+      label: string,
+      val: string,
+      opts: { title?: string } = {},
+    ) =>
+      this.haField(
+        label,
+        opts.title ?? '',
+        html`<input
           class="fbd-in"
           .value=${val}
-          @change=${(e: Event) => this.setHaBroker({ [key]: (e.target as HTMLInputElement).value })}
-        />
-      </label>
-    `;
+          @change=${(e: Event) =>
+            this.setHaBroker({ [key]: (e.target as HTMLInputElement).value })}
+        />`,
+      );
+    const probe = this.haProbe;
     return html`
       <div class="plc-ha-grid">
-        <label class="plc-ha-field plc-ha-url"
-          >mqtt url
-          <input
-            class="fbd-in"
-            placeholder="mqtt://homeassistant.local:1883 or https://ha.example/mqtt"
-            title="mqtt/tcp, mqtts/ssl, ws/http and wss/https URLs are accepted; http(s) means MQTT over WebSocket. user:pass@ may be embedded or entered below."
+        ${this.haField(
+          'mqtt url',
+          'mqtt://, mqtts://, ws://, wss:// (http(s):// = MQTT over WebSocket); user:pass@ may be embedded — port and TLS are derived from the scheme',
+          html`<input
+            class="fbd-in plc-ha-urlin"
+            placeholder="wss://user:pass@broker.example/mqtt"
             .value=${b.url}
             @change=${(e: Event) => this.setHaBrokerUrl((e.target as HTMLInputElement).value)}
-          />
-        </label>
-        ${text('dev', 'device', b.dev)} ${text('host', 'host', b.host)}
-        <label class="plc-ha-field"
-          >port
-          <input
+          />`,
+          'plc-ha-url',
+        )}
+        ${textIn('dev', 'device', b.dev, {
+          title: 'MQTT client/device name published in discovery',
+        })}
+        ${textIn('host', 'host', b.host, {
+          title: 'broker host — ws/wss may carry a /path suffix (e.g. broker.example/mqtt)',
+        })}
+        ${this.haField(
+          'port',
+          'broker port — defaults per scheme (1883/8883/80/443)',
+          html`<input
             class="fbd-in"
             type="number"
             .value=${String(b.port)}
             @change=${(e: Event) =>
-              this.setHaBroker({ port: Number((e.target as HTMLInputElement).value) || 1883 })}
-          />
-        </label>
-        ${text('user', 'user', b.user)}
-        <label class="plc-ha-field"
-          >pass
-          <input
+              this.setHaBroker({
+                port: Number((e.target as HTMLInputElement).value) || this.haBroker.port,
+              })}
+          />`,
+        )}
+        ${textIn('user', 'user', b.user, {
+          title: 'MQTT username — overrides user:pass@ embedded in the URL',
+        })}
+        ${this.haField(
+          'password',
+          'MQTT password — kept in the instance config, never sent anywhere but the broker probe',
+          html`<input
             class="fbd-in"
             type="password"
             .value=${b.pass}
-            @change=${(e: Event) => this.setHaBroker({ pass: (e.target as HTMLInputElement).value })}
-          />
-        </label>
-        <label class="plc-ha-field"
-          >transport
-          <select
-            title="MQTT transport — auto picks from the port/TLS flag; ws/wss for brokers behind a websocket listener"
+            @change=${(e: Event) =>
+              this.setHaBroker({ pass: (e.target as HTMLInputElement).value })}
+          />`,
+        )}
+        ${this.haField(
+          'transport',
+          'auto picks from useTls/port; ws/wss = MQTT over WebSocket',
+          html`<select
             @change=${(e: Event) =>
               this.setHaBroker({ transport: Number((e.target as HTMLSelectElement).value) })}
           >
             <option value="0" ?selected=${b.transport === 0}>auto</option>
             <option value="1" ?selected=${b.transport === 1}>tcp</option>
-            <option value="2" ?selected=${b.transport === 2}>ssl</option>
+            <option value="2" ?selected=${b.transport === 2}>ssl (TLS)</option>
             <option value="3" ?selected=${b.transport === 3}>ws</option>
-            <option value="4" ?selected=${b.transport === 4}>wss</option>
-          </select>
-        </label>
-        <label class="plc-ha-field plc-ha-check"
-          ><input
-            type="checkbox"
-            .checked=${b.useTls}
+            <option value="4" ?selected=${b.transport === 4}>wss (TLS)</option>
+          </select>`,
+        )}
+        ${this.haField(
+          'mqtt version',
+          'protocol level used by the generated blocks',
+          html`<select
             @change=${(e: Event) =>
-              this.setHaBroker({ useTls: (e.target as HTMLInputElement).checked })}
-          />
-          TLS</label
-        >
-        <label class="plc-ha-field plc-ha-check"
-          ><input
-            type="checkbox"
-            .checked=${b.insecure}
-            @change=${(e: Event) =>
-              this.setHaBroker({ insecure: (e.target as HTMLInputElement).checked })}
-          />
-          insecure</label
-        >
-        ${
-          b.useTls || b.transport === 2 || b.transport === 4
-            ? html`
-                <label class="plc-ha-field"
-                  >ca file
-                  <input
-                    class="fbd-in"
-                    placeholder="(broker verification)"
-                    title="CA certificate path on the PLC runtime host — empty uses the system trust store"
-                    .value=${b.ca}
-                    @change=${(e: Event) =>
-                      this.setHaBroker({ ca: (e.target as HTMLInputElement).value })}
-                  />
-                </label>
-                <label class="plc-ha-field"
-                  >cert file
-                  <input
-                    class="fbd-in"
-                    placeholder="(mutual TLS)"
-                    title="client certificate path — only for brokers requiring mutual TLS"
-                    .value=${b.cert}
-                    @change=${(e: Event) =>
-                      this.setHaBroker({ cert: (e.target as HTMLInputElement).value })}
-                  />
-                </label>
-                <label class="plc-ha-field"
-                  >key file
-                  <input
-                    class="fbd-in"
-                    title="client key path — pairs with the cert file"
-                    .value=${b.key}
-                    @change=${(e: Event) =>
-                      this.setHaBroker({ key: (e.target as HTMLInputElement).value })}
-                  />
-                </label>
-              `
-            : nothing
-        }
-        <label class="plc-ha-field"
-          >cycle
-          <input
+              this.setHaBroker({ mqttVer: Number((e.target as HTMLSelectElement).value) })}
+          >
+            <option value="5" ?selected=${b.mqttVer === 5}>5</option>
+            <option value="3" ?selected=${b.mqttVer === 3}>3.1.1</option>
+          </select>`,
+        )}
+        ${this.haField(
+          'TLS',
+          'use TLS for auto/tcp transports (ssl/wss transports are always TLS)',
+          html`<span class="plc-ha-checkrow"
+            ><input
+              type="checkbox"
+              .checked=${b.useTls}
+              @change=${(e: Event) =>
+                this.setHaBroker({ useTls: (e.target as HTMLInputElement).checked })}
+            />
+            enabled</span
+          >`,
+        )}
+        ${this.haField(
+          'insecure TLS',
+          'skip broker certificate verification — test/self-signed brokers only',
+          html`<span class="plc-ha-checkrow"
+            ><input
+              type="checkbox"
+              ?disabled=${!tlsActive}
+              .checked=${b.insecure}
+              @change=${(e: Event) =>
+                this.setHaBroker({ insecure: (e.target as HTMLInputElement).checked })}
+            />
+            skip verify</span
+          >`,
+        )}
+        ${this.haField(
+          'ca file',
+          'CA certificate path on the PLC runtime host — empty uses the system trust store',
+          html`<input
+            class="fbd-in"
+            ?disabled=${!tlsActive}
+            placeholder="(system trust store)"
+            .value=${b.ca}
+            @change=${(e: Event) => this.setHaBroker({ ca: (e.target as HTMLInputElement).value })}
+          />`,
+        )}
+        ${this.haField(
+          'cert file',
+          'client certificate path — only for brokers requiring mutual TLS',
+          html`<input
+            class="fbd-in"
+            ?disabled=${!tlsActive}
+            placeholder="(mutual TLS)"
+            .value=${b.cert}
+            @change=${(e: Event) => this.setHaBroker({ cert: (e.target as HTMLInputElement).value })}
+          />`,
+        )}
+        ${this.haField(
+          'key file',
+          'client key path — pairs with the cert file',
+          html`<input
+            class="fbd-in"
+            ?disabled=${!tlsActive}
+            .value=${b.key}
+            @change=${(e: Event) => this.setHaBroker({ key: (e.target as HTMLInputElement).value })}
+          />`,
+        )}
+        ${this.haField(
+          'cycle s',
+          'service scan time in seconds',
+          html`<input
             class="fbd-in"
             type="number"
             step="0.01"
             .value=${String(b.cycle)}
             @change=${(e: Event) =>
               this.setHaBroker({ cycle: Number((e.target as HTMLInputElement).value) || 0.1 })}
-          />
-        </label>
-        <label class="plc-ha-field"
-          >link
-          <select
+          />`,
+        )}
+        ${this.haField(
+          'link',
+          'runtime transport — mqtt = broker blocks; api/auto add the HA REST path',
+          html`<select
             @change=${(e: Event) =>
               this.setHaBroker({ link: (e.target as HTMLSelectElement).value as HaBroker['link'] })}
           >
             <option value="mqtt" ?selected=${b.link === 'mqtt'}>mqtt</option>
             <option value="auto" ?selected=${b.link === 'auto'}>auto (mqtt+api)</option>
             <option value="api" ?selected=${b.link === 'api'}>api (REST)</option>
-          </select>
-        </label>
+          </select>`,
+        )}
+      </div>
+      <div class="plc-ha-probe" role="status">
+        <button
+          class="chip-btn"
+          ?disabled=${probe.state === 'testing' || urlBad}
+          title="open a real MQTT connection and check the CONNACK — verifies reachability and credentials"
+          @click=${() => void this.runHaProbe()}
+        >
+          ${probe.state === 'testing' ? 'testing…' : 'test connection'}
+        </button>
+        ${
+          probe.state === 'testing'
+            ? html`<span class="plc-dim">connecting…</span>`
+            : probe.state === 'ok'
+              ? html`<span class="plc-ok"
+                  >connected · ${probe.transport} · ${probe.detail} (${probe.ms} ms)</span
+                >`
+              : probe.state === 'fail'
+                ? html`<span class="plc-ha-probefail" title=${probe.detail}
+                    >failed — ${probe.detail}</span
+                  >`
+                : urlBad
+                  ? html`<span class="plc-ha-probefail">unsupported MQTT URL</span>`
+                  : html`<span class="plc-dim">not tested yet</span>`
+        }
       </div>
       ${
         urlBad
@@ -8411,7 +8556,8 @@ export class TetherPlcIde extends LitElement {
             </p>`
           : html`<p class="plc-dim">
               mqtt/mqtts use plain or TLS MQTT; ws/wss and http/https use MQTT over WebSocket. A URL
-              path such as <code>/mqtt</code> is preserved for the WebSocket upgrade.
+              path such as <code>/mqtt</code> is preserved for the WebSocket upgrade. The probe
+              verifies the full CONNECT → CONNACK exchange, including credentials.
             </p>`
       }
       ${

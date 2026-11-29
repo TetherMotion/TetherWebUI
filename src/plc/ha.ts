@@ -762,3 +762,36 @@ export async function discoverHa(
   const data = await meta.meta<{ entities?: HaEntity[] }>('ha_discover', { url, token });
   return data?.entities ?? [];
 }
+
+/** `mqtt_probe` meta-op result — a real CONNECT → CONNACK exchange,
+    so `connected:false` covers both transport failures and broker
+    refusals (bad credentials, ACLs); `detail` says which. */
+export interface MqttProbeResult {
+  connected: boolean;
+  detail: string;
+  transport: string;
+  tls: boolean;
+  mqttVersion: number;
+  elapsedMs: number;
+}
+
+/** Live broker check — tcp/ssl/ws/wss incl. embedded URL credentials. */
+export async function probeMqttBroker(
+  meta: MetaChannel,
+  broker: HaBroker,
+): Promise<MqttProbeResult> {
+  return meta.meta<MqttProbeResult>('mqtt_probe', {
+    url: broker.url,
+    host: broker.host,
+    port: broker.port,
+    user: broker.user,
+    pass: broker.pass,
+    transport: broker.transport,
+    use_tls: broker.useTls,
+    insecure: broker.insecure,
+    ca: broker.ca,
+    cert: broker.cert,
+    key: broker.key,
+    mqtt_ver: broker.mqttVer,
+  });
+}
