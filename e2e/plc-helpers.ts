@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 export const WS_URL = 'ws://127.0.0.1:8099/tether-io';
 /** `tplc serve` backend spawned by playwright.config.ts webServer. */
-export const CTL_URL = 'http://127.0.0.1:8089';
+export const CTL_URL = `http://127.0.0.1:${process.env.TPLC_E2E_CTL_PORT ?? '8089'}`;
 
 /**
  * Fresh PLC project + backend endpoint, installed before app scripts run.

@@ -35,6 +35,7 @@ const webDashboard = abs(
   process.env.WEB_DASHBOARD_EXAMPLE ?? '../../Tether/build/bin/web_dashboard_example',
 );
 const tplc = abs(process.env.TPLC ?? `${tplcRoot}/compiler/target/debug/tplc`);
+const ctlPort = process.env.TPLC_E2E_CTL_PORT ?? '8089';
 const tplcc = abs(process.env.TPLCC ?? `${tplcRoot}/compiler/target/debug/tplcc`);
 const tetherPlc = abs(process.env.TPLC_HOST ?? `${tplcRoot}/build/tether-plc`);
 const tplcImage = abs(process.env.TPLC_IMAGE ?? `${tplcRoot}/build/tplc-image`);
@@ -84,8 +85,8 @@ export default defineConfig({
           {
             /* compile/catalog-only backend: no runtime attached, so the
                ctl socket is a dead path — meta-ops still work. */
-            command: `cd ${e2eServeCwd} && ${tplc} serve --port 8089 --ctl ${tplcRoot}/build/.e2e-no-runtime.ctl --tplcc ${tplcc} --tplccd "" --no-webui ${libdirs.join(' ')}`,
-            url: 'http://127.0.0.1:8089/health',
+            command: `cd ${e2eServeCwd} && ${tplc} serve --port ${ctlPort} --ctl ${tplcRoot}/build/.e2e-no-runtime.ctl --tplcc ${tplcc} --tplccd "" --no-webui ${libdirs.join(' ')}`,
+            url: `http://127.0.0.1:${ctlPort}/health`,
             timeout: 20_000,
             reuseExistingServer: !process.env.CI,
           },
