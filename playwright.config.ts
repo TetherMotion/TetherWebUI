@@ -35,7 +35,7 @@ const webDashboard = abs(
   process.env.WEB_DASHBOARD_EXAMPLE ?? '../../Tether/build/bin/web_dashboard_example',
 );
 const tplc = abs(process.env.TPLC ?? `${tplcRoot}/compiler/target/debug/tplc`);
-const ctlPort = process.env.TPLC_E2E_CTL_PORT ?? '8089';
+const ctlPort = process.env.TPLC_E2E_CTL_PORT ?? '18089';
 const tplcc = abs(process.env.TPLCC ?? `${tplcRoot}/compiler/target/debug/tplcc`);
 const tetherPlc = abs(process.env.TPLC_HOST ?? `${tplcRoot}/build/tether-plc`);
 const tplcImage = abs(process.env.TPLC_IMAGE ?? `${tplcRoot}/build/tplc-image`);

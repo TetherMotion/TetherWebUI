@@ -694,8 +694,6 @@ tile-frame {
   padding: 14px;
 }
 
-
-
 .settings {
   display: flex;
   flex-direction: column;
@@ -2372,7 +2370,7 @@ tile-frame {
 }
 
 .plc-row-warn td {
-  background: rgba(210, 153, 34, 0.10);
+  background: rgba(210, 153, 34, 0.1);
 }
 
 .plc-od-warn {
@@ -2601,11 +2599,22 @@ tile-frame {
   border-color: var(--mint, #7f5);
 }
 
-.fp-lamp.ok.on { background: #6af; border-color: #6af; }
-.fp-lamp.run.on { background: #4c4; border-color: #4c4; }
-.fp-lamp.fault.on { background: var(--danger, #f66); border-color: var(--danger, #f66); }
+.fp-lamp.ok.on {
+  background: #6af;
+  border-color: #6af;
+}
+.fp-lamp.run.on {
+  background: #4c4;
+  border-color: #4c4;
+}
+.fp-lamp.fault.on {
+  background: var(--danger, #f66);
+  border-color: var(--danger, #f66);
+}
 
-.fp-fault .fp-pv-val { color: var(--danger, #f66); }
+.fp-fault .fp-pv-val {
+  color: var(--danger, #f66);
+}
 
 .fp-pv {
   display: flex;
@@ -2633,7 +2642,9 @@ tile-frame {
   transition: width 0.3s;
 }
 
-.fp-out .fp-fill { background: #6af; }
+.fp-out .fp-fill {
+  background: #6af;
+}
 
 .fp-trend {
   width: 100%;
@@ -2664,8 +2675,12 @@ tile-frame {
   font-size: 12px;
 }
 
-.fp-input-sm { width: 64px; }
-.fp-input:disabled { opacity: 0.45; }
+.fp-input-sm {
+  width: 64px;
+}
+.fp-input:disabled {
+  opacity: 0.45;
+}
 
 .fp-btn {
   padding: 4px 12px;
@@ -2680,45 +2695,108 @@ tile-frame {
   touch-action: none;
 }
 
-.fp-btn:hover:not(:disabled) { border-color: var(--mint, #7f5); }
-.fp-btn:disabled { opacity: 0.4; cursor: default; }
-.fp-btn:active:not(:disabled) { background: var(--mint, #7f5); color: #08130c; }
-.fp-btn.danger { border-color: var(--danger, #f66); color: var(--danger, #f66); }
+.fp-btn:hover:not(:disabled) {
+  border-color: var(--mint, #7f5);
+}
+.fp-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.fp-btn:active:not(:disabled) {
+  background: var(--mint, #7f5);
+  color: #08130c;
+}
+.fp-btn.danger {
+  border-color: var(--danger, #f66);
+  color: var(--danger, #f66);
+}
 
-.fp-cmds { flex-wrap: wrap; }
+.fp-cmds {
+  flex-wrap: wrap;
+}
 
-.fp-msg { font-size: 10px; color: var(--mint, #7f5); }
-.fp-msg.err { color: var(--danger, #f66); }
+.fp-msg {
+  font-size: 10px;
+  color: var(--mint, #7f5);
+}
+.fp-msg.err {
+  color: var(--danger, #f66);
+}
 
-.fp-table { border-collapse: collapse; width: 100%; }
-.fp-table td { padding: 2px 6px; font-size: 11px; }
-.fp-lbl { color: var(--text-muted); }
-.fp-val { font-variant-numeric: tabular-nums; text-align: right; }
+.fp-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.fp-table td {
+  padding: 2px 6px;
+  font-size: 11px;
+}
+.fp-lbl {
+  color: var(--text-muted);
+}
+.fp-val {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
 
 /* ---- profile tile (FB_AtcProfile run panel) ---- */
 .fp-state {
-  font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
-  padding: 1px 8px; border-radius: 8px; border: 1px solid var(--border, #444);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 1px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #444);
   color: var(--text-muted);
 }
-.fp-state.run { color: #4c4; border-color: #4c4; }
-.fp-state.done { color: #6af; border-color: #6af; }
-.fp-state.err { color: var(--danger, #f66); border-color: var(--danger, #f66); }
-.fp-state.hold { color: #fc4; border-color: #fc4; }
-.fp-state.armed { color: var(--mint, #7f5); border-color: var(--mint, #7f5); }
+.fp-state.run {
+  color: #4c4;
+  border-color: #4c4;
+}
+.fp-state.done {
+  color: #6af;
+  border-color: #6af;
+}
+.fp-state.err {
+  color: var(--danger, #f66);
+  border-color: var(--danger, #f66);
+}
+.fp-state.hold {
+  color: #fc4;
+  border-color: #fc4;
+}
+.fp-state.armed {
+  color: var(--mint, #7f5);
+  border-color: var(--mint, #7f5);
+}
 
 .fp-seg {
-  font-size: 10px; color: var(--text-muted);
-  font-variant-numeric: tabular-nums; margin-left: 6px;
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  margin-left: 6px;
 }
 .fp-detail {
-  font-size: 10px; color: var(--text-muted);
-  gap: 10px; flex-wrap: wrap;
+  font-size: 10px;
+  color: var(--text-muted);
+  gap: 10px;
+  flex-wrap: wrap;
 }
-.fp-detail b { color: var(--text, #dde); font-weight: 600; }
-.fp-pv-inline { font-size: 11px; color: var(--text-muted); }
-.fp-pv-inline b { color: var(--text, #dde); }
-.fp-btn.on { border-color: var(--mint, #7f5); color: var(--mint, #7f5); }
+.fp-detail b {
+  color: var(--text, #dde);
+  font-weight: 600;
+}
+.fp-pv-inline {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.fp-pv-inline b {
+  color: var(--text, #dde);
+}
+.fp-btn.on {
+  border-color: var(--mint, #7f5);
+  color: var(--mint, #7f5);
+}
 
 /* ---- new-board template picker ---- */
 .board-picker {
@@ -2742,7 +2820,9 @@ tile-frame {
   border-color: var(--mint, #7f5);
   background: rgba(127, 255, 170, 0.06);
 }
-.bp-card strong { font-size: 12px; }
+.bp-card strong {
+  font-size: 12px;
+}
 .bp-card span {
   font-size: 10px;
   color: var(--text-muted);
@@ -2757,10 +2837,24 @@ tile-frame {
   background: rgba(0, 0, 0, 0.18);
   border-radius: 4px;
 }
-.trend-grid { stroke: var(--glass-border, #333); stroke-width: 0.5; }
-.trend-axis { fill: var(--text-muted); font-size: 7px; }
-.trend-th.warn { stroke: #fc4; stroke-width: 1; stroke-dasharray: 4 3; }
-.trend-th.crit { stroke: var(--danger, #f66); stroke-width: 1; stroke-dasharray: 2 2; }
+.trend-grid {
+  stroke: var(--glass-border, #333);
+  stroke-width: 0.5;
+}
+.trend-axis {
+  fill: var(--text-muted);
+  font-size: 7px;
+}
+.trend-th.warn {
+  stroke: #fc4;
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+.trend-th.crit {
+  stroke: var(--danger, #f66);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
 .trend-legend {
   display: flex;
   flex-wrap: wrap;
@@ -2769,11 +2863,21 @@ tile-frame {
   font-size: 10px;
   color: var(--text-muted);
 }
-.trend-pen { display: inline-flex; align-items: center; gap: 4px; }
-.trend-pen i {
-  width: 8px; height: 3px; border-radius: 1px; display: inline-block;
+.trend-pen {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
-.trend-pen b { color: var(--text, #dde); font-weight: 600; }
+.trend-pen i {
+  width: 8px;
+  height: 3px;
+  border-radius: 1px;
+  display: inline-block;
+}
+.trend-pen b {
+  color: var(--text, #dde);
+  font-weight: 600;
+}
 
 /* ---- bit button ---- */
 .bitbtn {
@@ -2794,15 +2898,29 @@ tile-frame {
   cursor: pointer;
   user-select: none;
 }
-.bitbtn:hover:not(:disabled) { border-color: var(--mint, #7f5); }
-.bitbtn:disabled { opacity: 0.4; cursor: default; }
-.bitbtn:active:not(:disabled) { background: rgba(127, 255, 170, 0.12); }
-.bitbtn.on { border-color: var(--mint, #7f5); color: var(--mint, #7f5); }
+.bitbtn:hover:not(:disabled) {
+  border-color: var(--mint, #7f5);
+}
+.bitbtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.bitbtn:active:not(:disabled) {
+  background: rgba(127, 255, 170, 0.12);
+}
+.bitbtn.on {
+  border-color: var(--mint, #7f5);
+  color: var(--mint, #7f5);
+}
 .bitbtn-state {
-  width: 9px; height: 9px; border-radius: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
   background: var(--glass-border, #444);
 }
-.bitbtn.on .bitbtn-state { background: var(--mint, #7f5); }
+.bitbtn.on .bitbtn-state {
+  background: var(--mint, #7f5);
+}
 
 /* ---- scene-native HMI widgets (src/hmi/widgets.ts → sceneToSvg) ---- */
 .hmi-tile {
@@ -2826,7 +2944,9 @@ tile-frame {
   max-height: 100%;
 }
 .hmi-tile.hmi-stale .hmi-scene-svg,
-.hmi-tile.hmi-stale .hmi-gpu-canvas { opacity: 0.45; }
+.hmi-tile.hmi-stale .hmi-gpu-canvas {
+  opacity: 0.45;
+}
 .hmi-gpu-host {
   width: 100%;
   height: 100%;
@@ -2900,9 +3020,21 @@ tile-frame {
   height: 100%;
   min-height: 0;
 }
-.hmi-designer:focus { outline: none; }
-.hmi-d-left { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-.hmi-d-palette { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 0; }
+.hmi-designer:focus {
+  outline: none;
+}
+.hmi-d-left {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.hmi-d-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 0;
+}
 .hmi-d-outer {
   flex: 1;
   min-height: 0;
@@ -2921,12 +3053,20 @@ tile-frame {
   border: 1px dashed transparent;
   cursor: move;
 }
-.hmi-d-wdg.sel { border-color: #6ab0ff; }
-.hmi-d-wdg .hmi-scene-svg { display: block; width: 100%; height: 100%; }
+.hmi-d-wdg.sel {
+  border-color: #6ab0ff;
+}
+.hmi-d-wdg .hmi-scene-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
 .hmi-d-rsz {
   position: absolute;
-  right: -4px; bottom: -4px;
-  width: 10px; height: 10px;
+  right: -4px;
+  bottom: -4px;
+  width: 10px;
+  height: 10px;
   background: #6ab0ff;
   border-radius: 2px;
   cursor: nwse-resize;
@@ -2937,25 +3077,58 @@ tile-frame {
   overflow-y: auto;
   font-size: 12px;
 }
-.hmi-d-props h4 { margin: 4px 0; display: flex; justify-content: space-between; align-items: center; }
-.hmi-d-props label { display: block; margin: 6px 0; color: #8b98a5; }
-.hmi-d-props input, .hmi-d-props select {
-  display: block; width: 100%; margin-top: 2px;
-  background: #1d242c; color: #d7dee8;
-  border: 1px solid #33404d; border-radius: 3px; padding: 3px 5px;
+.hmi-d-props h4 {
+  margin: 4px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.hmi-d-props label {
+  display: block;
+  margin: 6px 0;
+  color: #8b98a5;
+}
+.hmi-d-props input,
+.hmi-d-props select {
+  display: block;
+  width: 100%;
+  margin-top: 2px;
+  background: #1d242c;
+  color: #d7dee8;
+  border: 1px solid #33404d;
+  border-radius: 3px;
+  padding: 3px 5px;
   font: inherit;
 }
-.hmi-d-pos { color: #8b98a5; font-size: 11px; margin-top: 8px; }
-.plc-tree-lib { cursor: pointer; }
-.plc-tree-lib:hover { background: #1d242c; }
+.hmi-d-pos {
+  color: #8b98a5;
+  font-size: 11px;
+  margin-top: 8px;
+}
+.plc-tree-lib {
+  cursor: pointer;
+}
+.plc-tree-lib:hover {
+  background: #1d242c;
+}
 .plc-usages {
   border-top: 1px solid #33404d;
-  max-height: 140px; overflow-y: auto;
+  max-height: 140px;
+  overflow-y: auto;
   font-size: 12px;
 }
-.plc-usages-head { padding: 4px 8px; color: #8b98a5; }
-.plc-usage { padding: 2px 12px; cursor: pointer; color: #6ab0ff; }
-.plc-usage:hover { background: #1d242c; }
+.plc-usages-head {
+  padding: 4px 8px;
+  color: #8b98a5;
+}
+.plc-usage {
+  padding: 2px 12px;
+  cursor: pointer;
+  color: #6ab0ff;
+}
+.plc-usage:hover {
+  background: #1d242c;
+}
 
 /* ---- PLC workbench (Program): explorer sidebar + editor tabs + inspector -------- */
 
@@ -2986,7 +3159,9 @@ tile-frame {
   z-index: 5;
 }
 .plc-rsz:hover,
-.plc-rsz.drag { background: rgba(106, 176, 255, 0.35); }
+.plc-rsz.drag {
+  background: rgba(106, 176, 255, 0.35);
+}
 
 /* collapsed sidebar stub — click ▸/◂ to reopen */
 .plc-side-col {
@@ -3016,7 +3191,10 @@ tile-frame {
   padding: 2px 4px;
   border-radius: 3px;
 }
-.plc-colbtn:hover { color: var(--text); background: rgba(106, 176, 255, 0.18); }
+.plc-colbtn:hover {
+  color: var(--text);
+  background: rgba(106, 176, 255, 0.18);
+}
 .plc-side-hide {
   position: absolute;
   top: 2px;
@@ -3419,7 +3597,54 @@ tile-frame {
   padding: 0 4px;
 }
 
-/* Home Assistant discovery + signal onboarding (Devices + Discovery) */
+/* Home Assistant discovery + signal onboarding (HA tab + Devices) */
+.plc-ha-insttabs,
+.plc-ha-subtabs,
+.plc-ha-scanline,
+.plc-ha-target {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.plc-ha-insttabs {
+  margin: 6px 0 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--row-border);
+}
+.plc-ha-insttab {
+  font-weight: 600;
+}
+.plc-ha-newinst {
+  width: 150px;
+  min-width: 0;
+}
+.plc-ha-name {
+  width: 220px;
+  min-width: 0;
+}
+.plc-ha-small {
+  width: 105px;
+  min-width: 0;
+}
+.plc-ha-subtabs {
+  margin: 6px 0 10px;
+}
+.plc-ha-subtab {
+  text-transform: lowercase;
+}
+.plc-ha-target {
+  gap: 5px;
+}
+.plc-ha-scanline {
+  margin: 4px 0 8px;
+}
+.plc-ha-pane h4 {
+  margin: 12px 0 4px;
+}
+.plc-ha-pane p {
+  max-width: 110ch;
+}
 .plc-ha-help {
   line-height: 1.45;
   margin: 2px 0 6px;
@@ -3459,10 +3684,18 @@ tile-frame {
 .plc-ha-field .fbd-in {
   width: 100%;
 }
+.plc-ha-url {
+  grid-column: 1 / -1;
+}
 .plc-ha-check {
+  display: inline-flex;
   flex-direction: row;
   align-items: center;
   gap: 4px;
+}
+.plc-ha-check input[type='checkbox'] {
+  min-width: 0;
+  width: auto;
 }
 .plc-ha-table td,
 .plc-ha-table th {

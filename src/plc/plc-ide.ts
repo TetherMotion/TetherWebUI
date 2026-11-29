@@ -45,7 +45,14 @@ import {
   ShadowDiff,
   ShadowStatus,
 } from './ctl';
-import { byteToOffset, compileProject, CompileDiag, diagsForFile, injectDeployMap, projectSources } from './build';
+import {
+  byteToOffset,
+  compileProject,
+  CompileDiag,
+  diagsForFile,
+  injectDeployMap,
+  projectSources,
+} from './build';
 import {
   atCollisions,
   busSegments,
@@ -94,15 +101,22 @@ import {
   HA_BROKER_DEFAULT,
   HA_KINDS,
   discoverHa,
+  formatMqttUrl,
   haEntityParams,
   haGroup,
   haTransportGroup,
+  identFrom,
   importBinding,
   kindLabel,
+  mqttEndpointLabel,
+  objIdFromVar,
+  parseMqttUrl,
   signalBinding,
+  tyForKind,
   type HaBinding,
   type HaBroker,
   type HaEntity,
+  type HaInstanceConfig,
 } from './ha';
 import { ALARM_OPS, buildAlarmPou, defaultRule, ruleStem, type AlarmRule } from './alarms';
 import {
@@ -166,13 +180,7 @@ import {
   profileGroupAt,
   sourceStem,
 } from './curve';
-import {
-  applyTunerToNet,
-  TuneCfg,
-  tunerCfgFromGroup,
-  tunerFromPou,
-  tuneGroupAt,
-} from './tune';
+import { applyTunerToNet, TuneCfg, tunerCfgFromGroup, tunerFromPou, tuneGroupAt } from './tune';
 import {
   instantiateTemplate,
   PROJECT_TEMPLATES,
@@ -198,6 +206,7 @@ export type Pane =
   | 'project'
   | 'target'
   | 'discovery'
+  | 'homeassistant'
   | 'iomap'
   | 'tasks'
   | 'libraries'
@@ -234,6 +243,7 @@ export const SECTIONS: Record<Activity, { id: Pane; label: string; icon: string 
     { id: 'project', label: 'Project', icon: 'folder' },
     { id: 'target', label: 'Target', icon: 'crosshair' },
     { id: 'discovery', label: 'Discovery', icon: 'radar' },
+    { id: 'homeassistant', label: 'Home Assistant', icon: 'waypoints' },
     { id: 'iomap', label: 'I/O Map', icon: 'waypoints' },
     { id: 'tasks', label: 'Tasks', icon: 'timer' },
     { id: 'libraries', label: 'Libraries', icon: 'book-open' },
@@ -490,14 +500,90 @@ function evalWatchExpr(
   return pos === tokens.length ? r : undefined;
 }
 
+type HaSubtab = 'inputs' | 'outputs' | 'connection';
+
+function cleanHaBroker(saved?: Partial<HaBroker>): HaBroker {
+  const merged = { ...HA_BROKER_DEFAULT, ...(saved ?? {}) };
+  if (typeof saved?.url !== 'string') merged.url = formatMqttUrl(merged);
+  /* access tokens are session state, never part of persisted instance
+     configuration */
+  merged.haToken = '';
+  return merged;
+}
+
 function loadHaBroker(): HaBroker {
   try {
     const raw = localStorage.getItem('plc.ha.broker');
-    if (raw) return { ...HA_BROKER_DEFAULT, ...(JSON.parse(raw) as Partial<HaBroker>) };
+    if (raw) return cleanHaBroker(JSON.parse(raw) as Partial<HaBroker>);
   } catch {
     /* corrupt prefs — fall back to defaults */
   }
   return { ...HA_BROKER_DEFAULT };
+}
+
+function haTokenKey(id: string): string {
+  return `plc.ha.token.${id}`;
+}
+
+function cleanHaInstance(x: unknown, idx: number): HaInstanceConfig | undefined {
+  if (!x || typeof x !== 'object') return undefined;
+  const u = x as Partial<HaInstanceConfig>;
+  const id = typeof u.id === 'string' && u.id.trim() ? u.id.trim() : `ha${idx + 1}`;
+  const name =
+    typeof u.name === 'string' && u.name.trim() ? u.name.trim() : `Home Assistant ${idx + 1}`;
+  const url = typeof u.url === 'string' && u.url.trim() ? u.url.trim() : HA_BROKER_DEFAULT.haUrl;
+  return { id, name, url, broker: cleanHaBroker(u.broker) };
+}
+
+function loadHaInstances(): HaInstanceConfig[] {
+  try {
+    const raw = localStorage.getItem('plc.ha.instances');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const out = parsed.map(cleanHaInstance).filter((x): x is HaInstanceConfig => !!x);
+        const seen = new Set<string>();
+        for (const inst of out) {
+          while (seen.has(inst.id)) inst.id = `${inst.id}x`;
+          seen.add(inst.id);
+        }
+        if (out.length) return out;
+      }
+    }
+  } catch {
+    /* corrupt prefs — migrate below */
+  }
+  /* pre-multi-instance preference migration: the legacy bus flag and
+     scalar URL/broker settings become the default named instance. */
+  if (
+    localStorage.getItem('plc.ha.bus') === '1' ||
+    localStorage.getItem('plc.ha.url') ||
+    localStorage.getItem('plc.ha.broker')
+  ) {
+    return [
+      {
+        id: 'default',
+        name: 'Home Assistant',
+        url: localStorage.getItem('plc.ha.url') ?? HA_BROKER_DEFAULT.haUrl,
+        broker: loadHaBroker(),
+      },
+    ];
+  }
+  return [];
+}
+
+function saveHaInstances(instances: HaInstanceConfig[]): void {
+  localStorage.setItem(
+    'plc.ha.instances',
+    JSON.stringify(
+      instances.map((i) => ({
+        id: i.id,
+        name: i.name,
+        url: i.url,
+        broker: { ...i.broker, haToken: '' },
+      })),
+    ),
+  );
 }
 
 export class TetherPlcIde extends LitElement {
@@ -551,6 +637,16 @@ export class TetherPlcIde extends LitElement {
     haNewType: { state: true },
     haBusAdded: { state: true },
     haBroker: { state: true },
+    haInstances: { state: true },
+    haActiveId: { state: true },
+    haSubtab: { state: true },
+    haInstName: { state: true },
+    haInputName: { state: true },
+    haInputKind: { state: true },
+    haInputAddFbd: { state: true },
+    haOutputName: { state: true },
+    haOutputKind: { state: true },
+    haOutputAddFbd: { state: true },
   };
 
   declare pane: Pane;
@@ -664,9 +760,36 @@ export class TetherPlcIde extends LitElement {
   /** "create signal" row — a new POU variable, exposed immediately. */
   declare haNewName: string;
   declare haNewType: string;
-  /** true once the user added a Home Assistant discovery bus. */
+  /** true once the user added a Home Assistant discovery bus (legacy
+      mirror of haInstances.length for the Devices document). */
   declare haBusAdded: boolean;
   declare haBroker: HaBroker;
+  /** named HA instances; the scalar haUrl/haBroker/scan fields above
+      are the active instance's working copy. */
+  declare haInstances: HaInstanceConfig[];
+  declare haActiveId: string;
+  declare haSubtab: HaSubtab;
+  declare haInstName: string;
+  declare haInputName: string;
+  declare haInputKind: number;
+  declare haInputAddFbd: boolean;
+  declare haOutputName: string;
+  declare haOutputKind: number;
+  declare haOutputAddFbd: boolean;
+  /** per-instance scan/selection snapshots while switching instance tabs. */
+  private haSnapshots = new Map<
+    string,
+    {
+      token: string;
+      entities?: HaEntity[];
+      scanning: boolean;
+      err: string;
+      filter: string;
+      domain: string;
+      sel: Set<string>;
+      sigSel: Set<string>;
+    }
+  >();
 
   private ctl = new PlcCtl();
   private dbgSymName = '';
@@ -815,8 +938,21 @@ export class TetherPlcIde extends LitElement {
     this.selNet = 0;
     this.status = '';
     this.ctlErr = '';
-    this.haUrl = localStorage.getItem('plc.ha.url') ?? 'http://homeassistant.local:8123';
-    this.haToken = sessionStorage.getItem('plc.ha.token') ?? '';
+    this.haInstances = loadHaInstances();
+    const savedHaActive = localStorage.getItem('plc.ha.active') ?? '';
+    this.haActiveId =
+      this.haInstances.find((i) => i.id === savedHaActive)?.id ?? this.haInstances[0]?.id ?? '';
+    const ha0 = this.haInstances.find((i) => i.id === this.haActiveId) ?? this.haInstances[0];
+    /* one-time legacy-token migration: after copying it onto the
+       default instance, the global key is retired so tokens cannot leak
+       across named instances. */
+    const legacyHaToken = sessionStorage.getItem('plc.ha.token');
+    const defaultHa = this.haInstances.find((i) => i.id === 'default');
+    if (legacyHaToken && defaultHa && !sessionStorage.getItem(haTokenKey(defaultHa.id)))
+      sessionStorage.setItem(haTokenKey(defaultHa.id), legacyHaToken);
+    if (legacyHaToken) sessionStorage.removeItem('plc.ha.token');
+    this.haUrl = ha0?.url ?? HA_BROKER_DEFAULT.haUrl;
+    this.haToken = ha0 ? (sessionStorage.getItem(haTokenKey(ha0.id)) ?? '') : '';
     this.haScanning = false;
     this.haErr = '';
     this.haFilter = '';
@@ -829,8 +965,16 @@ export class TetherPlcIde extends LitElement {
     this.haSignalDevCls = '';
     this.haNewName = '';
     this.haNewType = 'LREAL';
-    this.haBusAdded = localStorage.getItem('plc.ha.bus') === '1';
-    this.haBroker = loadHaBroker();
+    this.haBusAdded = this.haInstances.length > 0;
+    this.haBroker = ha0 ? { ...ha0.broker } : loadHaBroker();
+    this.haSubtab = 'inputs';
+    this.haInstName = '';
+    this.haInputName = '';
+    this.haInputKind = 2; // switch — the canonical HA-controlled PLC input
+    this.haInputAddFbd = true;
+    this.haOutputName = '';
+    this.haOutputKind = 0; // sensor
+    this.haOutputAddFbd = true;
   }
 
   createRenderRoot(): this {
@@ -841,7 +985,10 @@ export class TetherPlcIde extends LitElement {
     const t = e.target as HTMLElement | null;
     if (
       t &&
-      (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+      (t.tagName === 'INPUT' ||
+        t.tagName === 'TEXTAREA' ||
+        t.tagName === 'SELECT' ||
+        t.isContentEditable)
     )
       return;
     if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -940,10 +1087,11 @@ export class TetherPlcIde extends LitElement {
           <table class="plc-table">
             <tbody>
               ${TetherPlcIde.SHORTCUTS.map(
-                ([k, d]) => html`<tr>
-                  <td><code>${k}</code></td>
-                  <td class="plc-dim">${d}</td>
-                </tr>`,
+                ([k, d]) =>
+                  html`<tr>
+                    <td><code>${k}</code></td>
+                    <td class="plc-dim">${d}</td>
+                  </tr>`,
               )}
             </tbody>
           </table>
@@ -1002,7 +1150,10 @@ export class TetherPlcIde extends LitElement {
           <div class="plc-confirmdlg-body">${d.body}</div>
           ${
             d.skipKey
-              ? html`<label class="plc-dim" style="display:flex;gap:6px;align-items:center;margin:8px 0 0">
+              ? html`<label
+                  class="plc-dim"
+                  style="display:flex;gap:6px;align-items:center;margin:8px 0 0"
+                >
                   <input
                     type="checkbox"
                     class="plc-confirm-skip"
@@ -1023,7 +1174,11 @@ export class TetherPlcIde extends LitElement {
             >
               ${d.okLabel}
             </button>
-            <button class="chip-btn" title="cancel (Esc)" @click=${() => this.closeConfirmDlg(false)}>
+            <button
+              class="chip-btn"
+              title="cancel (Esc)"
+              @click=${() => this.closeConfirmDlg(false)}
+            >
               cancel
             </button>
           </div>
@@ -1078,7 +1233,11 @@ export class TetherPlcIde extends LitElement {
             }}
           />
           <div class="plc-tpl-foot">
-            <button class="chip-btn" title="confirm (Enter)" @click=${() => this.closeInputDlg(true)}>
+            <button
+              class="chip-btn"
+              title="confirm (Enter)"
+              @click=${() => this.closeInputDlg(true)}
+            >
               ok
             </button>
             <button class="chip-btn" title="cancel (Esc)" @click=${() => this.closeInputDlg(false)}>
@@ -1191,7 +1350,9 @@ export class TetherPlcIde extends LitElement {
                   title=${`create the project from the "${t.name}" template`}
                   @click=${() => void this.applyTemplate(t)}
                 >
-                  <span class="plc-tpl-name">${icon(TEMPLATE_ICONS[t.id] ?? 'layout-template')} ${t.name}</span>
+                  <span class="plc-tpl-name"
+                    >${icon(TEMPLATE_ICONS[t.id] ?? 'layout-template')} ${t.name}</span
+                  >
                   <span class="plc-tpl-desc">${t.desc}</span>
                 </button>
               `,
@@ -1323,7 +1484,6 @@ export class TetherPlcIde extends LitElement {
     }
     if (changed.has('pane')) this.flushStEditors();
   }
-
 
   private syncHub(): void {
     this.unsubs.forEach((u) => u());
@@ -1607,7 +1767,12 @@ export class TetherPlcIde extends LitElement {
 
   /** arm a source breakpoint on the runtime; the handle is session
       state, reconciliation happens in refreshCtl via the expr text. */
-  private async armSrcBreak(bp: { pou: string; line: number; expr: string; taskIdx: number }): Promise<void> {
+  private async armSrcBreak(bp: {
+    pou: string;
+    line: number;
+    expr: string;
+    taskIdx: number;
+  }): Promise<void> {
     if (this.ctlOk === false) {
       this.flash('backend unreachable — connect first, then click the breakpoint again');
       this.requestUpdate();
@@ -1644,12 +1809,50 @@ export class TetherPlcIde extends LitElement {
     /* strip comments: (* … *) on one line, then // trailing */
     const clean = lineText.replace(/\(\*.*?\*\)/g, ' ').replace(/\/\/.*/, ' ');
     const KEYWORDS = new Set([
-      'if', 'then', 'else', 'elsif', 'end_if', 'for', 'to', 'by', 'do', 'end_for',
-      'while', 'end_while', 'repeat', 'until', 'end_repeat', 'case', 'of', 'end_case',
-      'var', 'end_var', 'var_input', 'var_output', 'var_in_out', 'var_global', 'var_temp',
-      'program', 'function_block', 'function', 'true', 'false', 'and', 'or', 'xor',
-      'not', 'mod', 'return', 'type', 'end_type', 'struct', 'end_struct', 'at',
-      'retain', 'constant', 'exit',
+      'if',
+      'then',
+      'else',
+      'elsif',
+      'end_if',
+      'for',
+      'to',
+      'by',
+      'do',
+      'end_for',
+      'while',
+      'end_while',
+      'repeat',
+      'until',
+      'end_repeat',
+      'case',
+      'of',
+      'end_case',
+      'var',
+      'end_var',
+      'var_input',
+      'var_output',
+      'var_in_out',
+      'var_global',
+      'var_temp',
+      'program',
+      'function_block',
+      'function',
+      'true',
+      'false',
+      'and',
+      'or',
+      'xor',
+      'not',
+      'mod',
+      'return',
+      'type',
+      'end_type',
+      'struct',
+      'end_struct',
+      'at',
+      'retain',
+      'constant',
+      'exit',
     ]);
     /* any non-keyword identifier is a candidate — ST-authored POUs
        have no reliably parsed interface here, and the runtime
@@ -1667,7 +1870,11 @@ export class TetherPlcIde extends LitElement {
       const root = w.split('.')[0]!;
       if (!usable(root)) continue;
       /* skip type names in declarations (x : INT) and FB call typing */
-      if (/^(bool|sint|int|dint|lint|usint|uint|udint|ulint|real|lreal|byte|word|dword|time|string|ton|tof|tp|r_trig|f_trig|ctu|ctd|ctud)(\..+)?$/i.test(w))
+      if (
+        /^(bool|sint|int|dint|lint|usint|uint|udint|ulint|real|lreal|byte|word|dword|time|string|ton|tof|tp|r_trig|f_trig|ctu|ctd|ctud)(\..+)?$/i.test(
+          w,
+        )
+      )
         continue;
       /* an instance name immediately followed by `(` is an FB call —
          the instance itself is not scalar; its .Q output is the
@@ -1805,7 +2012,11 @@ export class TetherPlcIde extends LitElement {
     const world = this.stNavWorld();
     const src = this.project.stSources[pou.name] ?? '';
     const t = findDefinition(world, pou.name, src, at);
-    const nw = await this.promptInput(`Rename '${name}' to:`, name, 'identifiers: letters, digits, underscore');
+    const nw = await this.promptInput(
+      `Rename '${name}' to:`,
+      name,
+      'identifiers: letters, digits, underscore',
+    );
     if (!nw || nw === name || !/^[A-Za-z_]\w*$/.test(nw)) return;
 
     if (t?.kind === 'pou') {
@@ -1989,7 +2200,13 @@ export class TetherPlcIde extends LitElement {
           <span class="plc-brand">TetherPLC</span>
           <span class="plc-proj">${fbd.project}</span>
           <span class="spacer"></span>
-          <button class="chip-btn" title="import a project file (.fbd.json / ST sources)" @click=${this.onImport}>${icon('file-input')} Import…</button>
+          <button
+            class="chip-btn"
+            title="import a project file (.fbd.json / ST sources)"
+            @click=${this.onImport}
+          >
+            ${icon('file-input')} Import…
+          </button>
           <button
             class="chip-btn"
             title="open the project template picker"
@@ -1999,7 +2216,13 @@ export class TetherPlcIde extends LitElement {
           >
             ${icon('layout-template')} Templates…
           </button>
-          <button class="chip-btn" title="download the project as .fbd.json" @click=${this.onExport}>${icon('download')} Export .fbd.json</button>
+          <button
+            class="chip-btn"
+            title="download the project as .fbd.json"
+            @click=${this.onExport}
+          >
+            ${icon('download')} Export .fbd.json
+          </button>
           <button
             class="chip-btn"
             title="open project snapshot history — restore or delete autosaved states"
@@ -2009,7 +2232,13 @@ export class TetherPlcIde extends LitElement {
           >
             ${icon('history')} History
           </button>
-          <button class="chip-btn" title="export the project as PLCopen XML" @click=${this.onExportXml}>${icon('file-code')} Export .xml</button>
+          <button
+            class="chip-btn"
+            title="export the project as PLCopen XML"
+            @click=${this.onExportXml}
+          >
+            ${icon('file-code')} Export .xml
+          </button>
           <button
             class="chip-btn"
             title="compile-check the project and refresh the Problems dock"
@@ -2025,7 +2254,8 @@ export class TetherPlcIde extends LitElement {
               ? html`<span
                   class="plc-ckstat ${this.compileStatus.ok ? 'plc-ok' : 'fbd-warn'}"
                   title="last compile-check result — persists until the next check or build"
-                  >check ${this.compileStatus.ok ? '✓' : `✗ ${this.compileStatus.errors} error(s)`} · ${new Date(this.compileStatus.at).toLocaleTimeString()}</span
+                  >check ${this.compileStatus.ok ? '✓' : `✗ ${this.compileStatus.errors} error(s)`}
+                  · ${new Date(this.compileStatus.at).toLocaleTimeString()}</span
                 >`
               : nothing
           }
@@ -2060,8 +2290,7 @@ export class TetherPlcIde extends LitElement {
         ${this.dock()} ${this.tplPicker ? this.templatePicker() : nothing}
         ${this.historyOpen ? this.historyDialog() : nothing}
         ${this.inputDlg ? this.inputDialog() : nothing}
-        ${this.confirmDlg ? this.confirmDialog() : nothing}
-        ${this.shortcutsDialog()}
+        ${this.confirmDlg ? this.confirmDialog() : nothing} ${this.shortcutsDialog()}
         ${this.projPickerOpen ? this.projectPicker() : nothing}
         ${this.curveDlg ? this.curveDialog() : nothing}
         ${this.tuneDlg ? this.tuneDialog() : nothing}
@@ -2169,28 +2398,34 @@ export class TetherPlcIde extends LitElement {
     return html`
       ${this.ctlOk === false ? this.backendBanner() : nothing}
       <div class="plc-workbench">
-        ${this.sideCollapsed
-          ? html`<div class="plc-side-col">
-              <button
-                class="plc-colbtn"
-                title="show project explorer"
-                @click=${() => this.setSideCollapsed(false)}
-              >▸</button>
-              <span class="plc-collabel">explorer</span>
-            </div>`
-          : html`<aside class="plc-side tile-scroll" style="width:${this.sideW}px">
-              <button
-                class="plc-colbtn plc-side-hide"
-                title="collapse explorer"
-                @click=${() => this.setSideCollapsed(true)}
-              >◂</button>
-              ${this.explorerTree()}
-            </aside>
-            <div
-              class="plc-rsz"
-              title="drag to resize the explorer"
-              @pointerdown=${(e: PointerEvent) => this.startResize(e, 'side')}
-            ></div>`}
+        ${
+          this.sideCollapsed
+            ? html`<div class="plc-side-col">
+                <button
+                  class="plc-colbtn"
+                  title="show project explorer"
+                  @click=${() => this.setSideCollapsed(false)}
+                >
+                  ▸
+                </button>
+                <span class="plc-collabel">explorer</span>
+              </div>`
+            : html`<aside class="plc-side tile-scroll" style="width:${this.sideW}px">
+                  <button
+                    class="plc-colbtn plc-side-hide"
+                    title="collapse explorer"
+                    @click=${() => this.setSideCollapsed(true)}
+                  >
+                    ◂
+                  </button>
+                  ${this.explorerTree()}
+                </aside>
+                <div
+                  class="plc-rsz"
+                  title="drag to resize the explorer"
+                  @pointerdown=${(e: PointerEvent) => this.startResize(e, 'side')}
+                ></div>`
+        }
         <div class="plc-editor">
           <div class="plc-tabs">
             ${this.tabs.map((t) => this.tabChip(t))}
@@ -2207,28 +2442,34 @@ export class TetherPlcIde extends LitElement {
           ${tab?.kind === 'pou' ? this.editorKindBar(tab) : nothing}
           <div class="plc-edbody">${this.tabBody(tab)}</div>
         </div>
-        ${this.inspectorOpen
-          ? html`<div
-                class="plc-rsz"
-                title="drag to resize the inspector"
-                @pointerdown=${(e: PointerEvent) => this.startResize(e, 'insp')}
-              ></div>
-              <aside class="plc-insp tile-scroll" style="width:${this.inspW}px">
+        ${
+          this.inspectorOpen
+            ? html`<div
+                  class="plc-rsz"
+                  title="drag to resize the inspector"
+                  @pointerdown=${(e: PointerEvent) => this.startResize(e, 'insp')}
+                ></div>
+                <aside class="plc-insp tile-scroll" style="width:${this.inspW}px">
+                  <button
+                    class="plc-colbtn plc-side-hide"
+                    title="collapse inspector"
+                    @click=${() => this.setInspector(false)}
+                  >
+                    ▸
+                  </button>
+                  ${this.inspectorBody(tab)}
+                </aside>`
+            : html`<div class="plc-side-col">
                 <button
-                  class="plc-colbtn plc-side-hide"
-                  title="collapse inspector"
-                  @click=${() => this.setInspector(false)}
-                >▸</button>
-                ${this.inspectorBody(tab)}
-              </aside>`
-          : html`<div class="plc-side-col">
-              <button
-                class="plc-colbtn"
-                title="show inspector"
-                @click=${() => this.setInspector(true)}
-              >◂</button>
-              <span class="plc-collabel">inspector</span>
-            </div>`}
+                  class="plc-colbtn"
+                  title="show inspector"
+                  @click=${() => this.setInspector(true)}
+                >
+                  ◂
+                </button>
+                <span class="plc-collabel">inspector</span>
+              </div>`
+        }
       </div>
     `;
   }
@@ -2243,11 +2484,25 @@ export class TetherPlcIde extends LitElement {
             ? `${t.key}.st`
             : (this.project.fbd.pous.find((p) => p.id === t.key)?.name ?? t.key);
     const kind =
-      t.editor === 'devices' ? 'DEV' :
-      t.editor === 'fbd' ? 'FBD' : t.editor === 'st' || t.editor === 'lib' ? 'ST'
-      : t.editor === 'curve' ? 'Curve' : t.editor === 'tune' ? 'Tune' : 'VAR';
+      t.editor === 'devices'
+        ? 'DEV'
+        : t.editor === 'fbd'
+          ? 'FBD'
+          : t.editor === 'st' || t.editor === 'lib'
+            ? 'ST'
+            : t.editor === 'curve'
+              ? 'Curve'
+              : t.editor === 'tune'
+                ? 'Tune'
+                : 'VAR';
     const tabIcon =
-      t.kind === 'globals' ? 'braces' : t.kind === 'devices' ? 'cpu' : t.kind === 'lib' ? 'code' : 'boxes';
+      t.kind === 'globals'
+        ? 'braces'
+        : t.kind === 'devices'
+          ? 'cpu'
+          : t.kind === 'lib'
+            ? 'code'
+            : 'boxes';
     return html`<span
         class="plc-tab ${this.activeTab === t.key ? 'active' : ''}"
         title=${`${label} — ${kind}`}
@@ -2274,16 +2529,17 @@ export class TetherPlcIde extends LitElement {
     ];
     return html`<div class="plc-edkind">
       ${kinds.map(
-        (k) => html`<button
-          class="chip-btn ${tab.editor === k.id ? 'active' : ''}"
-          title=${`switch this document to the ${k.label} editor`}
-          @click=${() => {
-            tab.editor = k.id;
-            this.requestUpdate();
-          }}
-        >
-          ${icon(k.icon)} ${k.label}
-        </button>`,
+        (k) =>
+          html`<button
+            class="chip-btn ${tab.editor === k.id ? 'active' : ''}"
+            title=${`switch this document to the ${k.label} editor`}
+            @click=${() => {
+              tab.editor = k.id;
+              this.requestUpdate();
+            }}
+          >
+            ${icon(k.icon)} ${k.label}
+          </button>`,
       )}
     </div>`;
   }
@@ -2293,13 +2549,11 @@ export class TetherPlcIde extends LitElement {
       return html`<div class="plc-dim plc-edempty">
         <p>No document open.</p>
         <p>
-          Click a POU (program organization unit — a program, function block
-          or function) in the explorer to open its function-block diagram, or
-          use <b>+PRG</b> / <b>+FB</b> / <b>+FN</b> to create one. Each POU
-          opens as a tab — switch its editor between FBD and ST
-          above. Temperature profiles and autotune are properties of
-          individual FBD blocks: double-click one (or right-click →
-          Edit) to open its editor.
+          Click a POU (program organization unit — a program, function block or function) in the
+          explorer to open its function-block diagram, or use <b>+PRG</b> / <b>+FB</b> /
+          <b>+FN</b> to create one. Each POU opens as a tab — switch its editor between FBD and ST
+          above. Temperature profiles and autotune are properties of individual FBD blocks:
+          double-click one (or right-click → Edit) to open its editor.
         </p>
       </div>`;
     }
@@ -2350,8 +2604,8 @@ export class TetherPlcIde extends LitElement {
         .flatMap((x) => x.blocks)
         .filter((b) => b.kind === 'device').length;
       return html`<p class="plc-dim">
-        devices — ${n} device block(s) in the project. Pick a target POU in the
-        document and add bus terminals, entities, or catalog devices into it.
+        devices — ${n} device block(s) in the project. Pick a target POU in the document and add bus
+        terminals, entities, or catalog devices into it.
       </p>`;
     }
     return html`<p class="plc-dim">globals — VAR_GLOBAL block shared by every POU.</p>`;
@@ -2373,19 +2627,20 @@ export class TetherPlcIde extends LitElement {
       <div class="plc-dock">
         <div class="plc-dock-tabs">
           ${tabs.map(
-            (t) => html`<button
-              class="plc-dock-tab ${this.dockTab === t.id && this.dockOpen ? 'active' : ''}"
-              title=${this.dockTab === t.id && this.dockOpen ? `collapse the ${t.label} dock` : `open the ${t.label} dock`}
-              @click=${() => {
-                if (this.dockTab === t.id) this.dockOpen = !this.dockOpen;
-                else {
-                  this.dockTab = t.id;
-                  this.dockOpen = true;
-                }
-              }}
-            >
-              ${icon(t.icon)} ${t.label}
-            </button>`,
+            (t) =>
+              html`<button
+                class="plc-dock-tab ${this.dockTab === t.id && this.dockOpen ? 'active' : ''}"
+                title=${this.dockTab === t.id && this.dockOpen ? `collapse the ${t.label} dock` : `open the ${t.label} dock`}
+                @click=${() => {
+                  if (this.dockTab === t.id) this.dockOpen = !this.dockOpen;
+                  else {
+                    this.dockTab = t.id;
+                    this.dockOpen = true;
+                  }
+                }}
+              >
+                ${icon(t.icon)} ${t.label}
+              </button>`,
           )}
           <span class="spacer"></span>
           <button
@@ -2498,9 +2753,7 @@ export class TetherPlcIde extends LitElement {
     const state: PlcStatePayload = {
       project: this.project.fbd.project,
       projectRoot: this.projInfo?.root,
-      runState: p
-        ? ((['stopped', 'running', 'fault'] as const)[p.state] ?? 'stopped')
-        : undefined,
+      runState: p ? ((['stopped', 'running', 'fault'] as const)[p.state] ?? 'stopped') : undefined,
       epoch: p?.epoch !== undefined ? Number(p.epoch) : undefined,
       version: p?.version,
       forces: this.forces?.length ?? p?.forceCount ?? 0,
@@ -2682,6 +2935,8 @@ export class TetherPlcIde extends LitElement {
         return this.targetSection();
       case 'discovery':
         return this.discoverySection();
+      case 'homeassistant':
+        return this.homeassistantSection();
       case 'iomap':
         return this.iomapSection();
       case 'tasks':
@@ -2740,10 +2995,31 @@ export class TetherPlcIde extends LitElement {
           >
         </div>
         <div class="plc-tree-head">
-          ${icon('boxes')}<span title="Program Organization Units — the programs, function blocks and functions your application is built from (IEC 61131-3)">POUs</span>
-          <button class="chip-btn" title="add a Program — top-level cyclic logic, bound to a task and run every scan" @click=${() => this.onNewPou('program')}>+PRG</button>
-          <button class="chip-btn" title="add a Function Block — reusable stateful logic with its own memory (timers, counters, edge detection)" @click=${() => this.onNewPou('function_block')}>+FB</button>
-          <button class="chip-btn" title="add a Function — stateless reusable logic; same inputs always give the same output" @click=${() => this.onNewPou('function')}>+FN</button>
+          ${icon('boxes')}<span
+            title="Program Organization Units — the programs, function blocks and functions your application is built from (IEC 61131-3)"
+            >POUs</span
+          >
+          <button
+            class="chip-btn"
+            title="add a Program — top-level cyclic logic, bound to a task and run every scan"
+            @click=${() => this.onNewPou('program')}
+          >
+            +PRG
+          </button>
+          <button
+            class="chip-btn"
+            title="add a Function Block — reusable stateful logic with its own memory (timers, counters, edge detection)"
+            @click=${() => this.onNewPou('function_block')}
+          >
+            +FB
+          </button>
+          <button
+            class="chip-btn"
+            title="add a Function — stateless reusable logic; same inputs always give the same output"
+            @click=${() => this.onNewPou('function')}
+          >
+            +FN
+          </button>
         </div>
         ${fbd.pous.map(
           (pou) => html`
@@ -2852,11 +3128,7 @@ export class TetherPlcIde extends LitElement {
           @contextmenu=${(e: MouseEvent) => this.libraryMenu(e, n)}
         >
           ${icon('code')} ${n} <span class="plc-dim">${this.project.stSources[n]!.length} B</span>
-          <button
-            class="chip-btn"
-            title="detach source"
-            @click=${() => this.detachSource(n)}
-          >
+          <button class="chip-btn" title="detach source" @click=${() => this.detachSource(n)}>
             ✕
           </button>
         </div>`,
@@ -3043,14 +3315,7 @@ export class TetherPlcIde extends LitElement {
        every node id in the clone through a single old→new map */
     let next = 1;
     for (const net of pou.networks)
-      for (const coll of [
-        net.blocks,
-        net.wires,
-        net.comments,
-        net.labels,
-        net.jumps,
-        net.returns,
-      ])
+      for (const coll of [net.blocks, net.wires, net.comments, net.labels, net.jumps, net.returns])
         for (const node of coll) next = Math.max(next, (node as { id: number }).id + 1);
     const remap = new Map<number, number>();
     const nid = (old: number): number => {
@@ -3127,7 +3392,13 @@ export class TetherPlcIde extends LitElement {
     return html`
       <h3>
         ${pou.name} <span class="plc-dim">${pou.kind}</span>
-        <button class="chip-btn" title="delete this POU and detach its ST source" @click=${() => this.onDelPou(pou)}>delete pou</button>
+        <button
+          class="chip-btn"
+          title="delete this POU and detach its ST source"
+          @click=${() => this.onDelPou(pou)}
+        >
+          delete pou
+        </button>
       </h3>
       ${
         pou.kind === 'function'
@@ -3147,7 +3418,13 @@ export class TetherPlcIde extends LitElement {
       }
       <h4>
         interface
-        <button class="chip-btn" title="add an interface variable to this POU" @click=${() => this.addIfaceVar(pou)}>+ var</button>
+        <button
+          class="chip-btn"
+          title="add an interface variable to this POU"
+          @click=${() => this.addIfaceVar(pou)}
+        >
+          + var
+        </button>
       </h4>
       <table class="plc-table">
         <thead>
@@ -3219,7 +3496,13 @@ export class TetherPlcIde extends LitElement {
                   />
                 </td>
                 <td>
-                  <button class="chip-btn" title="remove this interface variable" @click=${() => this.delIfaceVar(pou, vi)}>✕</button>
+                  <button
+                    class="chip-btn"
+                    title="remove this interface variable"
+                    @click=${() => this.delIfaceVar(pou, vi)}
+                  >
+                    ✕
+                  </button>
                 </td>
               </tr>
             `,
@@ -3269,7 +3552,13 @@ export class TetherPlcIde extends LitElement {
       </p>
       <h4>
         variables
-        <button class="chip-btn" title="add a VAR_GLOBAL variable shared by all POUs" @click=${this.addGlobalVar}>+ var</button>
+        <button
+          class="chip-btn"
+          title="add a VAR_GLOBAL variable shared by all POUs"
+          @click=${this.addGlobalVar}
+        >
+          + var
+        </button>
       </h4>
       <table class="plc-table">
         <thead>
@@ -3331,7 +3620,13 @@ export class TetherPlcIde extends LitElement {
                   />
                 </td>
                 <td>
-                  <button class="chip-btn" title="remove this global variable" @click=${() => this.delGlobalVar(vi)}>✕</button>
+                  <button
+                    class="chip-btn"
+                    title="remove this global variable"
+                    @click=${() => this.delGlobalVar(vi)}
+                  >
+                    ✕
+                  </button>
                 </td>
               </tr>
             `,
@@ -3378,8 +3673,8 @@ export class TetherPlcIde extends LitElement {
       <h3>
         ${pou.name} <span class="plc-dim">structured text</span>
         <span class="plc-dim plc-st-hint"
-          >— click the left gutter to break when a line's variable changes (shift-click:
-          custom expression); F12 goto · ⇧F12 usages · F2 rename</span
+          >— click the left gutter to break when a line's variable changes (shift-click: custom
+          expression); F12 goto · ⇧F12 usages · F2 rename</span
         >
       </h3>
       <st-editor
@@ -3403,7 +3698,11 @@ export class TetherPlcIde extends LitElement {
               <div class="plc-usages-head">
                 <b>${this.usagesPanel.list.length}</b> use(s) of
                 <b>${this.usagesPanel.name}</b>
-                <button class="chip-btn" title="close the usages panel" @click=${() => (this.usagesPanel = undefined)}>
+                <button
+                  class="chip-btn"
+                  title="close the usages panel"
+                  @click=${() => (this.usagesPanel = undefined)}
+                >
                   ✕
                 </button>
               </div>
@@ -3458,8 +3757,8 @@ export class TetherPlcIde extends LitElement {
     if (!pou || !net) {
       return this.project.fbd.pous.length === 0
         ? html`<p class="plc-dim">
-            No POUs yet — add one with <b>+PRG</b>, <b>+FB</b> or <b>+FN</b> in the Explorer,
-            or load a template / project.
+            No POUs yet — add one with <b>+PRG</b>, <b>+FB</b> or <b>+FN</b> in the Explorer, or
+            load a template / project.
           </p>`
         : html`<p class="plc-dim">Select a network in the explorer.</p>`;
     }
@@ -3485,8 +3784,20 @@ export class TetherPlcIde extends LitElement {
           >
             ▶
           </button>
-          <button class="chip-btn" title="add a new FBD network to this POU" @click=${() => this.addNetwork(pou, 'fbd')}>+ fbd</button>
-          <button class="chip-btn" title="add a new ladder-diagram network to this POU" @click=${() => this.addNetwork(pou, 'ld')}>+ ld</button>
+          <button
+            class="chip-btn"
+            title="add a new FBD network to this POU"
+            @click=${() => this.addNetwork(pou, 'fbd')}
+          >
+            + fbd
+          </button>
+          <button
+            class="chip-btn"
+            title="add a new ladder-diagram network to this POU"
+            @click=${() => this.addNetwork(pou, 'ld')}
+          >
+            + ld
+          </button>
         </div>
         ${
           pou.kind === 'function'
@@ -3617,9 +3928,7 @@ export class TetherPlcIde extends LitElement {
   // ---- block-scoped curve/tune dialogs ---------------------------------
 
   /** FBD canvas asked to edit the profile group owning `blockId`. */
-  private onBlockEditCurve(
-    e: CustomEvent<{ pou: Pou; netIndex: number; blockId: number }>,
-  ): void {
+  private onBlockEditCurve(e: CustomEvent<{ pou: Pou; netIndex: number; blockId: number }>): void {
     const { pou, netIndex, blockId } = e.detail;
     const g = profileGroupAt(pou, netIndex, blockId);
     const net = pou.networks[netIndex];
@@ -3629,9 +3938,7 @@ export class TetherPlcIde extends LitElement {
   }
 
   /** FBD canvas asked to edit the autotune group owning `blockId`. */
-  private onBlockEditTune(
-    e: CustomEvent<{ pou: Pou; netIndex: number; blockId: number }>,
-  ): void {
+  private onBlockEditTune(e: CustomEvent<{ pou: Pou; netIndex: number; blockId: number }>): void {
     const { pou, netIndex, blockId } = e.detail;
     const g = tuneGroupAt(pou, netIndex, blockId);
     const net = pou.networks[netIndex];
@@ -3675,7 +3982,9 @@ export class TetherPlcIde extends LitElement {
               d.prof = e.detail;
               applyProfileToNet(d.pou, d.netIndex, e.detail);
               this.save();
-              (this.querySelector('fbd-canvas') as { requestUpdate?: () => void } | null)?.requestUpdate?.();
+              (
+                this.querySelector('fbd-canvas') as { requestUpdate?: () => void } | null
+              )?.requestUpdate?.();
             }}
           ></temp-curve>
           <div class="plc-dlg-btns">
@@ -3703,9 +4012,7 @@ export class TetherPlcIde extends LitElement {
         }}
       >
         <div class="plc-tpl-dialog plc-blockdlg">
-          <div class="plc-tpl-title">
-            autotune — ${d.pou.name} · network ${d.netIndex + 1}
-          </div>
+          <div class="plc-tpl-title">autotune — ${d.pou.name} · network ${d.netIndex + 1}</div>
           <temp-tune
             dialog
             .pou=${d.pou}
@@ -3715,7 +4022,9 @@ export class TetherPlcIde extends LitElement {
               d.cfg = e.detail;
               applyTunerToNet(d.pou, d.netIndex, e.detail);
               this.save();
-              (this.querySelector('fbd-canvas') as { requestUpdate?: () => void } | null)?.requestUpdate?.();
+              (
+                this.querySelector('fbd-canvas') as { requestUpdate?: () => void } | null
+              )?.requestUpdate?.();
             }}
           ></temp-tune>
           <div class="plc-dlg-btns">
@@ -3794,7 +4103,13 @@ export class TetherPlcIde extends LitElement {
       <div class="tile-scroll">
         <h3>
           Tasks
-          <button class="chip-btn" title="add a task binding program POUs to a scan period" @click=${this.addTask}>+ task</button>
+          <button
+            class="chip-btn"
+            title="add a task binding program POUs to a scan period"
+            @click=${this.addTask}
+          >
+            + task
+          </button>
         </h3>
         ${
           tasks.length
@@ -3850,11 +4165,13 @@ export class TetherPlcIde extends LitElement {
                                     min="1"
                                     .value=${String(t.period_ns / 1e6)}
                                     @change=${(e: Event) =>
-                                    this.editTask(ti, {
-                                      period_ns:
-                                        Math.max(1, Number((e.target as HTMLInputElement).value)) *
-                                        1e6,
-                                    })}
+                                      this.editTask(ti, {
+                                        period_ns:
+                                          Math.max(
+                                            1,
+                                            Number((e.target as HTMLInputElement).value),
+                                          ) * 1e6,
+                                      })}
                                   />`
                                 : html`<span class="plc-dim">—</span>`
                             }
@@ -3867,35 +4184,35 @@ export class TetherPlcIde extends LitElement {
                                       class="fbd-in"
                                       .value=${t.trigger?.type ?? 'rise'}
                                       @change=${(e: Event) =>
-                                      this.editTask(ti, {
-                                        trigger: {
-                                          type: (e.target as HTMLSelectElement)
-                                            .value as TaskTrigger['type'],
-                                          signal: t.trigger?.signal,
-                                        },
-                                      })}
+                                        this.editTask(ti, {
+                                          trigger: {
+                                            type: (e.target as HTMLSelectElement)
+                                              .value as TaskTrigger['type'],
+                                            signal: t.trigger?.signal,
+                                          },
+                                        })}
                                     >
                                       <option value="rise">rise</option>
                                       <option value="level">level</option>
                                       <option value="manual">manual</option>
                                     </select>
                                     ${
-                                    (t.trigger?.type ?? 'rise') !== 'manual'
-                                      ? html`<input
-                                          class="fbd-in"
-                                          list="plc-sig-names"
-                                          placeholder="GVL.sig / PROG.var / %IX0.0"
-                                          .value=${t.trigger?.signal ?? ''}
-                                          @change=${(e: Event) =>
-                                          this.editTask(ti, {
-                                            trigger: {
-                                              type: t.trigger?.type ?? 'rise',
-                                              signal: (e.target as HTMLInputElement).value,
-                                            },
-                                          })}
-                                        />`
-                                      : ''
-                                  }
+                                      (t.trigger?.type ?? 'rise') !== 'manual'
+                                        ? html`<input
+                                            class="fbd-in"
+                                            list="plc-sig-names"
+                                            placeholder="GVL.sig / PROG.var / %IX0.0"
+                                            .value=${t.trigger?.signal ?? ''}
+                                            @change=${(e: Event) =>
+                                              this.editTask(ti, {
+                                                trigger: {
+                                                  type: t.trigger?.type ?? 'rise',
+                                                  signal: (e.target as HTMLInputElement).value,
+                                                },
+                                              })}
+                                          />`
+                                        : ''
+                                    }
                                   </span>`
                                 : html`<span class="plc-dim">—</span>`
                             }
@@ -3932,7 +4249,13 @@ export class TetherPlcIde extends LitElement {
                             )}
                           </td>
                           <td>
-                            <button class="chip-btn" title="delete this task" @click=${() => this.delTask(ti)}>✕</button>
+                            <button
+                              class="chip-btn"
+                              title="delete this task"
+                              @click=${() => this.delTask(ti)}
+                            >
+                              ✕
+                            </button>
                           </td>
                         </tr>
                       `,
@@ -4078,7 +4401,13 @@ export class TetherPlcIde extends LitElement {
                     if (e.key === 'Enter') this.addWatchExpr();
                   }}
                 />
-                <button class="chip-btn" title="add the typed expression to the watch list" @click=${() => this.addWatchExpr()}>+ expr</button>
+                <button
+                  class="chip-btn"
+                  title="add the typed expression to the watch list"
+                  @click=${() => this.addWatchExpr()}
+                >
+                  + expr
+                </button>
               </div>`
             : nothing
         }
@@ -4143,9 +4472,9 @@ export class TetherPlcIde extends LitElement {
         ${
           !hub
             ? html`<p class="plc-dim">
-                  No live data connection — use the plug icon in the left rail to connect, then
-                  values stream in.
-                </p>`
+                No live data connection — use the plug icon in the left rail to connect, then values
+                stream in.
+              </p>`
             : entries.length || q
               ? html`
                   <div class="plc-ops">
@@ -4220,7 +4549,7 @@ export class TetherPlcIde extends LitElement {
                                   : /^plc\.image\.[IQM]\.ch\./.test(e.name)
                                     ? html`<input
                                           class="fbd-in plc-force-in"
-                                            placeholder="force"
+                                          placeholder="force"
                                           title="force this channel (BOOL channels only; persists until force-clear)"
                                           @keydown=${(ev: KeyboardEvent) => {
                                             if (ev.key === 'Enter') {
@@ -4253,8 +4582,8 @@ export class TetherPlcIde extends LitElement {
                   </table>
                 `
               : html`<p class="plc-dim">
-                  No PLC variables published yet — they appear once a program is deployed and the
-                  IO bridge (<code>tplc-io</code>) is connected.
+                  No PLC variables published yet — they appear once a program is deployed and the IO
+                  bridge (<code>tplc-io</code>) is connected.
                 </p>`
         }
       </div>
@@ -4503,46 +4832,58 @@ export class TetherPlcIde extends LitElement {
         <td class="plc-dim">${b.type ?? ''}</td>
         <td class=${live === '1' ? 'plc-inpsim-on' : 'plc-dim'}>${live}</td>
         <td>
-          ${isBool
-            ? html`<button
-                class="chip-btn plc-inpsim-tgl ${live === '1' ? 'on' : ''}"
-                title=${forced
-                  ? 'forced — click again to flip the forced value'
-                  : 'force this input — click toggles the forced value'}
-                @click=${() => void this.inputSimForce(b, live === '1' ? 'FALSE' : 'TRUE')}
-              >
-                ${live === '1' ? '1' : '0'}
-              </button>`
-            : html`<input
-                  class="fbd-in plc-inpsim-val"
-                  placeholder="value"
-                  @keydown=${(e: KeyboardEvent) => {
-                    if (e.key === 'Enter')
-                      void this.inputSimForce(b, (e.target as HTMLInputElement).value);
-                  }}
-                />
-              <button
-                class="chip-btn"
-                title="force the typed value"
-                @click=${(e: Event) => {
-                  const inp = (e.target as HTMLElement).parentElement?.querySelector('input');
-                  if (inp) void this.inputSimForce(b, (inp as HTMLInputElement).value);
-                }}
-              >
-                force
-              </button>`}
-          ${forced
-            ? html`<button
-                class="chip-btn"
-                title="clear the force — input follows the channel again"
-                @click=${() => void this.inputSimClear(b)}
-              >
-                clear
-              </button>`
-            : nothing}
-          ${sym === null
-            ? html`<span class="plc-dim" title="the running program has no such symbol — deploy the project first">not deployed</span>`
-            : nothing}
+          ${
+            isBool
+              ? html`<button
+                  class="chip-btn plc-inpsim-tgl ${live === '1' ? 'on' : ''}"
+                  title=${
+                    forced
+                      ? 'forced — click again to flip the forced value'
+                      : 'force this input — click toggles the forced value'
+                  }
+                  @click=${() => void this.inputSimForce(b, live === '1' ? 'FALSE' : 'TRUE')}
+                >
+                  ${live === '1' ? '1' : '0'}
+                </button>`
+              : html`<input
+                    class="fbd-in plc-inpsim-val"
+                    placeholder="value"
+                    @keydown=${(e: KeyboardEvent) => {
+                      if (e.key === 'Enter')
+                        void this.inputSimForce(b, (e.target as HTMLInputElement).value);
+                    }}
+                  />
+                  <button
+                    class="chip-btn"
+                    title="force the typed value"
+                    @click=${(e: Event) => {
+                      const inp = (e.target as HTMLElement).parentElement?.querySelector('input');
+                      if (inp) void this.inputSimForce(b, (inp as HTMLInputElement).value);
+                    }}
+                  >
+                    force
+                  </button>`
+          }
+          ${
+            forced
+              ? html`<button
+                  class="chip-btn"
+                  title="clear the force — input follows the channel again"
+                  @click=${() => void this.inputSimClear(b)}
+                >
+                  clear
+                </button>`
+              : nothing
+          }
+          ${
+            sym === null
+              ? html`<span
+                  class="plc-dim"
+                  title="the running program has no such symbol — deploy the project first"
+                  >not deployed</span
+                >`
+              : nothing
+          }
         </td>
       </tr>`;
     };
@@ -4560,10 +4901,14 @@ export class TetherPlcIde extends LitElement {
   }
 
   private ioImageSection(): TemplateResult {
-    const binds = projectIoBindingsEx(this.project).filter((b) => b.at.startsWith('%I') || b.at.startsWith('%Q'));
+    const binds = projectIoBindingsEx(this.project).filter(
+      (b) => b.at.startsWith('%I') || b.at.startsWith('%Q'),
+    );
     const dump = (region: 'I' | 'Q', bytes?: Uint8Array) => {
       if (!bytes?.length)
-        return html`<p class="plc-dim">${this.ctlOk === false ? 'backend offline — no image data' : `no %${region} bytes (size 0?)`}</p>`;
+        return html`<p class="plc-dim">
+          ${this.ctlOk === false ? 'backend offline — no image data' : `no %${region} bytes (size 0?)`}
+        </p>`;
       const rows: TemplateResult[] = [];
       for (let off = 0; off < bytes.length; off += 16) {
         const chunk = bytes.subarray(off, Math.min(off + 16, bytes.length));
@@ -4574,13 +4919,21 @@ export class TetherPlcIde extends LitElement {
           })
           .map((b) => `${b.name}@${b.at}`)
           .join(' ');
-        rows.push(html`<tr>
-          <td class="plc-dim">%${region}${off.toString().padStart(4, '0')}</td>
-          <td class="plc-hex">${[...chunk].map((b) => b.toString(16).padStart(2, '0')).join(' ')}</td>
-          <td class="plc-dim">${names}</td>
-        </tr>`);
+        rows.push(
+          html`<tr>
+            <td class="plc-dim">%${region}${off.toString().padStart(4, '0')}</td>
+            <td class="plc-hex">
+              ${[...chunk].map((b) => b.toString(16).padStart(2, '0')).join(' ')}
+            </td>
+            <td class="plc-dim">${names}</td>
+          </tr>`,
+        );
       }
-      return html`<table class="plc-table plc-imgtable"><tbody>${rows}</tbody></table>`;
+      return html`<table class="plc-table plc-imgtable">
+        <tbody>
+          ${rows}
+        </tbody>
+      </table>`;
     };
     return html`
       <div class="tile-scroll">
@@ -4588,8 +4941,7 @@ export class TetherPlcIde extends LitElement {
           I/O Image
           <span class="plc-dim">live %I/%Q process-image bytes (IMAGE_READ, 700ms)</span>
         </h3>
-        ${this.ctlOk === false ? this.ctlOfflineNote() : nothing}
-        ${this.inputSimCard()}
+        ${this.ctlOk === false ? this.ctlOfflineNote() : nothing} ${this.inputSimCard()}
         <h4>%I <span class="plc-dim">inputs · ${this.mapRows?.inSize ?? 64} B</span></h4>
         ${dump('I', this.imgIn)}
         <h4>%Q <span class="plc-dim">outputs · ${this.mapRows?.outSize ?? 64} B</span></h4>
@@ -4609,9 +4961,13 @@ export class TetherPlcIde extends LitElement {
           <span class="plc-dim">tether-plc-sim — deterministic steps, no target</span>
         </h3>
         <p class="plc-dim">
-          Step format: <code>step &lt;n&gt; time=&lt;ns|ms|s&gt; in &lt;i&gt;=&lt;hex&gt; expect &lt;o&gt;=&lt;hex&gt;</code>
-          — the project compiles, then the sim replays the steps against a fresh
-          image and reports pass/fail per expectation.
+          Step format:
+          <code
+            >step &lt;n&gt; time=&lt;ns|ms|s&gt; in &lt;i&gt;=&lt;hex&gt; expect
+            &lt;o&gt;=&lt;hex&gt;</code
+          >
+          — the project compiles, then the sim replays the steps against a fresh image and reports
+          pass/fail per expectation.
         </p>
         <textarea
           class="fbd-textarea plc-simsteps"
@@ -4651,7 +5007,12 @@ export class TetherPlcIde extends LitElement {
       const { files } = projectSources(this.project);
       const r = await this.ctl.meta<{ exit: number; output: string; compile?: unknown }>(
         'sim_run',
-        { files, steps: this.simSteps, in: this.mapRows?.inSize ?? 64, out: this.mapRows?.outSize ?? 64 },
+        {
+          files,
+          steps: this.simSteps,
+          in: this.mapRows?.inSize ?? 64,
+          out: this.mapRows?.outSize ?? 64,
+        },
       );
       this.simOut = (r.output ?? '(no output)').trimEnd();
       if (r.exit !== 0 && !this.simOut) this.simOut = `sim exited ${r.exit}`;
@@ -4721,7 +5082,9 @@ export class TetherPlcIde extends LitElement {
     const rules = this.alarmRules();
     return html`
       <div class="plc-ops">
-        <button class="chip-btn" title="add an alarm rule" @click=${() => this.addAlarmRule()}>+ rule</button>
+        <button class="chip-btn" title="add an alarm rule" @click=${() => this.addAlarmRule()}>
+          + rule
+        </button>
         <button
           class="chip-btn primary"
           title="generate the AlarmRules FBD program from these rules and schedule it on a task"
@@ -4818,15 +5181,21 @@ export class TetherPlcIde extends LitElement {
                         />
                       </td>
                       <td>
-                        <button class="chip-btn" title="delete this alarm rule" @click=${() => this.delAlarmRule(i)}>✕</button>
+                        <button
+                          class="chip-btn"
+                          title="delete this alarm rule"
+                          @click=${() => this.delAlarmRule(i)}
+                        >
+                          ✕
+                        </button>
                       </td>
                     </tr>`,
                 )}
               </tbody>
             </table>`
           : html`<p class="plc-dim">
-              no alarm rules yet — add a condition on a signal below, then click build to
-              generate the AlarmRules program.
+              no alarm rules yet — add a condition on a signal below, then click build to generate
+              the AlarmRules program.
             </p>`
       }
     `;
@@ -4860,7 +5229,12 @@ export class TetherPlcIde extends LitElement {
       if (this.selPou === '__globals') this.openTab('__globals', 'globals');
       else if (this.selPou === '__devices') this.openTab('__devices', 'devices');
       else if (this.selPou) this.openTab(this.selPou, 'fbd');
-    } else if (pane === 'curves' && this.selPou && this.selPou !== '__globals' && this.selPou !== '__devices') {
+    } else if (
+      pane === 'curves' &&
+      this.selPou &&
+      this.selPou !== '__globals' &&
+      this.selPou !== '__devices'
+    ) {
       this.openTab(this.selPou, 'curve');
     } else if (pane === 'devices') {
       this.openTab('__devices', 'devices');
@@ -4875,15 +5249,12 @@ export class TetherPlcIde extends LitElement {
     return html`<div class="plc-offbanner">
       <span class="fbd-warn">● backend unreachable</span>
       <code>${this.ctl.url}</code>
-      <span class="plc-dim">— deploy/check/library features need 'tplc serve'; the project stays browser-local until it answers.</span>
-      <span class="spacer"></span>
-      <button
-        class="chip-btn"
-        title="re-probe the backend"
-        @click=${this.refreshCtl}
+      <span class="plc-dim"
+        >— deploy/check/library features need 'tplc serve'; the project stays browser-local until it
+        answers.</span
       >
-        retry
-      </button>
+      <span class="spacer"></span>
+      <button class="chip-btn" title="re-probe the backend" @click=${this.refreshCtl}>retry</button>
       <button
         class="chip-btn"
         title="open Configure → Target to point at a different backend"
@@ -4931,7 +5302,13 @@ export class TetherPlcIde extends LitElement {
             if (e.key === 'Enter') void this.armHist();
           }}
         />
-        <button class="chip-btn" title="arm the historian: record the listed symbols into the trace ring" @click=${() => void this.armHist()}>arm</button>
+        <button
+          class="chip-btn"
+          title="arm the historian: record the listed symbols into the trace ring"
+          @click=${() => void this.armHist()}
+        >
+          arm
+        </button>
         <button
           class="chip-btn"
           title="clear the historian flight-recorder ring"
@@ -5182,16 +5559,22 @@ export class TetherPlcIde extends LitElement {
         shown.length
           ? html`<table class="plc-table">
               <thead>
-                <tr><th>time</th><th>src</th><th>sev</th><th>event</th></tr>
+                <tr>
+                  <th>time</th>
+                  <th>src</th>
+                  <th>sev</th>
+                  <th>event</th>
+                </tr>
               </thead>
               <tbody>
                 ${shown.slice(0, 200).map(
-                  (r) => html`<tr>
-                    <td>${this.fmtMs(BigInt(r.ms))}</td>
-                    <td class="plc-dim">${r.src}</td>
-                    <td>${r.sev}</td>
-                    <td>${r.text}</td>
-                  </tr>`,
+                  (r) =>
+                    html`<tr>
+                      <td>${this.fmtMs(BigInt(r.ms))}</td>
+                      <td class="plc-dim">${r.src}</td>
+                      <td>${r.sev}</td>
+                      <td>${r.text}</td>
+                    </tr>`,
                 )}
               </tbody>
             </table>`
@@ -5244,8 +5627,8 @@ export class TetherPlcIde extends LitElement {
               </table>
             `
           : html`<p class="plc-dim">
-              no MQTT brokers connected yet — the journal fills once a program uses an MQTT
-              block (FB_MqttRx / FB_Mqtt / FB_HaEntity).
+              no MQTT brokers connected yet — the journal fills once a program uses an MQTT block
+              (FB_MqttRx / FB_Mqtt / FB_HaEntity).
             </p>`
       }
     `;
@@ -5287,7 +5670,13 @@ export class TetherPlcIde extends LitElement {
             .value=${ctl.url}
             @change=${(e: Event) => this.setCtlUrl((e.target as HTMLInputElement).value)}
           />
-          <button class="chip-btn" title="re-probe the backend and refresh connection status" @click=${this.refreshCtl}>refresh</button>
+          <button
+            class="chip-btn"
+            title="re-probe the backend and refresh connection status"
+            @click=${this.refreshCtl}
+          >
+            refresh
+          </button>
           ${
             this.ctlOk === undefined
               ? nothing
@@ -5302,14 +5691,12 @@ export class TetherPlcIde extends LitElement {
           service this page was loaded from.
         </p>
         <h4>machine connection</h4>
-        <p class="plc-dim">
-          ${this.hub?.prefs.url ?? '—'} · ${hubState}
-        </p>
+        <p class="plc-dim">${this.hub?.prefs.url ?? '—'} · ${hubState}</p>
         ${
           this.rt
             ? html`<p class="plc-dim">
-                rt: up ${this.rt.uptimeS}s · ${this.rt.progCount} progs
-                (${this.rt.runningCount} running) · master ${this.rt.masterStatus} plc
+                rt: up ${this.rt.uptimeS}s · ${this.rt.progCount} progs (${this.rt.runningCount}
+                running) · master ${this.rt.masterStatus} plc
                 ${this.rt.plcStatus}${this.rt.version ? ` · ${this.rt.version}` : ''}
               </p>`
             : nothing
@@ -5324,27 +5711,19 @@ export class TetherPlcIde extends LitElement {
     if (!this.busIfacesFetched) void this.refreshIfaces();
     const devices = this.project.fbd.pous.flatMap((p) =>
       p.networks.flatMap((n) =>
-        n.blocks
-          .filter((b) => b.kind === 'device')
-          .map((b) => ({ pou: p.name, b })),
+        n.blocks.filter((b) => b.kind === 'device').map((b) => ({ pou: p.name, b })),
       ),
     );
-    const haPou = this.busDeviceTarget();
     return html`
       <div class="tile-scroll">
         <h3>
           Discovery
-          <span class="plc-dim">fieldbus terminals · Home Assistant · endpoints</span>
+          <span class="plc-dim">fieldbus terminals · endpoints</span>
         </h3>
-        ${
-          haPou
-            ? this.haBusAdded
-              ? this.haSection(haPou, true)
-              : this.haBusAddRow()
-            : html`<p class="plc-dim">
-                Home Assistant onboarding needs a POU — add a program with <b>+PRG</b> first.
-              </p>`
-        }
+        <p class="plc-dim">
+          Home Assistant instances and signal onboarding now live in the <b>Home Assistant</b>
+          configure tab.
+        </p>
         <h4>
           project endpoints
           <span class="plc-dim">${devices.length ? ` · ${devices.length}` : ''}</span>
@@ -5353,42 +5732,53 @@ export class TetherPlcIde extends LitElement {
           devices.length
             ? html`<table class="plc-table">
                 <thead>
-                  <tr><th>pou</th><th>instance</th><th>device</th><th>endpoint</th><th>channels</th></tr>
+                  <tr>
+                    <th>pou</th>
+                    <th>instance</th>
+                    <th>device</th>
+                    <th>endpoint</th>
+                    <th>channels</th>
+                  </tr>
                 </thead>
                 <tbody>
                   ${devices.map(
-                    ({ pou, b }) => html`<tr>
-                      <td>${pou}</td>
-                      <td>${b.instance ?? b.name ?? ''}</td>
-                      <td>${b.type_ref}</td>
-                      <td class="plc-dim">${b.endpoint || '(file channel)'}</td>
-                      <td>${b.pins?.length ?? 0}</td>
-                    </tr>`,
+                    ({ pou, b }) =>
+                      html`<tr>
+                        <td>${pou}</td>
+                        <td>${b.instance ?? b.name ?? ''}</td>
+                        <td>${b.type_ref}</td>
+                        <td class="plc-dim">${b.endpoint || '(file channel)'}</td>
+                        <td>${b.pins?.length ?? 0}</td>
+                      </tr>`,
                   )}
                 </tbody>
               </table>`
             : html`<p class="plc-dim">
-                no device blocks yet — drop a terminal from the FBD palette's device group,
-                or add channels on the I/O Map section.
+                no device blocks yet — drop a terminal from the FBD palette's device group, or add
+                channels on the I/O Map section.
               </p>`
         }
         <h4>
           live buses
           <span class="plc-dim">
-            ecpump artifacts in ${this.busData?.simdir ?? '…'} — named buses qualify endpoints
-            as <code>pdo=&lt;bus&gt;/&lt;endpoint&gt;</code>
+            ecpump artifacts in ${this.busData?.simdir ?? '…'} — named buses qualify endpoints as
+            <code>pdo=&lt;bus&gt;/&lt;endpoint&gt;</code>
           </span>
         </h4>
         ${this.busDefaultCard()}
         ${(this.busData?.buses ?? [])
           .filter((b) => b.name !== 'default')
           .map((b) => this.busCard(b))}
-        ${this.busAddRow()}
-        ${this.staleEndpointBlock()}
+        ${this.busAddRow()} ${this.staleEndpointBlock()}
         ${
-          this.busData?.fleet || this.busData?.bus || (this.busData?.buses ?? []).some((b) => b.fleet || b.bus)
+          this.busData?.fleet ||
+          this.busData?.bus ||
+          (this.busData?.buses ?? []).some((b) => b.fleet || b.bus)
             ? html`<details class="plc-busraw">
-                <summary class="plc-dim">raw artifacts — .fleet (pump --fleet input) · .bus (pdo= endpoint catalog, bus-qualified)</summary>
+                <summary class="plc-dim">
+                  raw artifacts — .fleet (pump --fleet input) · .bus (pdo= endpoint catalog,
+                  bus-qualified)
+                </summary>
                 ${
                   this.busData?.fleet
                     ? html`<pre class="plc-dim plc-simlog">${this.busData.fleet}</pre>`
@@ -5399,10 +5789,14 @@ export class TetherPlcIde extends LitElement {
             : nothing
         }
         ${
-          !this.busData?.topology && !this.busData?.fleet && !this.busData?.bus && !(this.busData?.buses ?? []).length
+          !this.busData?.topology &&
+          !this.busData?.fleet &&
+          !this.busData?.bus &&
+          !(this.busData?.buses ?? []).length
             ? html`<p class="plc-dim">
-                no artifacts yet — run a scan, or start a bus pump
-                (<code>tplc-ec-pump --simdir ${this.busData?.simdir ?? '…'}</code>).
+                no artifacts yet — run a scan, or start a bus pump (<code
+                  >tplc-ec-pump --simdir ${this.busData?.simdir ?? '…'}</code
+                >).
               </p>`
             : nothing
         }
@@ -5508,25 +5902,25 @@ export class TetherPlcIde extends LitElement {
     const managed = def?.configured !== false && !!def;
     const hasArtifacts = !!(this.busData?.topology || this.busData?.fleet || this.busData?.bus);
     if (!def && !hasArtifacts) return nothing;
-    return html`
-      <div class="plc-buscard">
-        <div class="plc-buscard-h">
-          <b>default</b>
-          <span class="plc-dim">
-            root bus — endpoints unqualified · ${hasArtifacts ? 'artifacts present' : 'no artifacts yet'}
-          </span>
-          ${def ? this.busStatusChip(def) : nothing}
-          <span class="plc-ops" style="margin-left:auto">
-            <button
-              class="chip-btn"
-              title="persist the link fields as the default bus config (buses.json)"
-              @click=${() => void this.onBusSave('default', d)}
-            >
-              save
-            </button>
-            ${managed
-              ? html`
-                  <button
+    return html` <div class="plc-buscard">
+      <div class="plc-buscard-h">
+        <b>default</b>
+        <span class="plc-dim">
+          root bus — endpoints unqualified ·
+          ${hasArtifacts ? 'artifacts present' : 'no artifacts yet'}
+        </span>
+        ${def ? this.busStatusChip(def) : nothing}
+        <span class="plc-ops" style="margin-left:auto">
+          <button
+            class="chip-btn"
+            title="persist the link fields as the default bus config (buses.json)"
+            @click=${() => void this.onBusSave('default', d)}
+          >
+            save
+          </button>
+          ${
+            managed
+              ? html` <button
                     class="chip-btn"
                     ?disabled=${!!def?.running}
                     title="start the managed tplc-ec-pump for the default bus"
@@ -5542,8 +5936,10 @@ export class TetherPlcIde extends LitElement {
                   >
                     ■ stop
                   </button>`
-              : nothing}
-            ${def || hasArtifacts
+              : nothing
+          }
+          ${
+            def || hasArtifacts
               ? html`<button
                   class="chip-btn"
                   title="remove the default bus — stops its pump and deletes root bus artifacts"
@@ -5551,33 +5947,34 @@ export class TetherPlcIde extends LitElement {
                 >
                   remove
                 </button>`
-              : nothing}
-          </span>
-        </div>
-        ${this.busLinkFields(d)}
-        <div class="plc-ops">
-          <button
-            class="chip-btn"
-            title="run tplc-ec-pump --scan against the selected link into the root simdir"
-            ?disabled=${d.scanBusy}
-            @click=${() => void this.onBusScanFor(d)}
-          >
-            ${d.scanBusy ? 'scanning…' : 'scan bus'}
-          </button>
-          <button
-            class="chip-btn"
-            title="reload bus artifacts and the host NIC list"
-            @click=${() => {
-              void this.refreshBus();
-              void this.refreshIfaces();
-            }}
-          >
-            refresh
-          </button>
-        </div>
-        ${d.log ? html`<pre class="plc-dim plc-simlog">${d.log}</pre>` : nothing}
-        ${this.busTree('', this.busData?.topology)}
-      </div>`;
+              : nothing
+          }
+        </span>
+      </div>
+      ${this.busLinkFields(d)}
+      <div class="plc-ops">
+        <button
+          class="chip-btn"
+          title="run tplc-ec-pump --scan against the selected link into the root simdir"
+          ?disabled=${d.scanBusy}
+          @click=${() => void this.onBusScanFor(d)}
+        >
+          ${d.scanBusy ? 'scanning…' : 'scan bus'}
+        </button>
+        <button
+          class="chip-btn"
+          title="reload bus artifacts and the host NIC list"
+          @click=${() => {
+            void this.refreshBus();
+            void this.refreshIfaces();
+          }}
+        >
+          refresh
+        </button>
+      </div>
+      ${d.log ? html`<pre class="plc-dim plc-simlog">${d.log}</pre>` : nothing}
+      ${this.busTree('', this.busData?.topology)}
+    </div>`;
   }
 
   /** Running/stopped/exited chip for a managed bus. */
@@ -5590,7 +5987,8 @@ export class TetherPlcIde extends LitElement {
       return html`<span
         class="plc-busstat plc-busstat-exit"
         title=${b.logtail ? `pump exited:\n${b.logtail}` : `pump exited — see <simdir>/${b.name}/pump.log`}
-        >exited ${b.exit}</span>`;
+        >exited ${b.exit}</span
+      >`;
     return html`<span class="plc-busstat">stopped</span>`;
   }
 
@@ -5602,36 +6000,39 @@ export class TetherPlcIde extends LitElement {
     const d = this.busDraftFor(b);
     const managed = b.configured !== false;
     const linkDesc =
-      b.kind === 'raw' ? `raw ${b.iface ?? ''}`
-      : b.kind === 'udp' ? `udp ${b.peer ?? ''}:${b.port ?? ''}`
-      : '';
-    return html`
-      <div class="plc-buscard">
-        <div class="plc-buscard-h">
-          <b>${b.name}</b>
-          <span class="plc-dim">
-            ${linkDesc}${b.hz ? ` · ${b.hz} Hz` : ''} · endpoints
-            <code>${b.name}/&lt;endpoint&gt;</code>
-          </span>
-          ${this.busStatusChip(b)}
-          ${managed
+      b.kind === 'raw'
+        ? `raw ${b.iface ?? ''}`
+        : b.kind === 'udp'
+          ? `udp ${b.peer ?? ''}:${b.port ?? ''}`
+          : '';
+    return html` <div class="plc-buscard">
+      <div class="plc-buscard-h">
+        <b>${b.name}</b>
+        <span class="plc-dim">
+          ${linkDesc}${b.hz ? ` · ${b.hz} Hz` : ''} · endpoints
+          <code>${b.name}/&lt;endpoint&gt;</code>
+        </span>
+        ${this.busStatusChip(b)}
+        ${
+          managed
             ? nothing
             : html`<span
                 class="plc-warn"
                 title="artifact dir without a buses.json config — save the link fields to adopt it"
                 >unmanaged</span
-              >`}
-          <span class="plc-ops" style="margin-left:auto">
-            <button
-              class="chip-btn"
-              title="persist the link fields as this bus's config (buses.json) — restarts the pump when running"
-              @click=${() => void this.onBusSave(b.name, d)}
-            >
-              save
-            </button>
-            ${managed
-              ? html`
-                  <button
+              >`
+        }
+        <span class="plc-ops" style="margin-left:auto">
+          <button
+            class="chip-btn"
+            title="persist the link fields as this bus's config (buses.json) — restarts the pump when running"
+            @click=${() => void this.onBusSave(b.name, d)}
+          >
+            save
+          </button>
+          ${
+            managed
+              ? html` <button
                     class="chip-btn"
                     ?disabled=${!!b.running}
                     title="start the managed tplc-ec-pump for this bus"
@@ -5654,38 +6055,43 @@ export class TetherPlcIde extends LitElement {
                   >
                     remove
                   </button>`
-              : nothing}
-          </span>
-        </div>
-        ${this.busLinkFields(d)}
-        <div class="plc-ops">
-          <button
-            class="chip-btn"
-            title="run tplc-ec-pump --scan on this bus's link — artifacts land in <simdir>/${b.name}/"
-            ?disabled=${d.scanBusy}
-            @click=${() => void this.onBusScanFor(d)}
-          >
-            ${d.scanBusy ? 'scanning…' : 'scan bus'}
-          </button>
-          ${b.running
-            ? html`<span class="plc-dim">pump pid ${b.pid ?? ''} — artifacts refresh live</span>`
-            : nothing}
-        </div>
-        ${d.log ? html`<pre class="plc-dim plc-simlog">${d.log}</pre>` : nothing}
-        ${!b.running && b.logtail
-          ? html`<pre class="plc-warn plc-simlog" style="white-space:pre-wrap">${b.logtail}</pre>`
-          : nothing}
-        ${this.busTree(b.name, b.topology ?? '')}
+              : nothing
+          }
+        </span>
+      </div>
+      ${this.busLinkFields(d)}
+      <div class="plc-ops">
+        <button
+          class="chip-btn"
+          title="run tplc-ec-pump --scan on this bus's link — artifacts land in <simdir>/${b.name}/"
+          ?disabled=${d.scanBusy}
+          @click=${() => void this.onBusScanFor(d)}
+        >
+          ${d.scanBusy ? 'scanning…' : 'scan bus'}
+        </button>
         ${
-          b.fleet || b.bus
-            ? html`<details class="plc-busraw">
-                <summary class="plc-dim">raw artifacts — .fleet · .bus</summary>
-                ${b.fleet ? html`<pre class="plc-dim plc-simlog">${b.fleet}</pre>` : nothing}
-                ${b.bus ? this.busCatalogTable(b.bus) : nothing}
-              </details>`
+          b.running
+            ? html`<span class="plc-dim">pump pid ${b.pid ?? ''} — artifacts refresh live</span>`
             : nothing
         }
-      </div>`;
+      </div>
+      ${d.log ? html`<pre class="plc-dim plc-simlog">${d.log}</pre>` : nothing}
+      ${
+        !b.running && b.logtail
+          ? html`<pre class="plc-warn plc-simlog" style="white-space:pre-wrap">${b.logtail}</pre>`
+          : nothing
+      }
+      ${this.busTree(b.name, b.topology ?? '')}
+      ${
+        b.fleet || b.bus
+          ? html`<details class="plc-busraw">
+              <summary class="plc-dim">raw artifacts — .fleet · .bus</summary>
+              ${b.fleet ? html`<pre class="plc-dim plc-simlog">${b.fleet}</pre>` : nothing}
+              ${b.bus ? this.busCatalogTable(b.bus) : nothing}
+            </details>`
+          : nothing
+      }
+    </div>`;
   }
 
   /** "+ bus" row — name + link fields + hz, saved via bus_save. A
@@ -5694,40 +6100,41 @@ export class TetherPlcIde extends LitElement {
     const d = this.busDraft('*');
     const name = this.busNewName.trim();
     const nameOk = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(name);
-    return html`
-      <div class="plc-buscard plc-buscard-new">
-        <div class="plc-buscard-h">
-          <b>+ bus</b>
-          <span class="plc-dim">
-            another NIC or UDP peer — its own pump process and endpoint namespace
-          </span>
-        </div>
-        <div class="plc-ops plc-buslink">
-          <input
-            class="fbd-in"
-            style="width:120px"
-            placeholder="bus name"
-            title="bus name — endpoints become pdo=<name>/<endpoint>; 'default' is the root bus"
-            .value=${this.busNewName}
-            @input=${(e: Event) => {
-              this.busNewName = (e.target as HTMLInputElement).value;
-              this.requestUpdate();
-            }}
-          />
-          ${this.busLinkFields(d)}
-          <button
-            class="chip-btn"
-            ?disabled=${!nameOk}
-            title=${nameOk
+    return html` <div class="plc-buscard plc-buscard-new">
+      <div class="plc-buscard-h">
+        <b>+ bus</b>
+        <span class="plc-dim">
+          another NIC or UDP peer — its own pump process and endpoint namespace
+        </span>
+      </div>
+      <div class="plc-ops plc-buslink">
+        <input
+          class="fbd-in"
+          style="width:120px"
+          placeholder="bus name"
+          title="bus name — endpoints become pdo=<name>/<endpoint>; 'default' is the root bus"
+          .value=${this.busNewName}
+          @input=${(e: Event) => {
+            this.busNewName = (e.target as HTMLInputElement).value;
+            this.requestUpdate();
+          }}
+        />
+        ${this.busLinkFields(d)}
+        <button
+          class="chip-btn"
+          ?disabled=${!nameOk}
+          title=${
+            nameOk
               ? `save the bus config — 'default' is the unqualified root bus`
-              : 'bus name: 1-32 chars of [A-Za-z0-9_.-]'}
-            @click=${() => void this.onBusSaveNew()}
-          >
-            add bus
-          </button>
-        </div>
-        ${d.log ? html`<pre class="plc-dim plc-simlog">${d.log}</pre>` : nothing}
-      </div>`;
+              : 'bus name: 1-32 chars of [A-Za-z0-9_.-]'
+          }
+          @click=${() => void this.onBusSaveNew()}
+        >
+          add bus
+        </button>
+      </div>
+      ${d.log ? html`<pre class="plc-dim plc-simlog">${d.log}</pre>` : nothing}
+    </div>`;
   }
 
   /** Project endpoints claimed by device blocks but present on no
@@ -5740,18 +6147,19 @@ export class TetherPlcIde extends LitElement {
     if (!stale.length) return nothing;
     return html`<h4 class="plc-warn">${stale.length} project endpoint(s) not on any bus</h4>
       ${stale.map(
-        ([ep, ref]) => html`<div class="plc-busterm plc-busterm-stale">
-          <span class="plc-warn">⚠</span>
-          <code>${ep}</code>
-          <span class="plc-dim">claimed by ${ref.pouName}</span>
-          <button
-            class="chip-btn"
-            title="open the block claiming this endpoint"
-            @click=${() => this.jumpToDevice(ref)}
-          >
-            open
-          </button>
-        </div>`,
+        ([ep, ref]) =>
+          html`<div class="plc-busterm plc-busterm-stale">
+            <span class="plc-warn">⚠</span>
+            <code>${ep}</code>
+            <span class="plc-dim">claimed by ${ref.pouName}</span>
+            <button
+              class="chip-btn"
+              title="open the block claiming this endpoint"
+              @click=${() => this.jumpToDevice(ref)}
+            >
+              open
+            </button>
+          </div>`,
       )}`;
   }
 
@@ -5764,8 +6172,7 @@ export class TetherPlcIde extends LitElement {
         if (sl.key) s.add(prefix ? `${prefix}/${sl.key}` : sl.key);
     };
     add(this.busData?.topology, '');
-    for (const b of this.busData?.buses ?? [])
-      if (b.name !== 'default') add(b.topology, b.name);
+    for (const b of this.busData?.buses ?? []) if (b.name !== 'default') add(b.topology, b.name);
     return s;
   }
 
@@ -5773,7 +6180,11 @@ export class TetherPlcIde extends LitElement {
       (unqualified), then each named bus (prefix = bus name). The
       'default' config's artifacts are the root fields, already
       covered, so it's skipped here. */
-  private busTopologyEntries(): { name: string; prefix: string; topology?: string | null | undefined }[] {
+  private busTopologyEntries(): {
+    name: string;
+    prefix: string;
+    topology?: string | null | undefined;
+  }[] {
     const out: { name: string; prefix: string; topology?: string | null | undefined }[] = [
       { name: 'default', prefix: '', topology: this.busData?.topology },
     ];
@@ -5804,8 +6215,8 @@ export class TetherPlcIde extends LitElement {
       (EtherCAT/UDP vs raw NIC), transport fields, cycle rate. */
   private busLinkFields(d: BusDraft): TemplateResult {
     const link = this.busLinkOf(d);
-    const seg = (v: 'udp' | 'raw', label: string, title: string) => html`
-      <button
+    const seg = (v: 'udp' | 'raw', label: string, title: string) =>
+      html` <button
         class="chip-btn ${link === v ? 'active' : ''}"
         title=${title}
         @click=${() => {
@@ -5815,29 +6226,27 @@ export class TetherPlcIde extends LitElement {
       >
         ${label}
       </button>`;
-    return html`
-      <div class="plc-ops plc-buslink">
-        ${seg('udp', 'EtherCAT/UDP', 'UDP datagrams carrying Ethernet frames — no raw-socket privileges needed (slave-chain emulator, remote labs)')}
-        ${seg('raw', 'raw NIC', 'AF_PACKET master on a physical NIC — the real EtherCAT path (needs CAP_NET_RAW / runec)')}
-        ${link === 'udp' ? this.busUdpFields(d) : this.busRawFields(d)}
-        <input
-          class="fbd-in"
-          style="width:56px"
-          type="number"
-          min="1"
-          title="pump cycle rate (Hz)"
-          .value=${String(d.hz)}
-          @input=${(e: Event) => (d.hz = Math.max(1, parseInt((e.target as HTMLInputElement).value, 10) || 500))}
-        />
-        <span class="plc-dim" style="align-self:center">Hz</span>
-      </div>`;
+    return html` <div class="plc-ops plc-buslink">
+      ${seg('udp', 'EtherCAT/UDP', 'UDP datagrams carrying Ethernet frames — no raw-socket privileges needed (slave-chain emulator, remote labs)')}
+      ${seg('raw', 'raw NIC', 'AF_PACKET master on a physical NIC — the real EtherCAT path (needs CAP_NET_RAW / runec)')}
+      ${link === 'udp' ? this.busUdpFields(d) : this.busRawFields(d)}
+      <input
+        class="fbd-in"
+        style="width:56px"
+        type="number"
+        min="1"
+        title="pump cycle rate (Hz)"
+        .value=${String(d.hz)}
+        @input=${(e: Event) => (d.hz = Math.max(1, parseInt((e.target as HTMLInputElement).value, 10) || 500))}
+      />
+      <span class="plc-dim" style="align-self:center">Hz</span>
+    </div>`;
   }
 
   private busUdpFields(d: BusDraft): TemplateResult {
     /* the default bus keeps the historical id — named buses suffix */
     const dlId = d.name ? `plc-bus-peers-${d.name}` : 'plc-bus-peers';
-    return html`
-      <input
+    return html` <input
         class="fbd-in"
         style="width:110px"
         list=${dlId}
@@ -5882,28 +6291,29 @@ export class TetherPlcIde extends LitElement {
           placeholder="iface"
           .value=${iface}
           @input=${(e: Event) => (d.iface = (e.target as HTMLInputElement).value)}
-        />${ifs?.length
-          ? html`<button
-              class="chip-btn"
-              title="back to detected NICs"
-              @click=${() => {
-                d.ifaceCustom = false;
-                this.requestUpdate();
-              }}
-            >
-              list
-            </button>`
-          : this.busIfaceErr
-            ? html`<span class="plc-dim plc-busiface-err" title=${this.busIfaceErr}
-                >NIC list unavailable — manual entry</span
-              >`
-            : nothing}`;
-    const opt = (i: (typeof ifs)[number]) => html`<option
-      value=${i.name}
-      ?selected=${i.name === iface}
-    >
-      ${i.name} · ${i.kind} · ${i.state}${i.name === this.busIfaceAuto ? ' · auto' : ''} · ${i.mac}
-    </option>`;
+        />${
+          ifs?.length
+            ? html`<button
+                class="chip-btn"
+                title="back to detected NICs"
+                @click=${() => {
+                  d.ifaceCustom = false;
+                  this.requestUpdate();
+                }}
+              >
+                list
+              </button>`
+            : this.busIfaceErr
+              ? html`<span class="plc-dim plc-busiface-err" title=${this.busIfaceErr}
+                  >NIC list unavailable — manual entry</span
+                >`
+              : nothing
+        }`;
+    const opt = (i: (typeof ifs)[number]) =>
+      html`<option value=${i.name} ?selected=${i.name === iface}>
+        ${i.name} · ${i.kind} · ${i.state}${i.name === this.busIfaceAuto ? ' · auto' : ''} ·
+        ${i.mac}
+      </option>`;
     const phys = ifs.filter((i) => i.kind === 'ethernet' || i.kind === 'wireless');
     const virt = ifs.filter((i) => i.kind !== 'ethernet' && i.kind !== 'wireless');
     return html`${capWarn}<select
@@ -5929,7 +6339,7 @@ export class TetherPlcIde extends LitElement {
     const link = this.busLinkOf(d);
     const busName = d.name === '*' ? this.busNewName.trim() : d.name;
     if (d.name === '*' && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(busName)) {
-      d.log = "scan needs a valid bus name first (or save the bus, then scan from its card)";
+      d.log = 'scan needs a valid bus name first (or save the bus, then scan from its card)';
       this.requestUpdate();
       return;
     }
@@ -6032,7 +6442,8 @@ export class TetherPlcIde extends LitElement {
     for (const pou of this.project.fbd.pous)
       pou.networks.forEach((net, i) => {
         for (const b of net.blocks)
-          if (b.kind === 'device' && b.endpoint) m.set(b.endpoint, { pouId: pou.id, pouName: pou.name, net: i });
+          if (b.kind === 'device' && b.endpoint)
+            m.set(b.endpoint, { pouId: pou.id, pouName: pou.name, net: i });
       });
     return m;
   }
@@ -6046,8 +6457,7 @@ export class TetherPlcIde extends LitElement {
     const text = topology ?? this.busData?.topology;
     if (!text) return nothing;
     const slaves = parseBusTopology(text);
-    if (!slaves.length)
-      return html`<pre class="plc-dim plc-simlog">${text}</pre>`;
+    if (!slaves.length) return html`<pre class="plc-dim plc-simlog">${text}</pre>`;
 
     const qual = (k: string) => (prefix && k ? `${prefix}/${k}` : k);
     const segs = busSegments(slaves);
@@ -6060,28 +6470,36 @@ export class TetherPlcIde extends LitElement {
       <h4>
         bus ${prefix || 'default'}
         <span class="plc-dim">${slaves.length} slave(s) · ${segs.length} segment(s)</span>
-        ${unmapped.length > 1
-          ? html`<button
-              class="chip-btn"
-              title="create device blocks for every unmapped terminal — auto %I/%Q allocation + PDO endpoint"
-              @click=${() => this.addAllBusDevices(unmapped, undefined, prefix)}
-            >
-              + add ${unmapped.length} unmapped
-            </button>`
-          : nothing}
+        ${
+          unmapped.length > 1
+            ? html`<button
+                class="chip-btn"
+                title="create device blocks for every unmapped terminal — auto %I/%Q allocation + PDO endpoint"
+                @click=${() => this.addAllBusDevices(unmapped, undefined, prefix)}
+              >
+                + add ${unmapped.length} unmapped
+              </button>`
+            : nothing
+        }
       </h4>
       ${segs.map(
         (seg) => html`
           <div class="plc-busseg">
             <h5 class="plc-busseg-h">
-              ${seg.coupler
-                ? html`◆ ${seg.coupler.part || 'EK1100'} — segment ${seg.idx}
-                    <span class="plc-dim">${seg.coupler.key ?? ''}${seg.coupler.name ? ` · ${seg.coupler.name}` : ''}</span>`
-                : html`◇ no coupler — chain head`}
+              ${
+                seg.coupler
+                  ? html`◆ ${seg.coupler.part || 'EK1100'} — segment ${seg.idx}
+                      <span class="plc-dim"
+                        >${seg.coupler.key ?? ''}${seg.coupler.name ? ` · ${seg.coupler.name}` : ''}</span
+                      >`
+                  : html`◇ no coupler — chain head`
+              }
             </h5>
-            ${seg.terminals.length
-              ? seg.terminals.map((t) => this.busTermRow(t, claimed, undefined, prefix))
-              : html`<div class="plc-dim plc-busterm">no terminals</div>`}
+            ${
+              seg.terminals.length
+                ? seg.terminals.map((t) => this.busTermRow(t, claimed, undefined, prefix))
+                : html`<div class="plc-dim plc-busterm">no terminals</div>`
+            }
           </div>
         `,
       )}
@@ -6099,8 +6517,7 @@ export class TetherPlcIde extends LitElement {
   private devicesDoc(): TemplateResult {
     this.ensureBusData();
     const pou =
-      this.project.fbd.pous.find((p) => p.id === this.devTargetPou) ??
-      this.busDeviceTarget();
+      this.project.fbd.pous.find((p) => p.id === this.devTargetPou) ?? this.busDeviceTarget();
     const claimed = this.deviceEndpointMap();
     const entities = this.catGroups.filter((g) =>
       g.items.some((i) => i.lib && TetherPlcIde.ENTITY_LIBS.test(i.lib)),
@@ -6109,8 +6526,8 @@ export class TetherPlcIde extends LitElement {
       return html`<div class="plc-dev-doc tile-scroll">
         <h3>Devices</h3>
         <p class="plc-dim">
-          no POU yet — add a program with <b>+PRG</b> in the Explorer first;
-          device blocks live inside a program's FBD network.
+          no POU yet — add a program with <b>+PRG</b> in the Explorer first; device blocks live
+          inside a program's FBD network.
         </p>
       </div>`;
     }
@@ -6127,11 +6544,14 @@ export class TetherPlcIde extends LitElement {
             }}
           >
             ${this.project.fbd.pous.map(
-              (p) =>
-                html`<option value=${p.id} ?selected=${p.id === pou.id}>${p.name}</option>`,
+              (p) => html`<option value=${p.id} ?selected=${p.id === pou.id}>${p.name}</option>`,
             )}
           </select>
-          <button class="chip-btn" title="reload bus artifacts" @click=${() => void this.refreshBus()}>
+          <button
+            class="chip-btn"
+            title="reload bus artifacts"
+            @click=${() => void this.refreshBus()}
+          >
             refresh
           </button>
         </div>
@@ -6147,64 +6567,92 @@ export class TetherPlcIde extends LitElement {
             <h5 class="plc-busseg-h">
               EtherCAT bus ${be.name}
               <span class="plc-dim">${slaves.length} slave(s) · ${segs.length} segment(s)</span>
-              ${unmapped.length > 1
-                ? html`<button class="chip-btn" title="wired blocks for every unmapped terminal" @click=${() => this.addAllBusDevices(unmapped, pou, be.prefix)}>+ add ${unmapped.length}</button>`
-                : nothing}
+              ${
+                unmapped.length > 1
+                  ? html`<button
+                      class="chip-btn"
+                      title="wired blocks for every unmapped terminal"
+                      @click=${() => this.addAllBusDevices(unmapped, pou, be.prefix)}
+                    >
+                      + add ${unmapped.length}
+                    </button>`
+                  : nothing
+              }
             </h5>
             ${segs.map(
               (seg) => html`
-                ${seg.coupler
-                  ? html`<div class="plc-dim plc-dev-seg">◆ ${seg.coupler.part || 'EK1100'} — segment ${seg.idx}</div>`
-                  : nothing}
+                ${
+                  seg.coupler
+                    ? html`<div class="plc-dim plc-dev-seg">
+                        ◆ ${seg.coupler.part || 'EK1100'} — segment ${seg.idx}
+                      </div>`
+                    : nothing
+                }
                 ${seg.terminals.map((t) => this.busTermRow(t, claimed, pou, be.prefix))}
               `,
             )}
           </div>`;
         })}
         ${this.haBusAdded ? this.haSection(pou) : this.haBusAddRow()}
-        ${entities.length
-          ? html`<div class="plc-dev-sec">
-              <h5 class="plc-busseg-h">entities <span class="plc-dim">homeassistant · mqtt · fieldbus services</span></h5>
-              ${entities.map(
-                (g) => html`
-                  <div class="plc-dim plc-dev-seg">${g.name}</div>
-                  <div class="plc-dev-items">
-                    ${g.items.map(
-                      (i) => html`<button class="chip-btn" title=${i.hint} @click=${() => this.addEntityBlock(i, pou)}>+ ${i.label}</button>`,
-                    )}
-                  </div>
-                `,
-              )}
-            </div>`
-          : nothing}
+        ${
+          entities.length
+            ? html`<div class="plc-dev-sec">
+                <h5 class="plc-busseg-h">
+                  entities <span class="plc-dim">homeassistant · mqtt · fieldbus services</span>
+                </h5>
+                ${entities.map(
+                  (g) => html`
+                    <div class="plc-dim plc-dev-seg">${g.name}</div>
+                    <div class="plc-dev-items">
+                      ${g.items.map(
+                        (i) =>
+                          html`<button
+                            class="chip-btn"
+                            title=${i.hint}
+                            @click=${() => this.addEntityBlock(i, pou)}
+                          >
+                            + ${i.label}
+                          </button>`,
+                      )}
+                    </div>
+                  `,
+                )}
+              </div>`
+            : nothing
+        }
         <div class="plc-dev-sec">
-          <h5 class="plc-busseg-h">terminal catalog <span class="plc-dim">offline design — no scan needed</span></h5>
+          <h5 class="plc-busseg-h">
+            terminal catalog <span class="plc-dim">offline design — no scan needed</span>
+          </h5>
           <div class="plc-dev-items">
             ${TERMINALS.map(
-              (t) => html`<span class="plc-dev-term">
-                <button
-                  class="chip-btn"
-                  title="${t.label}${t.pdoKey ? ` — pdo ${t.pdoKey}.cN` : ' — file-transport channel'}"
-                  @click=${() => {
-                    if (this.addTerminalDevice(t, false, pou)) {
-                      this.save();
-                      this.flash(`added ${t.part} — ${pou.name}`);
-                    }
-                  }}
-                >
-                  + ${t.part}
-                </button>
-                <button
-                  class="chip-btn plc-dev-zap"
-                  title="add ${t.part} wired — declared vars + wires per channel"
-                  @click=${() => {
-                    if (this.addTerminalDevice(t, true, pou)) {
-                      this.save();
-                      this.flash(`added ${t.part} wired`);
-                    }
-                  }}
-                >⚡</button>
-              </span>`,
+              (t) =>
+                html`<span class="plc-dev-term">
+                  <button
+                    class="chip-btn"
+                    title="${t.label}${t.pdoKey ? ` — pdo ${t.pdoKey}.cN` : ' — file-transport channel'}"
+                    @click=${() => {
+                      if (this.addTerminalDevice(t, false, pou)) {
+                        this.save();
+                        this.flash(`added ${t.part} — ${pou.name}`);
+                      }
+                    }}
+                  >
+                    + ${t.part}
+                  </button>
+                  <button
+                    class="chip-btn plc-dev-zap"
+                    title="add ${t.part} wired — declared vars + wires per channel"
+                    @click=${() => {
+                      if (this.addTerminalDevice(t, true, pou)) {
+                        this.save();
+                        this.flash(`added ${t.part} wired`);
+                      }
+                    }}
+                  >
+                    ⚡
+                  </button>
+                </span>`,
             )}
           </div>
         </div>
@@ -6222,7 +6670,8 @@ export class TetherPlcIde extends LitElement {
     const ep = s.key ? qual(s.key) : '';
     const ref = ep ? claimed.get(ep) : undefined;
     const uns = s.supported === false;
-    const hex = (v?: number) => (v !== undefined ? `0x${v.toString(16).toUpperCase().padStart(8, '0')}` : '?');
+    const hex = (v?: number) =>
+      v !== undefined ? `0x${v.toString(16).toUpperCase().padStart(8, '0')}` : '?';
     return html`
       <div class="plc-busterm ${uns ? 'plc-busterm-uns' : ''}">
         <span class="plc-dim">${s.i}</span>
@@ -6232,42 +6681,50 @@ export class TetherPlcIde extends LitElement {
         <span class="plc-dim">${ep}</span>
         ${s.tx ? html`<span class="plc-dim" title="tx PDO bytes → %I">tx${s.tx}</span>` : nothing}
         ${s.rx ? html`<span class="plc-dim" title="rx PDO bytes → %Q">rx${s.rx}</span>` : nothing}
-        ${uns
-          ? html`<span class="plc-warn" title="on the bus but not in Tether's fleet catalog — add the part to BeckhoffFleet.hpp fleetModuleCatalog">unsupported ${hex(s.vendor)}/${hex(s.product)}</span>`
-          : ref
-            ? html`<button
-                class="chip-btn plc-busterm-ok"
-                title="endpoint claimed by a device block in ${ref.pouName} — click to open"
-                @click=${() => this.jumpToDevice(ref)}
-              >
-                mapped ✓
-              </button>`
-            : s.key
+        ${
+          uns
+            ? html`<span
+                class="plc-warn"
+                title="on the bus but not in Tether's fleet catalog — add the part to BeckhoffFleet.hpp fleetModuleCatalog"
+                >unsupported ${hex(s.vendor)}/${hex(s.product)}</span
+              >`
+            : ref
               ? html`<button
-                  class="chip-btn"
-                  title="create a device block: ${channelSummary(s)} pins, auto %I/%Q base, endpoint ${ep}"
-                  @click=${() => {
-                    if (this.addBusDevice(s, false, pou, prefix)) {
-                      this.save();
-                      this.flash(`added ${s.part} as device — ${ep}`);
-                    }
-                  }}
+                  class="chip-btn plc-busterm-ok"
+                  title="endpoint claimed by a device block in ${ref.pouName} — click to open"
+                  @click=${() => this.jumpToDevice(ref)}
                 >
-                  + device
-                </button>
-                <button
-                  class="chip-btn"
-                  title="autoconnect: device block + a declared POU var per channel, wired to the pin — usable from ST/FBD by name"
-                  @click=${() => {
-                    if (this.addBusDevice(s, true, pou, prefix)) {
-                      this.save();
-                      this.flash(`added ${s.part} wired — ${(s.di ?? 0) + (s.do ?? 0) + (s.ai ?? 0) + (s.ao ?? 0)} channel(s) linked`);
-                    }
-                  }}
-                >
-                  ⚡ wire
+                  mapped ✓
                 </button>`
-              : nothing}
+              : s.key
+                ? html`<button
+                      class="chip-btn"
+                      title="create a device block: ${channelSummary(s)} pins, auto %I/%Q base, endpoint ${ep}"
+                      @click=${() => {
+                        if (this.addBusDevice(s, false, pou, prefix)) {
+                          this.save();
+                          this.flash(`added ${s.part} as device — ${ep}`);
+                        }
+                      }}
+                    >
+                      + device
+                    </button>
+                    <button
+                      class="chip-btn"
+                      title="autoconnect: device block + a declared POU var per channel, wired to the pin — usable from ST/FBD by name"
+                      @click=${() => {
+                        if (this.addBusDevice(s, true, pou, prefix)) {
+                          this.save();
+                          this.flash(
+                            `added ${s.part} wired — ${(s.di ?? 0) + (s.do ?? 0) + (s.ai ?? 0) + (s.ao ?? 0)} channel(s) linked`,
+                          );
+                        }
+                      }}
+                    >
+                      ⚡ wire
+                    </button>`
+                : nothing
+        }
       </div>
     `;
   }
@@ -6286,8 +6743,7 @@ export class TetherPlcIde extends LitElement {
       when it's the open FBD one, else the first FBD network (created
       if the POU has none). */
   private deviceTargetNet(pou: Pou): number {
-    if (pou.id === this.selPou && pou.networks[this.selNet]?.kind === 'fbd')
-      return this.selNet;
+    if (pou.id === this.selPou && pou.networks[this.selNet]?.kind === 'fbd') return this.selNet;
     let ni = pou.networks.findIndex((n) => n.kind === 'fbd');
     if (ni < 0) {
       pou.networks.push({
@@ -6310,15 +6766,14 @@ export class TetherPlcIde extends LitElement {
   /** Swap a pou object so canvas's .pou dirty-check re-renders. */
   private commitPou(pou: Pou): void {
     const pi = this.project.fbd.pous.findIndex((p) => p === pou);
-    if (pi >= 0)
-      this.project.fbd.pous[pi] = { ...pou, networks: [...pou.networks] };
+    if (pi >= 0) this.project.fbd.pous[pi] = { ...pou, networks: [...pou.networks] };
   }
 
   private deviceInsertBaseY(net: Network): number {
     const rows = (b: Block): number => {
       if (b.kind === 'variable') return 4;
       if (b.kind === 'device' || b.kind === 'st')
-        return Math.max(2, (b.pins?.length ?? 0) + 1) * 12 / 7;
+        return (Math.max(2, (b.pins?.length ?? 0) + 1) * 12) / 7;
       return 8;
     };
     return net.blocks.reduce((y, b) => Math.max(y, b.pos.y + Math.ceil(rows(b)) + 2), 2);
@@ -6361,9 +6816,7 @@ export class TetherPlcIde extends LitElement {
        'out' vars; var_input pins (logic→bus) read from 'in' vars.  */
     if (wire) {
       const declared = new Set(p.interface.map((v) => v.name.toUpperCase()));
-      const stem = spec.endpoint
-        ? spec.endpoint.replace(/[^A-Za-z0-9_]/g, '')
-        : spec.type_ref;
+      const stem = spec.endpoint ? spec.endpoint.replace(/[^A-Za-z0-9_]/g, '') : spec.type_ref;
       spec.pins.forEach((pin, pi) => {
         let name = `${stem}_${pin.name}`;
         let k = 2;
@@ -6377,9 +6830,7 @@ export class TetherPlcIde extends LitElement {
           type_ref: '',
           role: sink ? 'out' : 'in',
           name,
-          pos: sink
-            ? { x: 42, y: baseY + pi * 4 }
-            : { x: 2, y: baseY + pi * 4 },
+          pos: sink ? { x: 42, y: baseY + pi * 4 } : { x: 2, y: baseY + pi * 4 },
           params: {},
           exec_order: 0,
           negated: [],
@@ -6428,35 +6879,223 @@ export class TetherPlcIde extends LitElement {
 
   // ---- Home Assistant discovery + signal onboarding ----------------
 
+  private activeHaInstance(): HaInstanceConfig | undefined {
+    return this.haInstances.find((i) => i.id === this.haActiveId) ?? this.haInstances[0];
+  }
+
+  /** Write the active working copy back into its named instance. */
+  private syncHaInstance(): void {
+    const cur = this.haInstances.find((i) => i.id === this.haActiveId);
+    if (!cur) return;
+    const idx = this.haInstances.findIndex((i) => i.id === cur.id);
+    const next = [...this.haInstances];
+    next[idx] = {
+      ...cur,
+      url: this.haUrl,
+      broker: { ...this.haBroker, haUrl: this.haUrl, haToken: '' },
+    };
+    this.haInstances = next;
+    saveHaInstances(next);
+    /* legacy scalar keys stay as a compatibility mirror for older
+       devices-doc code and tests. */
+    localStorage.setItem('plc.ha.url', this.haUrl);
+    localStorage.setItem('plc.ha.broker', JSON.stringify({ ...this.haBroker, haToken: '' }));
+  }
+
+  private captureHaSnapshot(id = this.haActiveId): void {
+    if (!id) return;
+    this.haSnapshots.set(id, {
+      token: this.haToken,
+      entities: this.haEntities,
+      scanning: this.haScanning,
+      err: this.haErr,
+      filter: this.haFilter,
+      domain: this.haDomain,
+      sel: new Set(this.haSel),
+      sigSel: new Set(this.haSigSel),
+    });
+  }
+
+  private patchHaSnapshot(
+    id: string,
+    patch: Partial<{
+      token: string;
+      entities?: HaEntity[];
+      scanning: boolean;
+      err: string;
+      filter: string;
+      domain: string;
+      sel: Set<string>;
+      sigSel: Set<string>;
+    }>,
+  ): void {
+    const old = this.haSnapshots.get(id) ?? {
+      token: '',
+      entities: undefined,
+      scanning: false,
+      err: '',
+      filter: '',
+      domain: '',
+      sel: new Set<string>(),
+      sigSel: new Set<string>(),
+    };
+    this.haSnapshots.set(id, { ...old, ...patch });
+  }
+
+  private restoreHaSnapshot(id: string): void {
+    const snap = this.haSnapshots.get(id);
+    this.haToken = snap?.token ?? sessionStorage.getItem(haTokenKey(id)) ?? '';
+    this.haEntities = snap?.entities;
+    this.haScanning = snap?.scanning ?? false;
+    this.haErr = snap?.err ?? '';
+    this.haFilter = snap?.filter ?? '';
+    this.haDomain = snap?.domain ?? '';
+    this.haSel = new Set(snap?.sel ?? []);
+    this.haSigSel = new Set(snap?.sigSel ?? []);
+  }
+
+  private selectHaInstance(id: string): void {
+    if (!id || id === this.haActiveId) return;
+    this.captureHaSnapshot();
+    this.syncHaInstance();
+    const inst = this.haInstances.find((i) => i.id === id);
+    if (!inst) return;
+    this.haActiveId = id;
+    localStorage.setItem('plc.ha.active', id);
+    this.haUrl = inst.url;
+    this.haBroker = { ...inst.broker };
+    this.restoreHaSnapshot(id);
+    this.requestUpdate();
+  }
+
+  private uniqueHaInstanceId(name: string): string {
+    const base = (objIdFromVar(name) || 'home').replace(/_/g, '-');
+    let id = base;
+    let k = 2;
+    while (this.haInstances.some((i) => i.id === id)) id = `${base}-${k++}`;
+    return id;
+  }
+
+  private addHaInstance(): void {
+    const name = this.haInstName.trim() || `Home Assistant ${this.haInstances.length + 1}`;
+    const inst: HaInstanceConfig = {
+      id: this.uniqueHaInstanceId(name),
+      name,
+      url: HA_BROKER_DEFAULT.haUrl,
+      broker: { ...HA_BROKER_DEFAULT },
+    };
+    this.captureHaSnapshot();
+    this.syncHaInstance();
+    this.haInstances = [...this.haInstances, inst];
+    saveHaInstances(this.haInstances);
+    this.haBusAdded = true;
+    localStorage.setItem('plc.ha.bus', '1');
+    this.haInstName = '';
+    const prior = this.haActiveId;
+    this.haActiveId = '';
+    this.selectHaInstance(inst.id);
+    if (!prior) this.restoreHaSnapshot(inst.id);
+    this.flash(`added Home Assistant instance ${name}`);
+  }
+
+  private async removeActiveHaInstance(): Promise<void> {
+    const inst = this.activeHaInstance();
+    if (!inst) return;
+    if (
+      !(await this.confirmModal(
+        `Remove Home Assistant instance "${inst.name}"?`,
+        'Already-generated FBD blocks keep their copied connection parameters. The instance configuration, scan state, and session token are removed.',
+        'remove instance',
+      ))
+    )
+      return;
+    this.haInstances = this.haInstances.filter((i) => i.id !== inst.id);
+    saveHaInstances(this.haInstances);
+    this.haSnapshots.delete(inst.id);
+    sessionStorage.removeItem(haTokenKey(inst.id));
+    this.haActiveId = this.haInstances[0]?.id ?? '';
+    localStorage.setItem('plc.ha.active', this.haActiveId);
+    const next = this.activeHaInstance();
+    if (next) {
+      this.haUrl = next.url;
+      this.haBroker = { ...next.broker };
+      this.restoreHaSnapshot(next.id);
+    } else {
+      this.haUrl = HA_BROKER_DEFAULT.haUrl;
+      this.haBroker = { ...HA_BROKER_DEFAULT };
+      this.haToken = '';
+      this.haEntities = undefined;
+      this.haErr = '';
+      this.haSel = new Set();
+      this.haSigSel = new Set();
+    }
+    this.haBusAdded = this.haInstances.length > 0;
+    localStorage.setItem('plc.ha.bus', this.haBusAdded ? '1' : '0');
+    this.requestUpdate();
+  }
+
+  private renameActiveHaInstance(name: string): void {
+    const inst = this.activeHaInstance();
+    const n = name.trim();
+    if (!inst || !n) return;
+    const idx = this.haInstances.findIndex((i) => i.id === inst.id);
+    const next = [...this.haInstances];
+    next[idx] = { ...inst, name: n };
+    this.haInstances = next;
+    saveHaInstances(next);
+  }
+
   private setHaUrl(v: string): void {
     this.haUrl = v.trim();
-    localStorage.setItem('plc.ha.url', this.haUrl);
+    this.syncHaInstance();
   }
 
   private setHaToken(v: string): void {
     this.haToken = v.trim();
-    sessionStorage.setItem('plc.ha.token', this.haToken);
+    if (this.haActiveId) sessionStorage.setItem(haTokenKey(this.haActiveId), this.haToken);
   }
 
   private setHaBroker(patch: Partial<HaBroker>): void {
-    this.haBroker = { ...this.haBroker, ...patch };
-    localStorage.setItem('plc.ha.broker', JSON.stringify(this.haBroker));
+    const next = { ...this.haBroker, ...patch };
+    if (
+      !Object.prototype.hasOwnProperty.call(patch, 'url') &&
+      ('host' in patch || 'port' in patch || 'transport' in patch || 'useTls' in patch)
+    ) {
+      next.url = formatMqttUrl(next);
+    }
+    this.haBroker = next;
+    this.syncHaInstance();
   }
 
+  private setHaBrokerUrl(raw: string): void {
+    const url = raw.trim();
+    const parts = parseMqttUrl(url);
+    const patch: Partial<HaBroker> = { url };
+    if (parts) {
+      patch.host = parts.host;
+      patch.port = parts.port;
+      patch.transport = parts.transport;
+      patch.useTls = parts.useTls;
+      if (parts.hasAuth) {
+        patch.user = parts.user;
+        patch.pass = parts.pass;
+      }
+    }
+    this.setHaBroker(patch);
+  }
+
+  /** Devices-document entry point: instances are configured in the HA
+      tab, but this keeps the old one-click onboarding path. */
   private addHaBus(): void {
-    this.haBusAdded = true;
-    localStorage.setItem('plc.ha.bus', '1');
-    this.requestUpdate();
+    if (!this.haInstances.length) {
+      this.haInstName = 'Home Assistant';
+      this.addHaInstance();
+    }
+    this.gotoActivity('configure', 'homeassistant');
   }
 
   private removeHaBus(): void {
-    this.haBusAdded = false;
-    localStorage.setItem('plc.ha.bus', '0');
-    this.haEntities = undefined;
-    this.haErr = '';
-    this.haSel = new Set();
-    this.haSigSel = new Set();
-    this.requestUpdate();
+    void this.removeActiveHaInstance();
   }
 
   /** "+ Home Assistant bus" card — the add row for the discovery bus. */
@@ -6464,18 +7103,18 @@ export class TetherPlcIde extends LitElement {
     return html`
       <div class="plc-ha-card plc-ha-add">
         <div class="plc-buscard-h">
-          <b>+ Home Assistant bus</b>
+          <b>+ Home Assistant instance</b>
           <span class="plc-dim">
-            REST scan + MQTT link — discover HA entities and add them as PLC signals
+            open the Home Assistant tab — discover entities and add them as PLC signals
           </span>
         </div>
         <div class="plc-ops">
           <button
             class="chip-btn"
-            title="add a Home Assistant discovery bus"
+            title="add/configure a Home Assistant instance"
             @click=${() => this.addHaBus()}
           >
-            + add HA bus
+            + add HA instance
           </button>
           <span class="plc-dim">
             needs an HA URL + long-lived access token; import uses HA
@@ -6487,18 +7126,29 @@ export class TetherPlcIde extends LitElement {
   }
 
   private async haScan(): Promise<void> {
+    const id = this.haActiveId;
     this.haScanning = true;
     this.haErr = '';
+    if (id) this.patchHaSnapshot(id, { scanning: true, err: '' });
     try {
       const ents = await discoverHa(this.ctl, this.haUrl, this.haToken);
-      this.haEntities = ents;
-      this.haSel = new Set();
+      if (id && id !== this.haActiveId) {
+        this.patchHaSnapshot(id, { entities: ents, scanning: false, err: '', sel: new Set() });
+      } else {
+        this.haEntities = ents;
+        this.haSel = new Set();
+      }
       this.flash(`Home Assistant: ${ents.length} entities`);
     } catch (e) {
-      this.haEntities = undefined;
-      this.haErr = e instanceof Error ? e.message : String(e);
+      const err = e instanceof Error ? e.message : String(e);
+      if (id && id !== this.haActiveId) {
+        this.patchHaSnapshot(id, { entities: undefined, scanning: false, err });
+      } else {
+        this.haEntities = undefined;
+        this.haErr = err;
+      }
     } finally {
-      this.haScanning = false;
+      if (!id || id === this.haActiveId) this.haScanning = false;
     }
   }
 
@@ -6535,10 +7185,10 @@ export class TetherPlcIde extends LitElement {
 
   /** Auto-choose: one signal → FB_HaEntity; several → one FB_HaBridge
       group (single MQTT connection). */
-  private addHaBindings(bindings: HaBinding[], pou?: Pou): void {
+  private addHaBindings(bindings: HaBinding[], pou?: Pou, broker?: HaBroker): void {
     if (!bindings.length) return;
-    if (bindings.length === 1) this.addHaEntityBlock(bindings[0]!, pou);
-    else this.addHaGroupBlock(bindings, pou);
+    if (bindings.length === 1) this.addHaEntityBlock(bindings[0]!, pou, broker);
+    else this.addHaGroupBlock(bindings, pou, broker);
   }
 
   /** Ensure a POU variable exists (case-insensitive) and return its name. */
@@ -6548,7 +7198,8 @@ export class TetherPlcIde extends LitElement {
     if (have && have.type.toUpperCase() === ty.toUpperCase()) return have.name;
     let n = want;
     let k = 2;
-    while (pou.interface.some((v) => v.name.toUpperCase() === n.toUpperCase())) n = `${want}_${k++}`;
+    while (pou.interface.some((v) => v.name.toUpperCase() === n.toUpperCase()))
+      n = `${want}_${k++}`;
     pou.interface.push({ name: n, kind: 'var', type: ty });
     return n;
   }
@@ -6561,7 +7212,7 @@ export class TetherPlcIde extends LitElement {
   }
 
   /** Insert one FB_HaEntity + variable block(s) for a binding. */
-  private addHaEntityBlock(b: HaBinding, pou?: Pou): boolean {
+  private addHaEntityBlock(b: HaBinding, pou?: Pou, brokerOverride?: HaBroker): boolean {
     const p = pou ?? this.busDeviceTarget();
     if (!p) {
       this.flash('add a POU first — HA signals become blocks in a program');
@@ -6579,7 +7230,7 @@ export class TetherPlcIde extends LitElement {
       type_ref: 'FB_HaEntity',
       instance: this.uniqueHaInstance(net, 'ha'),
       pos: { x: 30, y: baseY },
-      params: haEntityParams(binding, this.haBroker),
+      params: haEntityParams(binding, brokerOverride ?? this.haBroker),
       exec_order: 0,
       negated: [],
       comment: `Home Assistant ${kindLabel(binding.kind)} — ${binding.name}`,
@@ -6649,7 +7300,7 @@ export class TetherPlcIde extends LitElement {
 
   /** Insert several bindings as one inline-ST block driving a single
       FB_HaBridge, with every signal exposed as a pin. */
-  private addHaGroupBlock(bindings: HaBinding[], pou?: Pou): boolean {
+  private addHaGroupBlock(bindings: HaBinding[], pou?: Pou, brokerOverride?: HaBroker): boolean {
     const p = pou ?? this.busDeviceTarget();
     if (!p) {
       this.flash('add a POU first — HA signals become blocks in a program');
@@ -6661,7 +7312,11 @@ export class TetherPlcIde extends LitElement {
     const allocId = () => nextId++;
     const baseY = this.deviceInsertBaseY(net);
     const bs = bindings.map((b) => ({ ...b, var: this.ensurePouVar(p, b.var, b.ty) }));
-    const broker: HaBroker = { ...this.haBroker, haUrl: this.haUrl, haToken: this.haToken };
+    const broker: HaBroker = {
+      ...(brokerOverride ?? this.haBroker),
+      haUrl: brokerOverride?.haUrl || this.haUrl,
+      haToken: brokerOverride?.haToken || this.haToken,
+    };
     const g = haTransportGroup(bs, broker);
     const blk: Block = {
       id: allocId(),
@@ -6718,11 +7373,7 @@ export class TetherPlcIde extends LitElement {
   }
 
   private haAutoKind(ty: string): number {
-    return ty.toUpperCase() === 'BOOL'
-      ? 1
-      : ty.toUpperCase().startsWith('STRING')
-        ? 5
-        : 0;
+    return ty.toUpperCase() === 'BOOL' ? 1 : ty.toUpperCase().startsWith('STRING') ? 5 : 0;
   }
 
   private exposeHaVar(pou: Pou, v: IfaceVar): void {
@@ -6776,6 +7427,580 @@ export class TetherPlcIde extends LitElement {
     this.haNewName = '';
   }
 
+  /** Target POU for HA insertion in the Configure tab. Unlike the
+      Devices document there is no open editor context, so the explicit
+      target selector wins. */
+  private haTargetPou(): Pou | undefined {
+    return (
+      this.project.fbd.pous.find((p) => p.id === this.devTargetPou) ??
+      this.project.fbd.pous.find((p) => p.kind === 'program') ??
+      this.project.fbd.pous[0]
+    );
+  }
+
+  private haTargetPicker(pou?: Pou): TemplateResult {
+    return html`
+      <div class="plc-ha-target">
+        <span class="plc-dim">target POU for FBD insertion</span>
+        <select
+          title="target POU — newly inserted HA blocks land in this program's FBD network"
+          @change=${(e: Event) => {
+            this.devTargetPou = (e.target as HTMLSelectElement).value;
+            sessionStorage.setItem('plc.devTarget', this.devTargetPou);
+          }}
+        >
+          ${this.project.fbd.pous.map(
+            (p) => html`<option value=${p.id} ?selected=${p.id === pou?.id}>${p.name}</option>`,
+          )}
+        </select>
+      </div>
+    `;
+  }
+
+  /** Broker config for an instance. The active instance uses the live
+      working copy; inactive catalog inserts use that instance's saved
+      connection plus its session token. */
+  private haBrokerForInstance(id: string): HaBroker {
+    const inst = this.haInstances.find((i) => i.id === id);
+    if (!inst) return { ...this.haBroker, haUrl: this.haUrl, haToken: this.haToken };
+    if (id === this.haActiveId)
+      return { ...this.haBroker, haUrl: this.haUrl, haToken: this.haToken };
+    return {
+      ...inst.broker,
+      haUrl: inst.url,
+      haToken: this.haSnapshots.get(id)?.token ?? sessionStorage.getItem(haTokenKey(id)) ?? '',
+    };
+  }
+
+  private addHaCatalogSignal(
+    role: 'input' | 'output',
+    binding: HaBinding,
+    addToFbd: boolean,
+    pou: Pou,
+  ): void {
+    const instance = this.haActiveId || 'default';
+    this.project.haSignals = [...(this.project.haSignals ?? []), { instance, role, binding }];
+    if (addToFbd) {
+      this.addHaBindings([binding], pou, this.haBrokerForInstance(instance));
+    } else {
+      this.save();
+      this.flash(
+        `added ${binding.name} to the ${role} catalog — use + FBD when the logic should own it`,
+      );
+    }
+  }
+
+  private removeHaCatalogSignal(ix: number): void {
+    const rows = [...(this.project.haSignals ?? [])];
+    rows.splice(ix, 1);
+    this.project.haSignals = rows;
+    this.save();
+    this.requestUpdate();
+  }
+
+  /** Create a new HA-controlled input entity definition. Switch is the
+      common case (an HA dashboard switch commanding PLC logic); number,
+      text, button, and event cover the other HA→PLC channel kinds. */
+  private createHaInput(pou: Pou): void {
+    const label = this.haInputName.trim();
+    if (!label) {
+      this.flash('enter an input name');
+      return;
+    }
+    const kind = this.haInputKind;
+    const varName = identFrom(label);
+    const b = signalBinding(varName, tyForKind(kind), kind, label);
+    this.addHaCatalogSignal('input', b, this.haInputAddFbd, pou);
+    this.haInputName = '';
+  }
+
+  /** Create one of the two PLC→HA output entity shapes HA supports in
+      this integration: numeric sensor or boolean binary_sensor. */
+  private createHaOutput(pou: Pou): void {
+    const label = this.haOutputName.trim();
+    if (!label) {
+      this.flash('enter an output name');
+      return;
+    }
+    const kind = this.haOutputKind === 1 ? 1 : 0;
+    const varName = identFrom(label);
+    const b = signalBinding(
+      varName,
+      tyForKind(kind),
+      kind,
+      label,
+      this.haSignalUnit.trim() || undefined,
+      this.haSignalDevCls.trim() || undefined,
+    );
+    this.addHaCatalogSignal('output', b, this.haOutputAddFbd, pou);
+    this.haOutputName = '';
+  }
+
+  private insertHaCatalogSignal(entry: { instance: string; binding: HaBinding }, pou: Pou): void {
+    this.addHaBindings([entry.binding], pou, this.haBrokerForInstance(entry.instance));
+  }
+
+  private haCatalogTable(role: 'input' | 'output', pou: Pou): TemplateResult {
+    const rows = (this.project.haSignals ?? [])
+      .map((entry, ix) => ({ entry, ix }))
+      .filter(({ entry }) => entry.instance === this.haActiveId && entry.role === role);
+    if (!rows.length) {
+      return html`<p class="plc-dim">
+        no cataloged ${role}s for this instance yet — create one above, then insert it here or leave
+        it as a project definition.
+      </p>`;
+    }
+    return html`
+      <table class="plc-table plc-ha-table">
+        <thead>
+          <tr>
+            <th>name</th>
+            <th>entity</th>
+            <th>kind</th>
+            <th>type</th>
+            <th></th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map(
+            ({ entry, ix }) =>
+              html`<tr>
+                <td>${entry.binding.name}</td>
+                <td class="plc-dim">${entry.binding.objId}</td>
+                <td>${kindLabel(entry.binding.kind)}</td>
+                <td class="plc-dim">${entry.binding.ty}</td>
+                <td>
+                  <button
+                    class="chip-btn"
+                    title="insert this cataloged signal into ${pou.name}'s FBD network"
+                    @click=${() => this.insertHaCatalogSignal(entry, pou)}
+                  >
+                    + FBD
+                  </button>
+                </td>
+                <td>
+                  <button
+                    class="chip-btn"
+                    title="remove this catalog entry (already-inserted FBD blocks are not touched)"
+                    @click=${() => this.removeHaCatalogSignal(ix)}
+                  >
+                    remove
+                  </button>
+                </td>
+              </tr>`,
+          )}
+        </tbody>
+      </table>
+    `;
+  }
+
+  private haScanStrip(): TemplateResult {
+    return html`
+      <div class="plc-ha-scanline">
+        <span class="plc-dim">${this.haUrl}</span>
+        <button
+          class="chip-btn"
+          ?disabled=${this.haScanning}
+          title="fetch /api/states from this Home Assistant instance"
+          @click=${() => void this.haScan()}
+        >
+          ${this.haScanning ? 'scanning…' : this.haEntities ? 'rescan' : 'scan'}
+        </button>
+        ${
+          this.haEntities
+            ? html`<span class="plc-ok">${this.haEntities.length} entities</span>`
+            : html`<span class="plc-dim">not scanned</span>`
+        }
+        <button
+          class="chip-btn"
+          title="edit this instance's REST URL, token, and MQTT broker"
+          @click=${() => {
+            this.haSubtab = 'connection';
+          }}
+        >
+          connection
+        </button>
+      </div>
+      ${this.haErr ? html`<p class="fbd-warn">${this.haErr}</p>` : nothing}
+    `;
+  }
+
+  /** HA tab → Inputs: create HA-controlled inputs, catalog them or put
+      them straight into FBD, and import already-existing HA entities. */
+  private haInputsPane(pou: Pou): TemplateResult {
+    return html`
+      <section class="plc-ha-pane">
+        <h4>new input from Home Assistant</h4>
+        <p class="plc-dim">
+          Creates a new HA-controlled entity definition. The default <b>switch</b> appears in Home
+          Assistant as a dashboard switch once the generated logic is deployed; number/text are
+          bidirectional setpoints, button/event are momentary HA→PLC inputs.
+        </p>
+        <div class="plc-ha-filter">
+          <input
+            class="fbd-in plc-ha-name"
+            placeholder="input name — e.g. Kitchen switch"
+            .value=${this.haInputName}
+            @input=${(e: Event) => {
+              this.haInputName = (e.target as HTMLInputElement).value;
+            }}
+          />
+          <select
+            title="HA-controlled input kind"
+            @change=${(e: Event) => {
+              this.haInputKind = Number((e.target as HTMLSelectElement).value);
+            }}
+          >
+            ${HA_KINDS.filter((k) => [2, 3, 5, 4, 6].includes(k.kind)).map(
+              (k) =>
+                html`<option value=${k.kind} ?selected=${k.kind === this.haInputKind}>
+                  ${k.label} — ${k.hint}
+                </option>`,
+            )}
+          </select>
+          <label class="plc-ha-check">
+            <input
+              type="checkbox"
+              .checked=${this.haInputAddFbd}
+              @change=${(e: Event) => {
+                this.haInputAddFbd = (e.target as HTMLInputElement).checked;
+              }}
+            />
+            add to FBD now
+          </label>
+          <button
+            class="chip-btn"
+            ?disabled=${!this.haInputName.trim()}
+            title="create the input definition for this HA instance"
+            @click=${() => this.createHaInput(pou)}
+          >
+            + create input
+          </button>
+        </div>
+        <h5 class="plc-busseg-h">
+          input catalog
+          <span class="plc-dim">instance-scoped definitions available for FBD insertion</span>
+        </h5>
+        ${this.haCatalogTable('input', pou)}
+        <h4>existing inputs from Home Assistant</h4>
+        <p class="plc-dim">
+          Scan this instance, tick entities, and import them as read-only PLC inputs through HA's
+          <code>mqtt_statestream</code>. Existing entity ids are never re-published over MQTT.
+        </p>
+        ${this.haScanStrip()}
+        ${
+          this.haEntities
+            ? this.haEntityTable(this.haFiltered(), pou)
+            : html`<p class="plc-dim">scan to list entities from this Home Assistant instance.</p>`
+        }
+      </section>
+    `;
+  }
+
+  /** HA tab → Outputs: the two PLC→HA output kinds plus exposure of
+      existing POU variables. */
+  private haOutputsPane(pou: Pou): TemplateResult {
+    const rows = this.haSignalRows(pou);
+    return html`
+      <section class="plc-ha-pane">
+        <h4>new output to Home Assistant</h4>
+        <p class="plc-dim">
+          PLC outputs are published into HA as one of two read-only entity kinds:
+          <b>sensor</b> for numeric values and <b>binary_sensor</b> for ON/OFF state.
+        </p>
+        <div class="plc-ha-filter">
+          <input
+            class="fbd-in plc-ha-name"
+            placeholder="output name — e.g. Oven temperature"
+            .value=${this.haOutputName}
+            @input=${(e: Event) => {
+              this.haOutputName = (e.target as HTMLInputElement).value;
+            }}
+          />
+          <select
+            title="PLC→HA output kind"
+            @change=${(e: Event) => {
+              this.haOutputKind = Number((e.target as HTMLSelectElement).value);
+            }}
+          >
+            <option value="0" ?selected=${this.haOutputKind === 0}>sensor — numeric output</option>
+            <option value="1" ?selected=${this.haOutputKind === 1}>
+              binary_sensor — boolean output
+            </option>
+          </select>
+          <input
+            class="fbd-in plc-ha-small"
+            placeholder="unit"
+            title="optional HA unit, for example °C — validated by HA against device class"
+            .value=${this.haSignalUnit}
+            @input=${(e: Event) => {
+              this.haSignalUnit = (e.target as HTMLInputElement).value;
+            }}
+          />
+          <input
+            class="fbd-in plc-ha-small"
+            placeholder="device class"
+            title="optional HA device class, for example temperature"
+            .value=${this.haSignalDevCls}
+            @input=${(e: Event) => {
+              this.haSignalDevCls = (e.target as HTMLInputElement).value;
+            }}
+          />
+          <label class="plc-ha-check">
+            <input
+              type="checkbox"
+              .checked=${this.haOutputAddFbd}
+              @change=${(e: Event) => {
+                this.haOutputAddFbd = (e.target as HTMLInputElement).checked;
+              }}
+            />
+            add to FBD now
+          </label>
+          <button
+            class="chip-btn"
+            ?disabled=${!this.haOutputName.trim()}
+            title="create the output definition for this HA instance"
+            @click=${() => this.createHaOutput(pou)}
+          >
+            + create output
+          </button>
+        </div>
+        <h5 class="plc-busseg-h">
+          output catalog
+          <span class="plc-dim">instance-scoped definitions available for FBD insertion</span>
+        </h5>
+        ${this.haCatalogTable('output', pou)}
+        <h4>existing PLC variables</h4>
+        <p class="plc-dim">
+          Expose variables already present in ${pou.name}. BOOL variables become binary_sensor;
+          numeric variables become sensor.
+        </p>
+        ${
+          rows.length
+            ? html`<table class="plc-table plc-ha-table">
+                <thead>
+                  <tr>
+                    <th>variable</th>
+                    <th>type</th>
+                    <th>HA output</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rows.map((v) => {
+                    const kind = v.type.toUpperCase() === 'BOOL' ? 1 : 0;
+                    return html`<tr>
+                      <td>${v.name}</td>
+                      <td class="plc-dim">${v.type}</td>
+                      <td>${kindLabel(kind)}</td>
+                      <td>
+                        <button
+                          class="chip-btn"
+                          title="expose ${v.name} as a new HA ${kindLabel(kind)}"
+                          @click=${() => {
+                            const b = signalBinding(v.name, v.type, kind);
+                            this.addHaCatalogSignal('output', b, true, pou);
+                          }}
+                        >
+                          + expose
+                        </button>
+                      </td>
+                    </tr>`;
+                  })}
+                </tbody>
+              </table>`
+            : html`<p class="plc-dim">
+                ${pou.name} has no variables yet — add an interface variable first.
+              </p>`
+        }
+      </section>
+    `;
+  }
+
+  /** HA tab → Connection: per-instance identity, REST credentials, and
+      the MQTT/WebSocket endpoint copied into generated blocks. */
+  private haConnectionPane(): TemplateResult {
+    const inst = this.activeHaInstance();
+    if (!inst) return html`<p class="plc-dim">no instance selected</p>`;
+    return html`
+      <section class="plc-ha-pane">
+        <h4>instance</h4>
+        <div class="plc-ha-filter">
+          <label class="plc-ha-field">
+            name
+            <input
+              class="fbd-in"
+              .value=${inst.name}
+              @change=${(e: Event) => this.renameActiveHaInstance((e.target as HTMLInputElement).value)}
+            />
+          </label>
+          <button
+            class="chip-btn"
+            title="remove this named Home Assistant instance"
+            @click=${() => void this.removeActiveHaInstance()}
+          >
+            remove instance
+          </button>
+        </div>
+        <h4>REST scan connection</h4>
+        <p class="plc-dim">
+          Enter the HA URL and a long-lived access token (HA
+          <i>Profile → Security → Long-lived access tokens</i>). Tokens stay session-scoped and are
+          not written to the project.
+        </p>
+        <div class="plc-ha-conn">
+          <input
+            class="fbd-in wide"
+            title="Home Assistant URL (REST API, e.g. http://homeassistant.local:8123)"
+            placeholder="http://homeassistant.local:8123"
+            .value=${this.haUrl}
+            @change=${(e: Event) => this.setHaUrl((e.target as HTMLInputElement).value)}
+          />
+          <input
+            class="fbd-in wide"
+            type="password"
+            title="Long-lived access token (HA Profile → Security). Kept for this browser session only."
+            placeholder="long-lived access token"
+            .value=${this.haToken}
+            @change=${(e: Event) => this.setHaToken((e.target as HTMLInputElement).value)}
+          />
+          <button
+            class="chip-btn"
+            ?disabled=${this.haScanning}
+            title="fetch /api/states and normalize entities"
+            @click=${() => void this.haScan()}
+          >
+            ${this.haScanning ? 'scanning…' : 'scan'}
+          </button>
+        </div>
+        ${this.haErr ? html`<p class="fbd-warn">${this.haErr}</p>` : nothing}
+        <details class="plc-ha-broker" open>
+          <summary class="plc-dim">
+            MQTT broker / device — ${this.haBroker.dev} @ ${mqttEndpointLabel(this.haBroker)}
+          </summary>
+          ${this.haBrokerCard()}
+        </details>
+      </section>
+    `;
+  }
+
+  /** Configure → Home Assistant: named instances as top-level tabs and
+      input/output/connection workflows as subtabs beneath the selected
+      instance. */
+  private homeassistantSection(): TemplateResult {
+    const pou = this.haTargetPou();
+    if (!this.haInstances.length) {
+      return html`
+        <div class="tile-scroll">
+          <h3>Home Assistant <span class="plc-dim">named instances · inputs · outputs</span></h3>
+          <div class="plc-ha-card plc-ha-add">
+            <div class="plc-buscard-h">
+              <b>+ Home Assistant instance</b>
+              <span class="plc-dim"
+                >REST scan + MQTT/WebSocket link — multiple named HA installations are
+                supported</span
+              >
+            </div>
+            <div class="plc-ha-filter">
+              <input
+                class="fbd-in"
+                placeholder="instance name — e.g. Home"
+                .value=${this.haInstName}
+                @input=${(e: Event) => {
+                  this.haInstName = (e.target as HTMLInputElement).value;
+                }}
+              />
+              <button
+                class="chip-btn"
+                title="add a named Home Assistant instance"
+                @click=${() => this.addHaInstance()}
+              >
+                + add instance
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    const inst = this.activeHaInstance()!;
+    return html`
+      <div class="tile-scroll">
+        <h3>
+          Home Assistant
+          <span class="plc-dim">named instances · inputs · outputs</span>
+        </h3>
+        <div class="plc-ha-insttabs" role="tablist" aria-label="Home Assistant instances">
+          ${this.haInstances.map(
+            (i) =>
+              html`<button
+                class="chip-btn plc-ha-insttab ${i.id === inst.id ? 'active' : ''}"
+                role="tab"
+                aria-selected=${i.id === inst.id ? 'true' : 'false'}
+                title="open instance ${i.name} — ${i.url}"
+                @click=${() => this.selectHaInstance(i.id)}
+              >
+                ${i.name}
+              </button>`,
+          )}
+          <input
+            class="fbd-in plc-ha-newinst"
+            placeholder="+ instance name"
+            .value=${this.haInstName}
+            @input=${(e: Event) => {
+              this.haInstName = (e.target as HTMLInputElement).value;
+            }}
+            @keydown=${(e: KeyboardEvent) => {
+              if (e.key === 'Enter') this.addHaInstance();
+            }}
+          />
+          <button
+            class="chip-btn"
+            title="add a named Home Assistant instance"
+            @click=${() => this.addHaInstance()}
+          >
+            + add
+          </button>
+        </div>
+        <div class="plc-ha-subtabs" role="tablist" aria-label="Home Assistant workflows">
+          ${(
+            [
+              ['inputs', 'inputs'],
+              ['outputs', 'outputs'],
+              ['connection', 'connection'],
+            ] as [HaSubtab, string][]
+          ).map(
+            ([id, label]) =>
+              html`<button
+                class="chip-btn plc-ha-subtab ${this.haSubtab === id ? 'active' : ''}"
+                role="tab"
+                aria-selected=${this.haSubtab === id ? 'true' : 'false'}
+                title="open the ${label} workflow for ${inst.name}"
+                @click=${() => {
+                  this.haSubtab = id;
+                }}
+              >
+                ${label}
+              </button>`,
+          )}
+          <span class="spacer"></span>
+          ${pou ? this.haTargetPicker(pou) : nothing}
+        </div>
+        ${
+          this.haSubtab === 'connection'
+            ? this.haConnectionPane()
+            : !pou
+              ? html`<p class="fbd-warn">
+                  add a program with <b>+PRG</b> before inserting HA signals into FBD.
+                </p>`
+              : this.haSubtab === 'inputs'
+                ? this.haInputsPane(pou)
+                : this.haOutputsPane(pou)
+        }
+      </div>
+    `;
+  }
+
   /** Home Assistant section of the Devices document: REST discovery,
       entity import, and project-signal export. */
   private haSection(pou: Pou, asBus = false): TemplateResult {
@@ -6787,28 +8012,40 @@ export class TetherPlcIde extends LitElement {
       <div class=${asBus ? 'plc-ha-card plc-ha' : 'plc-dev-sec plc-ha'}>
         <h5 class="plc-busseg-h">
           Home Assistant
-          <span class="plc-dim">discovery · signals · target ${pou.name}</span>
-          ${asBus
-            ? html`<span class="plc-busstat"
-                  >${this.haEntities ? `${this.haEntities.length} entities` : 'not scanned'}</span
-                >
-                <button
-                  class="chip-btn"
-                  title="remove this Home Assistant discovery bus"
-                  @click=${() => this.removeHaBus()}
-                >
-                  remove
-                </button>`
-            : nothing}
+          <span class="plc-dim"
+            >${this.activeHaInstance()?.name ?? 'instance'} · discovery · signals · target
+            ${pou.name}</span
+          >
+          <button
+            class="chip-btn"
+            title="open the dedicated Home Assistant configuration tab"
+            @click=${() => this.gotoActivity('configure', 'homeassistant')}
+          >
+            configure
+          </button>
+          ${
+            asBus
+              ? html`<span class="plc-busstat"
+                    >${this.haEntities ? `${this.haEntities.length} entities` : 'not scanned'}</span
+                  >
+                  <button
+                    class="chip-btn"
+                    title="remove this Home Assistant discovery bus"
+                    @click=${() => this.removeHaBus()}
+                  >
+                    remove
+                  </button>`
+              : nothing
+          }
         </h5>
         <p class="plc-dim plc-ha-help">
-          <b>1.</b> Enter the HA URL and a long-lived access token (HA <i>Profile → Security →
-          Long-lived access tokens</i>), then <b>scan</b>.
-          <b>2.</b> Tick entities and press <b>import selected</b> to mirror their state into PLC
-          variables — this is read-only and needs HA's <code>mqtt_statestream</code> integration.
-          <b>3.</b> To create <i>new</i> HA entities from PLC variables, use the <b>PLC signals</b>
-          table below (pick a kind, optionally name/unit/device class, then <b>+ expose</b>).
-          The broker under <b>MQTT broker / device</b> is what the generated blocks connect to.
+          <b>1.</b> Enter the HA URL and a long-lived access token (HA
+          <i>Profile → Security → Long-lived access tokens</i>), then <b>scan</b>. <b>2.</b> Tick
+          entities and press <b>import selected</b> to mirror their state into PLC variables — this
+          is read-only and needs HA's <code>mqtt_statestream</code> integration. <b>3.</b> To create
+          <i>new</i> HA entities from PLC variables, use the <b>PLC signals</b> table below (pick a
+          kind, optionally name/unit/device class, then <b>+ expose</b>). The broker under
+          <b>MQTT broker / device</b> is what the generated blocks connect to.
         </p>
         <div class="plc-ha-conn">
           <input
@@ -6841,10 +8078,10 @@ export class TetherPlcIde extends LitElement {
           ?open=${this.haBroker.host === HA_BROKER_DEFAULT.host && !this.haBroker.user}
         >
           <summary class="plc-dim">
-            MQTT broker / device — ${this.haBroker.dev} @ ${this.haBroker.host}:${this.haBroker.port}${this
-              .haBroker.user
-              ? ''
-              : ' — click to configure host / credentials / TLS'}
+            MQTT broker / device — ${this.haBroker.dev} @
+            ${mqttEndpointLabel(this.haBroker)}${
+              this.haBroker.user ? '' : ' — click to configure URL / credentials / TLS'
+            }
           </summary>
           ${this.haBrokerCard()}
         </details>
@@ -6852,9 +8089,9 @@ export class TetherPlcIde extends LitElement {
           ents
             ? this.haEntityTable(filtered, pou)
             : html`<p class="plc-dim">
-                scan to list Home Assistant entities. Importing mirrors an existing entity's state into a
-                PLC variable (HA <code>mqtt_statestream</code>); the PLC-signals table below creates new
-                HA entities via MQTT discovery.
+                scan to list Home Assistant entities. Importing mirrors an existing entity's state
+                into a PLC variable (HA <code>mqtt_statestream</code>); the PLC-signals table below
+                creates new HA entities via MQTT discovery.
               </p>`
         }
         <h5 class="plc-busseg-h">
@@ -6927,8 +8164,7 @@ export class TetherPlcIde extends LitElement {
             }}
           >
             ${['LREAL', 'REAL', 'BOOL', 'INT', 'DINT', 'STRING[63]'].map(
-              (t) =>
-                html`<option value=${t} ?selected=${t === this.haNewType}>${t}</option>`,
+              (t) => html`<option value=${t} ?selected=${t === this.haNewType}>${t}</option>`,
             )}
           </select>
           <button
@@ -6944,7 +8180,13 @@ export class TetherPlcIde extends LitElement {
           rows.length
             ? html`<table class="plc-table plc-ha-table">
                 <thead>
-                  <tr><th></th><th>variable</th><th>type</th><th>suggested kind</th><th></th></tr>
+                  <tr>
+                    <th></th>
+                    <th>variable</th>
+                    <th>type</th>
+                    <th>suggested kind</th>
+                    <th></th>
+                  </tr>
                 </thead>
                 <tbody>
                   ${rows.map((v) => {
@@ -6974,7 +8216,9 @@ export class TetherPlcIde extends LitElement {
                   })}
                 </tbody>
               </table>`
-            : html`<p class="plc-dim">${pou.name} has no variables yet — add an interface variable first.</p>`
+            : html`<p class="plc-dim">
+                ${pou.name} has no variables yet — add an interface variable first.
+              </p>`
         }
       </div>
     `;
@@ -6982,6 +8226,7 @@ export class TetherPlcIde extends LitElement {
 
   private haBrokerCard(): TemplateResult {
     const b = this.haBroker;
+    const urlBad = b.url.trim() !== '' && !parseMqttUrl(b.url);
     const text = (key: keyof HaBroker, label: string, val: string) => html`
       <label class="plc-ha-field"
         >${label}
@@ -6994,6 +8239,16 @@ export class TetherPlcIde extends LitElement {
     `;
     return html`
       <div class="plc-ha-grid">
+        <label class="plc-ha-field plc-ha-url"
+          >mqtt url
+          <input
+            class="fbd-in"
+            placeholder="mqtt://homeassistant.local:1883 or https://ha.example/mqtt"
+            title="mqtt/tcp, mqtts/ssl, ws/http and wss/https URLs are accepted; http(s) means MQTT over WebSocket. user:pass@ may be embedded or entered below."
+            .value=${b.url}
+            @change=${(e: Event) => this.setHaBrokerUrl((e.target as HTMLInputElement).value)}
+          />
+        </label>
         ${text('dev', 'device', b.dev)} ${text('host', 'host', b.host)}
         <label class="plc-ha-field"
           >port
@@ -7047,42 +8302,44 @@ export class TetherPlcIde extends LitElement {
           />
           insecure</label
         >
-        ${b.useTls || b.transport === 2 || b.transport === 4
-          ? html`
-              <label class="plc-ha-field"
-                >ca file
-                <input
-                  class="fbd-in"
-                  placeholder="(broker verification)"
-                  title="CA certificate path on the PLC runtime host — empty uses the system trust store"
-                  .value=${b.ca}
-                  @change=${(e: Event) =>
-                    this.setHaBroker({ ca: (e.target as HTMLInputElement).value })}
-                />
-              </label>
-              <label class="plc-ha-field"
-                >cert file
-                <input
-                  class="fbd-in"
-                  placeholder="(mutual TLS)"
-                  title="client certificate path — only for brokers requiring mutual TLS"
-                  .value=${b.cert}
-                  @change=${(e: Event) =>
-                    this.setHaBroker({ cert: (e.target as HTMLInputElement).value })}
-                />
-              </label>
-              <label class="plc-ha-field"
-                >key file
-                <input
-                  class="fbd-in"
-                  title="client key path — pairs with the cert file"
-                  .value=${b.key}
-                  @change=${(e: Event) =>
-                    this.setHaBroker({ key: (e.target as HTMLInputElement).value })}
-                />
-              </label>
-            `
-          : nothing}
+        ${
+          b.useTls || b.transport === 2 || b.transport === 4
+            ? html`
+                <label class="plc-ha-field"
+                  >ca file
+                  <input
+                    class="fbd-in"
+                    placeholder="(broker verification)"
+                    title="CA certificate path on the PLC runtime host — empty uses the system trust store"
+                    .value=${b.ca}
+                    @change=${(e: Event) =>
+                      this.setHaBroker({ ca: (e.target as HTMLInputElement).value })}
+                  />
+                </label>
+                <label class="plc-ha-field"
+                  >cert file
+                  <input
+                    class="fbd-in"
+                    placeholder="(mutual TLS)"
+                    title="client certificate path — only for brokers requiring mutual TLS"
+                    .value=${b.cert}
+                    @change=${(e: Event) =>
+                      this.setHaBroker({ cert: (e.target as HTMLInputElement).value })}
+                  />
+                </label>
+                <label class="plc-ha-field"
+                  >key file
+                  <input
+                    class="fbd-in"
+                    title="client key path — pairs with the cert file"
+                    .value=${b.key}
+                    @change=${(e: Event) =>
+                      this.setHaBroker({ key: (e.target as HTMLInputElement).value })}
+                  />
+                </label>
+              `
+            : nothing
+        }
         <label class="plc-ha-field"
           >cycle
           <input
@@ -7106,13 +8363,28 @@ export class TetherPlcIde extends LitElement {
           </select>
         </label>
       </div>
-      ${b.link !== 'mqtt'
-        ? html`<p class="plc-dim">
-            ${b.link === 'auto'
-              ? 'auto: MQTT first, REST fallback — entity creation stays MQTT discovery.'
-              : 'api: REST only (http://) — needs the URL + long-lived token above; entity creation is unavailable.'}
-          </p>`
-        : ''}
+      ${
+        urlBad
+          ? html`<p class="fbd-warn">
+              unsupported MQTT URL — use mqtt://, mqtts://, ws://, wss://, or
+              http(s)://host[:port][/path]
+            </p>`
+          : html`<p class="plc-dim">
+              mqtt/mqtts use plain or TLS MQTT; ws/wss and http/https use MQTT over WebSocket. A URL
+              path such as <code>/mqtt</code> is preserved for the WebSocket upgrade.
+            </p>`
+      }
+      ${
+        b.link !== 'mqtt'
+          ? html`<p class="plc-dim">
+              ${
+                b.link === 'auto'
+                  ? 'auto: MQTT first, REST fallback — entity creation stays MQTT discovery.'
+                  : 'api: REST only (http://) — needs the URL + long-lived token above; entity creation is unavailable.'
+              }
+            </p>`
+          : ''
+      }
     `;
   }
 
@@ -7159,41 +8431,49 @@ export class TetherPlcIde extends LitElement {
       </div>
       <table class="plc-table plc-ha-table">
         <thead>
-          <tr><th></th><th>entity</th><th>state</th><th>unit</th><th>kind</th><th></th></tr>
+          <tr>
+            <th></th>
+            <th>entity</th>
+            <th>state</th>
+            <th>unit</th>
+            <th>kind</th>
+            <th></th>
+          </tr>
         </thead>
         <tbody>
           ${ents.slice(0, 300).map(
-            (e) => html`<tr>
-              <td>
-                <input
-                  type="checkbox"
-                  .checked=${sel.has(e.entity_id)}
-                  @change=${(ev: Event) =>
-                    this.toggleHaSel(e.entity_id, (ev.target as HTMLInputElement).checked)}
-                />
-              </td>
-              <td>
-                ${e.entity_id}<br /><span class="plc-dim">${e.name}</span>
-              </td>
-              <td>${e.state}</td>
-              <td>${e.unit ?? ''}</td>
-              <td class="plc-dim">${kindLabel(7)}</td>
-              <td>
-                <button
-                  class="chip-btn"
-                  title="mirror ${e.entity_id} into a PLC variable (requires HA mqtt_statestream)"
-                  @click=${() => this.addHaBindings([importBinding(e)], pou)}
-                >
-                  + import
-                </button>
-              </td>
-            </tr>`,
+            (e) =>
+              html`<tr>
+                <td>
+                  <input
+                    type="checkbox"
+                    .checked=${sel.has(e.entity_id)}
+                    @change=${(ev: Event) =>
+                      this.toggleHaSel(e.entity_id, (ev.target as HTMLInputElement).checked)}
+                  />
+                </td>
+                <td>${e.entity_id}<br /><span class="plc-dim">${e.name}</span></td>
+                <td>${e.state}</td>
+                <td>${e.unit ?? ''}</td>
+                <td class="plc-dim">${kindLabel(7)}</td>
+                <td>
+                  <button
+                    class="chip-btn"
+                    title="mirror ${e.entity_id} into a PLC variable (requires HA mqtt_statestream)"
+                    @click=${() => this.addHaBindings([importBinding(e)], pou)}
+                  >
+                    + import
+                  </button>
+                </td>
+              </tr>`,
           )}
         </tbody>
       </table>
-      ${ents.length > 300
-        ? html`<p class="plc-dim">showing 300 of ${ents.length} — filter to narrow</p>`
-        : nothing}
+      ${
+        ents.length > 300
+          ? html`<p class="plc-dim">showing 300 of ${ents.length} — filter to narrow</p>`
+          : nothing
+      }
     `;
   }
 
@@ -7234,9 +8514,7 @@ export class TetherPlcIde extends LitElement {
     if (have) return Promise.resolve();
     return fetchLibSrc(this.ctl, lib, file).then((src) => {
       if (!src) {
-        this.flash(
-          `could not fetch ${file} from the backend — attach the .st source manually`,
-        );
+        this.flash(`could not fetch ${file} from the backend — attach the .st source manually`);
         return;
       }
       this.project.stSources[stem] = src;
@@ -7265,15 +8543,20 @@ export class TetherPlcIde extends LitElement {
     return html`
       <table class="plc-table">
         <thead>
-          <tr><th>dir</th><th>endpoint</th><th>bytes</th></tr>
+          <tr>
+            <th>dir</th>
+            <th>endpoint</th>
+            <th>bytes</th>
+          </tr>
         </thead>
         <tbody>
           ${eps.map(
-            (e) => html`<tr>
-              <td>${e.tx ? 'tx→%I' : 'rx→%Q'}</td>
-              <td>${e.key}</td>
-              <td>${e.size}</td>
-            </tr>`,
+            (e) =>
+              html`<tr>
+                <td>${e.tx ? 'tx→%I' : 'rx→%Q'}</td>
+                <td>${e.key}</td>
+                <td>${e.size}</td>
+              </tr>`,
           )}
         </tbody>
       </table>
@@ -7309,14 +8592,14 @@ export class TetherPlcIde extends LitElement {
           libs.length
             ? html`<p class="plc-dim">
                 ${libs.map((l) => l.name).join(', ')} — ${groupCount} source file
-                group${groupCount === 1 ? '' : 's'}. Blocks you use resolve automatically:
-                their source is fetched and embedded when a block, pin, or ST reference
-                appears — nothing to attach by hand.
+                group${groupCount === 1 ? '' : 's'}. Blocks you use resolve automatically: their
+                source is fetched and embedded when a block, pin, or ST reference appears — nothing
+                to attach by hand.
               </p>`
             : html`<p class="plc-dim">
-                no installed-library catalog — start <code>tplc serve</code> with a
-                libraries dir (<code>--libdir</code>) and the blocks appear in the FBD
-                palette with automatic source resolution.
+                no installed-library catalog — start <code>tplc serve</code> with a libraries dir
+                (<code>--libdir</code>) and the blocks appear in the FBD palette with automatic
+                source resolution.
               </p>`
         }
       </div>
@@ -7328,8 +8611,7 @@ export class TetherPlcIde extends LitElement {
     return html`
       <div class="tile-scroll">
         <h3>Services <span class="plc-dim">runtime service connections</span></h3>
-        ${this.ctlOk === false ? this.ctlOfflineNote() : nothing}
-        ${this.mqttBrokersCard()}
+        ${this.ctlOk === false ? this.ctlOfflineNote() : nothing} ${this.mqttBrokersCard()}
       </div>
     `;
   }
@@ -7355,7 +8637,9 @@ export class TetherPlcIde extends LitElement {
     const p = this.prog;
     const state = p ? (['stopped', 'running', 'fault'][p.state] ?? `s${p.state}`) : 'no program';
     const retainKb =
-      p?.retainDirtyBytes !== undefined ? `${(Number(p.retainDirtyBytes) / 1024).toFixed(1)}kB` : '';
+      p?.retainDirtyBytes !== undefined
+        ? `${(Number(p.retainDirtyBytes) / 1024).toFixed(1)}kB`
+        : '';
     return html`
       <div class="plc-runbar">
         <span class="plc-runstate ${p ? `s${p.state}` : ''}">
@@ -7533,7 +8817,11 @@ export class TetherPlcIde extends LitElement {
     const base = (path.split('/').pop() ?? path).replace(/\.st$/i, '');
     const sanitize = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, '_') || 'src';
     let stem = sanitize(base);
-    for (let n = 2; this.project.stSources[stem] !== undefined && this.project.fileMap?.[stem] !== path; n++)
+    for (
+      let n = 2;
+      this.project.stSources[stem] !== undefined && this.project.fileMap?.[stem] !== path;
+      n++
+    )
       stem = `${sanitize(base)}_${n}`;
     /* only (re)import when the stem isn't already this file's mirror —
        re-clicking an open file must not clobber in-flight edits */
@@ -7559,8 +8847,7 @@ export class TetherPlcIde extends LitElement {
     for (const k of keys) {
       const path = this.project.fileMap?.[k];
       const src = this.project.stSources[k];
-      if (path && src !== undefined)
-        await pa.projectFilePut(this.ctl, path, src).catch(() => {});
+      if (path && src !== undefined) await pa.projectFilePut(this.ctl, path, src).catch(() => {});
     }
   }
 
@@ -7604,11 +8891,7 @@ export class TetherPlcIde extends LitElement {
   private async projCreateDir(path: string): Promise<void> {
     this.projBusy = true;
     try {
-      const info = await pa.projectNew(
-        this.ctl,
-        path,
-        this.projPickerName.trim() || undefined,
-      );
+      const info = await pa.projectNew(this.ctl, path, this.projPickerName.trim() || undefined);
       this.adoptProjectInfo(info, 'project created');
     } catch (e) {
       this.flash(`create failed: ${e instanceof Error ? e.message : e}`);
@@ -7882,10 +9165,10 @@ export class TetherPlcIde extends LitElement {
                           class="chip-btn"
                           title="show the git diff for this file"
                           @click=${() =>
-                          void pa.gitDiff(this.ctl, f.path).then((d) => {
-                            this.gitDiffText = d;
-                            this.requestUpdate();
-                          })}
+                            void pa.gitDiff(this.ctl, f.path).then((d) => {
+                              this.gitDiffText = d;
+                              this.requestUpdate();
+                            })}
                         >
                           diff
                         </button>
@@ -7911,10 +9194,10 @@ export class TetherPlcIde extends LitElement {
                                 class="chip-btn"
                                 title="show the git diff for this file"
                                 @click=${() =>
-                                void pa.gitDiff(this.ctl, g.path).then((d) => {
-                                  this.gitDiffText = d;
-                                  this.requestUpdate();
-                                })}
+                                  void pa.gitDiff(this.ctl, g.path).then((d) => {
+                                    this.gitDiffText = d;
+                                    this.requestUpdate();
+                                  })}
                               >
                                 diff
                               </button>
@@ -7973,7 +9256,8 @@ export class TetherPlcIde extends LitElement {
       <h4>
         program ${p.name}
         <span class="plc-dim"
-          >${['stopped', 'running', 'fault'][p.state] ?? p.state} · ${p.cycles} cycles${p.epoch !== undefined ? ` · epoch ${p.epoch}` : ''}</span
+          >${['stopped', 'running', 'fault'][p.state] ?? p.state} · ${p.cycles}
+          cycles${p.epoch !== undefined ? ` · epoch ${p.epoch}` : ''}</span
         >
       </h4>
       <table class="plc-table">
@@ -8244,7 +9528,13 @@ export class TetherPlcIde extends LitElement {
                   ${s.region} access ${s.access} · off ${s.offset} size
                   ${s.size}B${stale ? ' · STALE epoch' : ''}
                 </span>
-                <button class="chip-btn" title="read the resolved symbol's current value" @click=${() => void this.onDbgRead()}>read</button>
+                <button
+                  class="chip-btn"
+                  title="read the resolved symbol's current value"
+                  @click=${() => void this.onDbgRead()}
+                >
+                  read
+                </button>
                 ${
                   !this.dbgSymShadow
                     ? html`<input
@@ -8252,7 +9542,7 @@ export class TetherPlcIde extends LitElement {
                           placeholder="hex (e.g. 07000000)"
                           .value=${this.dbgWriteHex}
                           @input=${(e: Event) =>
-                          (this.dbgWriteHex = (e.target as HTMLInputElement).value)}
+                            (this.dbgWriteHex = (e.target as HTMLInputElement).value)}
                         />
                         ${this.codecPicker()}
                         <input
@@ -8260,9 +9550,9 @@ export class TetherPlcIde extends LitElement {
                           placeholder=${this.dbgCodec ? `${this.dbgCodec} value` : 'typed value'}
                           .value=${this.dbgTypedVal}
                           @input=${(e: Event) => {
-                          this.dbgTypedVal = (e.target as HTMLInputElement).value;
-                          this.dbgTypedDirty = true;
-                        }}
+                            this.dbgTypedVal = (e.target as HTMLInputElement).value;
+                            this.dbgTypedDirty = true;
+                          }}
                         />
                         <button
                           class="chip-btn"
@@ -8277,7 +9567,7 @@ export class TetherPlcIde extends LitElement {
                           placeholder="mask"
                           .value=${this.dbgMaskHex}
                           @input=${(e: Event) =>
-                          (this.dbgMaskHex = (e.target as HTMLInputElement).value)}
+                            (this.dbgMaskHex = (e.target as HTMLInputElement).value)}
                         />
                         <button
                           class="chip-btn plc-force-btn"
@@ -8291,7 +9581,7 @@ export class TetherPlcIde extends LitElement {
                           .value=${this.dbgForceTtl}
                           title="force expiry — the runtime keeps forces until cleared, so the IDE auto-clears them client-side (only while this page is open)"
                           @change=${(e: Event) =>
-                          (this.dbgForceTtl = (e.target as HTMLSelectElement).value)}
+                            (this.dbgForceTtl = (e.target as HTMLSelectElement).value)}
                         >
                           <option value="0">until cleared</option>
                           <option value="1">1 min</option>
@@ -8326,34 +9616,34 @@ export class TetherPlcIde extends LitElement {
               ${this.forces.map((f) => {
                 const exp = this.forceExpiry.get(f.handle);
                 return html`<span
-                    class="plc-force-tag"
-                    title=${exp !== undefined ? `auto-clears at ${new Date(exp).toLocaleTimeString()} (client-side expiry)` : 'persists until force-clear'}
-                  >
-                    off ${f.offset} =
-                    ${[...f.bytes].map((b) => b.toString(16).padStart(2, '0')).join('')}
-                    ${
+                  class="plc-force-tag"
+                  title=${exp !== undefined ? `auto-clears at ${new Date(exp).toLocaleTimeString()} (client-side expiry)` : 'persists until force-clear'}
+                >
+                  off ${f.offset} =
+                  ${[...f.bytes].map((b) => b.toString(16).padStart(2, '0')).join('')}
+                  ${
                     f.mask && f.mask.some((m) => m !== 0xff)
                       ? html` & ${[...f.mask].map((m) => m.toString(16).padStart(2, '0')).join('')}`
                       : nothing
                   }
-                    ${
-                      exp !== undefined
-                        ? html`<span class="plc-dim"
-                            >· exp ${new Date(exp).toLocaleTimeString()}</span
-                          >`
-                        : nothing
-                    }
-                    <button
-                      class="chip-btn"
-                      title="clear this force"
-                      @click=${() => {
-                        this.forceExpiry.delete(f.handle);
-                        void this.ctlOp('force clear', () => this.ctl.dbgForceClear(f.handle));
-                      }}
-                    >
-                      ×
-                    </button>
-                  </span>`;
+                  ${
+                    exp !== undefined
+                      ? html`<span class="plc-dim"
+                          >· exp ${new Date(exp).toLocaleTimeString()}</span
+                        >`
+                      : nothing
+                  }
+                  <button
+                    class="chip-btn"
+                    title="clear this force"
+                    @click=${() => {
+                      this.forceExpiry.delete(f.handle);
+                      void this.ctlOp('force clear', () => this.ctl.dbgForceClear(f.handle));
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>`;
               })}
               <button
                 class="chip-btn"
@@ -8430,16 +9720,16 @@ export class TetherPlcIde extends LitElement {
                     h${b.handle} ${b.kind ? 'cap' : 'brk'} ${b.stale ? 'stale ' : ''}task
                     ${b.taskIdx}
                     ${
-                    b.cmp === 0xff
-                      ? html`expr ${b.src ? html`<code>${b.src}</code>` : ''}`
-                      : html`blob[${b.offset}..${b.len}] ${DBG_CMP[b.cmp] ?? b.cmp} ${b.value}`
-                  }
+                      b.cmp === 0xff
+                        ? html`expr ${b.src ? html`<code>${b.src}</code>` : ''}`
+                        : html`blob[${b.offset}..${b.len}] ${DBG_CMP[b.cmp] ?? b.cmp} ${b.value}`
+                    }
                     · hits ${b.hits}
                     <button
                       class="chip-btn"
                       title="clear this breakpoint or capture"
                       @click=${() =>
-                      this.ctlOp('break clear', () => this.ctl.dbgBreakClear(b.handle))}
+                        this.ctlOp('break clear', () => this.ctl.dbgBreakClear(b.handle))}
                     >
                       ×
                     </button>
@@ -8467,9 +9757,9 @@ export class TetherPlcIde extends LitElement {
                       class="chip-btn"
                       title="remove this channel from the record list"
                       @click=${() => {
-                      this.traceChs.splice(i, 1);
-                      this.requestUpdate();
-                    }}
+                        this.traceChs.splice(i, 1);
+                        this.requestUpdate();
+                      }}
                     >
                       ×
                     </button>
@@ -8530,9 +9820,9 @@ export class TetherPlcIde extends LitElement {
                       class="chip-btn"
                       title="remove this item from the watch list"
                       @click=${() => {
-                      this.watchChs.splice(i, 1);
-                      this.requestUpdate();
-                    }}
+                        this.watchChs.splice(i, 1);
+                        this.requestUpdate();
+                      }}
                     >
                       ×
                     </button>
@@ -8568,9 +9858,9 @@ export class TetherPlcIde extends LitElement {
                       class="chip-btn"
                       title=${wt.rateHz ? 'stop streaming' : 'stream at 10 Hz'}
                       @click=${() =>
-                      this.ctlOp('watch stream', () =>
-                        this.ctl.dbgWatchStream(wt.handle, wt.rateHz ? 0 : 10),
-                      )}
+                        this.ctlOp('watch stream', () =>
+                          this.ctl.dbgWatchStream(wt.handle, wt.rateHz ? 0 : 10),
+                        )}
                     >
                       ${wt.rateHz ? 'stop' : 'stream'}
                     </button>
@@ -8655,11 +9945,13 @@ export class TetherPlcIde extends LitElement {
       /* multi-program packages qualify every var PROGRAM.var — probe
          the project's programs and adopt the hit, so the user learns
          the qualified spelling instead of just failing with 410 */
-      const progs = this.project.fbd.pous
-        .filter((p) => p.kind === 'program')
-        .map((p) => p.name);
+      const progs = this.project.fbd.pous.filter((p) => p.kind === 'program').map((p) => p.name);
       let hit: string | undefined;
-      if (!name.startsWith('SHADOW.') && progs.length > 1 && !progs.some((pn) => name.startsWith(`${pn}.`))) {
+      if (
+        !name.startsWith('SHADOW.') &&
+        progs.length > 1 &&
+        !progs.some((pn) => name.startsWith(`${pn}.`))
+      ) {
         for (const pn of progs) {
           try {
             this.dbgSym = await this.ctl.dbgResolve(`${pn}.${name}`);
@@ -8795,8 +10087,7 @@ export class TetherPlcIde extends LitElement {
     let mask: Uint8Array | undefined;
     if (mh) {
       if (mh.length !== bytes.length * 2 || !/^[0-9a-fA-F]+$/.test(mh)) {
-        this.ctlErr =
-          'the force mask must be hexadecimal with the same byte count as the value';
+        this.ctlErr = 'the force mask must be hexadecimal with the same byte count as the value';
         this.requestUpdate();
         return;
       }
@@ -9380,8 +10671,20 @@ export class TetherPlcIde extends LitElement {
             .value=${r.outSize ?? ''}
             @change=${(e: Event) => this.mapRow('outSize', (e.target as HTMLInputElement).value)}
         /></label>
-        <button class="chip-btn" title="add an image channel row" @click=${() => this.addMapChannel()}>+ channel</button>
-        <button class="chip-btn" title="add an at→key binding row" @click=${() => this.addMapBind()}>+ bind</button>
+        <button
+          class="chip-btn"
+          title="add an image channel row"
+          @click=${() => this.addMapChannel()}
+        >
+          + channel
+        </button>
+        <button
+          class="chip-btn"
+          title="add an at→key binding row"
+          @click=${() => this.addMapBind()}
+        >
+          + bind
+        </button>
         <button
           class="chip-btn primary"
           title="serialize the grid back into the map text and re-validate"
@@ -9441,7 +10744,13 @@ export class TetherPlcIde extends LitElement {
                 <td>${cell(i, 'type', c.type, 8)}</td>
                 <td>${cell(i, 'safe', c.safe, 8)}</td>
                 <td>
-                  <button class="chip-btn" title="delete this channel row" @click=${() => this.delMapRow('chan', i)}>✕</button>
+                  <button
+                    class="chip-btn"
+                    title="delete this channel row"
+                    @click=${() => this.delMapRow('chan', i)}
+                  >
+                    ✕
+                  </button>
                 </td>
               </tr>`,
           )}
@@ -9459,35 +10768,35 @@ export class TetherPlcIde extends LitElement {
               </thead>
               <tbody>
                 ${r.bindings.map(
-                    (b, i) =>
-                      html` <tr>
-                        <td>
-                          <input
-                            class="plc-mapcell"
-                            style="width:12ch"
-                            .value=${b.at}
-                            @change=${(e: Event) => this.mapBindRow(i, 'at', (e.target as HTMLInputElement).value)}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            class="plc-mapcell"
-                            style="width:16ch"
-                            .value=${b.key}
-                            @change=${(e: Event) => this.mapBindRow(i, 'key', (e.target as HTMLInputElement).value)}
-                          />
-                        </td>
-                        <td>
-                          <button
-                            class="chip-btn"
-                            title="delete this binding row"
-                            @click=${() => this.delMapRow('bind', i)}
-                          >
-                            ✕
-                          </button>
-                        </td>
-                      </tr>`,
-                  )}
+                  (b, i) =>
+                    html` <tr>
+                      <td>
+                        <input
+                          class="plc-mapcell"
+                          style="width:12ch"
+                          .value=${b.at}
+                          @change=${(e: Event) => this.mapBindRow(i, 'at', (e.target as HTMLInputElement).value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          class="plc-mapcell"
+                          style="width:16ch"
+                          .value=${b.key}
+                          @change=${(e: Event) => this.mapBindRow(i, 'key', (e.target as HTMLInputElement).value)}
+                        />
+                      </td>
+                      <td>
+                        <button
+                          class="chip-btn"
+                          title="delete this binding row"
+                          @click=${() => this.delMapRow('bind', i)}
+                        >
+                          ✕
+                        </button>
+                      </td>
+                    </tr>`,
+                )}
               </tbody>
             </table>`
           : nothing
@@ -9559,7 +10868,13 @@ export class TetherPlcIde extends LitElement {
         ${bus?.length ? html`<span class="plc-dim"> · bus ${bus.length} endpoints</span>` : nothing}
       </h4>
       <div class="plc-ops">
-        <button class="chip-btn" title="load the running package's deploy map" @click=${() => void this.onIoMap()}>load</button>
+        <button
+          class="chip-btn"
+          title="load the running package's deploy map"
+          @click=${() => void this.onIoMap()}
+        >
+          load
+        </button>
         <button
           class="chip-btn"
           title="draft a deploy map from the project's AT bindings and device endpoints"
@@ -9854,9 +11169,7 @@ export class TetherPlcIde extends LitElement {
         const hasIo = this.project.fbd.pous.some((p) =>
           p.networks.some((n) =>
             n.blocks.some(
-              (b) =>
-                b.kind === 'device' &&
-                (b.endpoint || (b.pins ?? []).some((pin) => pin.at)),
+              (b) => b.kind === 'device' && (b.endpoint || (b.pins ?? []).some((pin) => pin.at)),
             ),
           ),
         );
@@ -9866,7 +11179,9 @@ export class TetherPlcIde extends LitElement {
             if (g.text.trim()) {
               this.project.deployMap = g.text.endsWith('\n') ? g.text : `${g.text}\n`;
               this.save();
-              this.flash('auto-generated deploy map from device blocks — review in Configure → I/O Map');
+              this.flash(
+                'auto-generated deploy map from device blocks — review in Configure → I/O Map',
+              );
             }
           } catch {
             /* map generation is best-effort — the compile already succeeded */
@@ -9961,9 +11276,7 @@ export class TetherPlcIde extends LitElement {
         const src = [...this.bpHandles.entries()].find(([, h]) => h === handle);
         if (src) {
           const [key] = src;
-          const bp = (this.project.srcBreaks ?? []).find(
-            (b) => `${b.pou}:${b.line}` === key,
-          );
+          const bp = (this.project.srcBreaks ?? []).find((b) => `${b.pou}:${b.line}` === key);
           this.flash(
             bp
               ? `breakpoint hit: ${bp.pou} line ${bp.line} — ${bp.expr}; task ${task} suspended`
@@ -10041,7 +11354,7 @@ export class TetherPlcIde extends LitElement {
         this.remoteLoaded = true;
         if (!this.localDirty) {
           void loadRemoteProject(this.ctl).then((rp) => {
-            if (rp) {
+            if (rp && !this.localDirty) {
               this.project = rp;
               this.selPou = rp.fbd.pous[0]?.id ?? '';
               this.selNet = 0;
@@ -10112,8 +11425,7 @@ export class TetherPlcIde extends LitElement {
             this.forceExpiry.delete(h);
             await this.ctl.dbgForceClear(h).catch(() => undefined);
           }
-          if (expired.length)
-            this.forces = await this.ctl.dbgForceList().catch(() => this.forces);
+          if (expired.length) this.forces = await this.ctl.dbgForceList().catch(() => this.forces);
         }
         this.reconcileSrcBreaks();
         /* journal fetch only pays off while the Events pane is

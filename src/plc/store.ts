@@ -13,6 +13,7 @@ import type { MetaChannel } from './build';
 import * as pa from './projectapi';
 import { TuneCfg } from './tune';
 import type { AlarmRule } from './alarms';
+import type { HaProjectSignal } from './ha';
 
 const STORAGE_KEY = 'tether.plc.project.v1';
 
@@ -42,6 +43,9 @@ export interface PlcProject {
       armed state lives in the runtime and is reconciled by matching
       the expression text reported in DBG_BREAK_LIST. */
   srcBreaks?: SrcBreak[];
+  /** instance-scoped Home Assistant signal catalog — entries created in
+      the HA tab can later be inserted into FBD logic. */
+  haSignals?: HaProjectSignal[];
 }
 
 /** a source-level breakpoint definition: suspend the task at the scan
@@ -83,6 +87,7 @@ export function loadProject(): PlcProject {
           ? parsed.watchExprs.filter((x: unknown) => typeof x === 'string')
           : undefined,
         srcBreaks: Array.isArray(parsed.srcBreaks) ? parsed.srcBreaks : undefined,
+        haSignals: Array.isArray(parsed.haSignals) ? parsed.haSignals : undefined,
       };
     }
     // tolerate a bare fbd.v1 doc saved by an earlier version
@@ -129,6 +134,7 @@ export function plcProjectFromJson(parsed: unknown): PlcProject | undefined {
           ? u.watchExprs.filter((x): x is string => typeof x === 'string')
           : undefined,
         srcBreaks: Array.isArray(u.srcBreaks) ? (u.srcBreaks as never) : undefined,
+        haSignals: Array.isArray(u.haSignals) ? (u.haSignals as never) : undefined,
       };
     }
   }

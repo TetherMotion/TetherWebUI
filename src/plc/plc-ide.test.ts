@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import './plc-ide';
 import { emptyProject } from './model';
-import type { PlcProject } from './store';
+import { loadProject, type PlcProject } from './store';
 import type { TetherPlcIde } from './plc-ide';
 import type { HaEntity } from './ha';
 
@@ -104,7 +104,13 @@ describe('parseDeployMap', () => {
     expect(m.inSize).toBe(64);
     expect(m.outSize).toBe(64);
     expect(m.channels).toHaveLength(3);
-    expect(m.channels[0]).toMatchObject({ dir: 'in', off: 0, size: 1, key: 'temp_in', type: 'i16' });
+    expect(m.channels[0]).toMatchObject({
+      dir: 'in',
+      off: 0,
+      size: 1,
+      key: 'temp_in',
+      type: 'i16',
+    });
     // pdo channel derives the runtime key suffix
     expect(m.channels[1]).toMatchObject({ key: 'el1004.c1.tx', pdo: 'el1004.c1', safe: 'last' });
     expect(m.channels[2]).toMatchObject({ dir: 'out', key: 'heater', safe: 'defined' });
@@ -147,17 +153,50 @@ describe('projectIoBindings', () => {
     const fbd = emptyProject('x');
     fbd.global_vars.push({ name: 'g_in', kind: 'var_global', type: 'BOOL', at: '%IX0.0' });
     fbd.pous.push({
-      id: 'p1', name: 'main', kind: 'program', en_eno: 'off',
+      id: 'p1',
+      name: 'main',
+      kind: 'program',
+      en_eno: 'off',
       interface: [{ name: 'pv', kind: 'var_input', type: 'LREAL', at: '%IW0' }],
-      networks: [{
-        id: 'n1', kind: 'fbd', label: '', comments: [], assocs: [], labels: [],
-        jumps: [], returns: [], wires: [],
-        blocks: [
-          { id: 1, kind: 'variable', type_ref: '', pos: { x: 0, y: 0 }, params: {}, exec_order: 0, negated: [], comment: '', role: 'in', name: 'run', at: '%IX1.0' },
-          { id: 2, kind: 'device', type_ref: 'EK1123', pos: { x: 0, y: 0 }, params: {}, exec_order: 0, negated: [], comment: '',
-            pins: [{ name: 'CH1', kind: 'var_output', type: 'INT', at: '%QW2' }] },
-        ],
-      }],
+      networks: [
+        {
+          id: 'n1',
+          kind: 'fbd',
+          label: '',
+          comments: [],
+          assocs: [],
+          labels: [],
+          jumps: [],
+          returns: [],
+          wires: [],
+          blocks: [
+            {
+              id: 1,
+              kind: 'variable',
+              type_ref: '',
+              pos: { x: 0, y: 0 },
+              params: {},
+              exec_order: 0,
+              negated: [],
+              comment: '',
+              role: 'in',
+              name: 'run',
+              at: '%IX1.0',
+            },
+            {
+              id: 2,
+              kind: 'device',
+              type_ref: 'EK1123',
+              pos: { x: 0, y: 0 },
+              params: {},
+              exec_order: 0,
+              negated: [],
+              comment: '',
+              pins: [{ name: 'CH1', kind: 'var_output', type: 'INT', at: '%QW2' }],
+            },
+          ],
+        },
+      ],
     });
     const binds = projectIoBindings(fbd);
     const names = binds.map((b) => b.name);
@@ -250,25 +289,20 @@ describe('plc-ide discovery card', () => {
     await showDiscovery(el);
   };
 
-  it('adds a Home Assistant discovery bus from Discovery', async () => {
+  it('keeps Home Assistant out of Discovery and exposes a dedicated configure tab', async () => {
     seed();
     const el = await mount();
     await showDefaultDiscovery(el);
 
-    // the bus is opt-in: the add row is the entry point
-    const add = [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-add .chip-btn')].find((b) =>
-      b.textContent?.includes('add HA bus'),
-    )!;
-    expect(add).toBeTruthy();
-    add.click();
-    await el.updateComplete;
-
     const txt = el.querySelector<HTMLElement>('.tile-scroll')?.textContent ?? '';
-    expect(txt).toContain('Home Assistant');
-    expect(txt).toContain('long-lived access token');
-    expect(txt).toContain('PLC signals');
-    expect(txt).toContain('mqtt_statestream');
-    expect(el.querySelector('.plc-ha-card.plc-ha')).toBeTruthy();
+    expect(txt).toContain('fieldbus terminals');
+    expect(txt).toContain('Home Assistant instances and signal onboarding');
+    expect(el.querySelector('.plc-ha-card.plc-ha')).toBeFalsy();
+    expect(
+      [...el.querySelectorAll<HTMLButtonElement>('.plc-nav-btn')].some(
+        (b) => b.textContent?.trim() === 'Home Assistant',
+      ),
+    ).toBe(true);
     el.remove();
   });
 
@@ -279,8 +313,20 @@ describe('plc-ide discovery card', () => {
       if (op === 'iface_list')
         return {
           ifaces: [
-            { name: 'enp6s0', kind: 'ethernet', state: 'up', mac: '9c:6b:00:11:22:33', mtu: '1500' },
-            { name: 'lo', kind: 'loopback', state: 'unknown', mac: '00:00:00:00:00:00', mtu: '65536' },
+            {
+              name: 'enp6s0',
+              kind: 'ethernet',
+              state: 'up',
+              mac: '9c:6b:00:11:22:33',
+              mtu: '1500',
+            },
+            {
+              name: 'lo',
+              kind: 'loopback',
+              state: 'unknown',
+              mac: '00:00:00:00:00:00',
+              mtu: '65536',
+            },
             { name: 'veth0', kind: 'virtual', state: 'up', mac: 'aa:bb:cc:dd:ee:ff', mtu: '1500' },
           ],
           auto: 'enp6s0',
@@ -363,7 +409,9 @@ describe('plc-ide discovery card', () => {
     await el.updateComplete;
     expect(cards()).toHaveLength(0);
 
-    const nameIn = el.querySelector<HTMLInputElement>('.plc-buscard-new input[placeholder="bus name"]')!;
+    const nameIn = el.querySelector<HTMLInputElement>(
+      '.plc-buscard-new input[placeholder="bus name"]',
+    )!;
     nameIn.value = 'default';
     nameIn.dispatchEvent(new Event('input'));
     await el.updateComplete;
@@ -387,7 +435,13 @@ describe('plc-ide discovery card', () => {
         return {
           ifaces: [
             { name: 'eth0', kind: 'ethernet', state: 'up', mac: 'aa:00:00:00:00:01', mtu: '1500' },
-            { name: 'eth1', kind: 'ethernet', state: 'down', mac: 'aa:00:00:00:00:02', mtu: '1500' },
+            {
+              name: 'eth1',
+              kind: 'ethernet',
+              state: 'down',
+              mac: 'aa:00:00:00:00:02',
+              mtu: '1500',
+            },
           ],
           auto: '',
         };
@@ -419,7 +473,10 @@ describe('plc-ide discovery card', () => {
     const el = await mount();
     stubCtl(el, async (op) =>
       op === 'iface_list'
-        ? { ifaces: [{ name: 'eth0', kind: 'ethernet', state: 'up', mac: 'aa', mtu: '1500' }], auto: 'eth0' }
+        ? {
+            ifaces: [{ name: 'eth0', kind: 'ethernet', state: 'up', mac: 'aa', mtu: '1500' }],
+            auto: 'eth0',
+          }
         : { exit: 0, stderr: '', fleet: '' },
     );
     await showDefaultDiscovery(el);
@@ -522,7 +579,9 @@ describe('plc-ide discovery card', () => {
     await showDiscovery(el);
 
     // name + save → bus_save with the UDP link defaults
-    const nameIn = el.querySelector<HTMLInputElement>('.plc-buscard-new input[placeholder="bus name"]')!;
+    const nameIn = el.querySelector<HTMLInputElement>(
+      '.plc-buscard-new input[placeholder="bus name"]',
+    )!;
     nameIn.value = 'cell1';
     nameIn.dispatchEvent(new Event('input'));
     await el.updateComplete;
@@ -531,7 +590,13 @@ describe('plc-ide discovery card', () => {
       .click();
     await new Promise((r) => setTimeout(r, 0));
     const save = meta.mock.calls.find(([op]) => op === 'bus_save');
-    expect(save?.[1]).toMatchObject({ name: 'cell1', kind: 'udp', peer: '127.0.0.1', port: 34980, hz: 500 });
+    expect(save?.[1]).toMatchObject({
+      name: 'cell1',
+      kind: 'udp',
+      peer: '127.0.0.1',
+      port: 34980,
+      hz: 500,
+    });
     el.remove();
   });
 
@@ -547,25 +612,26 @@ describe('plc-ide discovery card', () => {
     (el as unknown as { ctl: { url: string } }).ctl.url = 'http://bus.test';
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        ({
-          ok: true,
-          json: async () => ({
-            simdir: '/s',
-            buses: [
-              {
-                name: 'cell1',
-                configured: true,
-                kind: 'udp',
-                peer: '10.0.0.2',
-                port: 34980,
-                hz: 250,
-                running: true,
-                pid: 4242,
-              },
-            ],
-          }),
-        }) as Response,
+      vi.fn(
+        async () =>
+          ({
+            ok: true,
+            json: async () => ({
+              simdir: '/s',
+              buses: [
+                {
+                  name: 'cell1',
+                  configured: true,
+                  kind: 'udp',
+                  peer: '10.0.0.2',
+                  port: 34980,
+                  hz: 250,
+                  running: true,
+                  pid: 4242,
+                },
+              ],
+            }),
+          }) as Response,
       ),
     );
     await showDiscovery(el);
@@ -585,7 +651,11 @@ describe('plc-ide discovery card', () => {
     expect(stopBtn.disabled).toBe(false);
     stopBtn.click();
     await new Promise((r) => setTimeout(r, 0));
-    expect(meta.mock.calls.some(([op, f]) => op === 'bus_stop' && (f as { name?: string }).name === 'cell1')).toBe(true);
+    expect(
+      meta.mock.calls.some(
+        ([op, f]) => op === 'bus_stop' && (f as { name?: string }).name === 'cell1',
+      ),
+    ).toBe(true);
 
     // scan on the named bus carries the bus param + saved link
     meta.mockClear();
@@ -606,8 +676,13 @@ describe('plc-ide discovery card', () => {
     };
     const slave = { i: 0, part: 'EL1004', key: 'el1004.c1', di: 4, tx: 1 };
     expect(addBusDevice.call(el, slave, false, undefined, 'cell1')).toBe(true);
-    const pou = (el as unknown as { project: { fbd: { pous: { networks: { blocks: { kind: string; endpoint?: string }[] }[] }[] } } })
-      .project.fbd.pous[0]!;
+    const pou = (
+      el as unknown as {
+        project: {
+          fbd: { pous: { networks: { blocks: { kind: string; endpoint?: string }[] }[] }[] };
+        };
+      }
+    ).project.fbd.pous[0]!;
     const blk = pou.networks.flatMap((n) => n.blocks).find((b) => b.kind === 'device')!;
     expect(blk.endpoint).toBe('cell1/el1004.c1');
     el.remove();
@@ -615,29 +690,34 @@ describe('plc-ide discovery card', () => {
   it('shows the pump failure inline when a bus pump exits', async () => {
     seed();
     const el = await mount();
-    stubCtl(el, vi.fn(async (op: string) => (op === 'iface_list' ? { ifaces: [], auto: '' } : { ok: true })));
+    stubCtl(
+      el,
+      vi.fn(async (op: string) => (op === 'iface_list' ? { ifaces: [], auto: '' } : { ok: true })),
+    );
     (el as unknown as { ctl: { url: string } }).ctl.url = 'http://bus.test';
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        ({
-          ok: true,
-          json: async () => ({
-            simdir: '/s',
-            buses: [
-              {
-                name: 'cell1',
-                configured: true,
-                kind: 'raw',
-                iface: 'eth9',
-                hz: 500,
-                running: false,
-                exit: 1,
-                logtail: "tplc-ec-pump: error: bind AF_PACKET on 'eth9' failed: no such interface",
-              },
-            ],
-          }),
-        }) as Response,
+      vi.fn(
+        async () =>
+          ({
+            ok: true,
+            json: async () => ({
+              simdir: '/s',
+              buses: [
+                {
+                  name: 'cell1',
+                  configured: true,
+                  kind: 'raw',
+                  iface: 'eth9',
+                  hz: 500,
+                  running: false,
+                  exit: 1,
+                  logtail:
+                    "tplc-ec-pump: error: bind AF_PACKET on 'eth9' failed: no such interface",
+                },
+              ],
+            }),
+          }) as Response,
       ),
     );
     await showDiscovery(el);
@@ -656,7 +736,6 @@ describe('plc-ide discovery card', () => {
     expect(card.textContent).toContain("bind AF_PACKET on 'eth9' failed");
     el.remove();
   });
-
 });
 
 describe('plc-ide devices panel (fbd workbench)', () => {
@@ -664,7 +743,10 @@ describe('plc-ide devices panel (fbd workbench)', () => {
     localStorage.clear();
     sessionStorage.clear();
     document.body.innerHTML = '';
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false }) as Response));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false }) as Response),
+    );
   });
 
   const seedWithNet = (): PlcProject => {
@@ -677,8 +759,16 @@ describe('plc-ide devices panel (fbd workbench)', () => {
       interface: [],
       networks: [
         {
-          id: 'n1', kind: 'fbd', label: '', comments: [], assocs: [],
-          labels: [], jumps: [], returns: [], blocks: [], wires: [],
+          id: 'n1',
+          kind: 'fbd',
+          label: '',
+          comments: [],
+          assocs: [],
+          labels: [],
+          jumps: [],
+          returns: [],
+          blocks: [],
+          wires: [],
         },
       ],
     });
@@ -690,8 +780,27 @@ describe('plc-ide devices panel (fbd workbench)', () => {
   const topo = JSON.stringify({
     v: 2,
     slaves: [
-      { i: 0, part: 'EK1100', key: 'ek1100.c1', coupler: true, coupler_idx: 1, name: 'EK1100 coupler', vendor: 2, supported: true },
-      { i: 1, part: 'EL2008', key: 'el2008.c1', coupler_idx: 1, name: '8-ch DO', do: 8, rx: 1, vendor: 2, supported: true },
+      {
+        i: 0,
+        part: 'EK1100',
+        key: 'ek1100.c1',
+        coupler: true,
+        coupler_idx: 1,
+        name: 'EK1100 coupler',
+        vendor: 2,
+        supported: true,
+      },
+      {
+        i: 1,
+        part: 'EL2008',
+        key: 'el2008.c1',
+        coupler_idx: 1,
+        name: '8-ch DO',
+        do: 8,
+        rx: 1,
+        vendor: 2,
+        supported: true,
+      },
     ],
   });
 
@@ -706,9 +815,8 @@ describe('plc-ide devices panel (fbd workbench)', () => {
   };
 
   const blocks = () =>
-    JSON.parse(localStorage.getItem(KEY)!).fbd.pous.find(
-      (p: { name: string }) => p.name === 'main',
-    ).networks[0].blocks;
+    JSON.parse(localStorage.getItem(KEY)!).fbd.pous.find((p: { name: string }) => p.name === 'main')
+      .networks[0].blocks;
 
   it('renders the doc even with no bus (offline catalog always usable)', async () => {
     seedWithNet();
@@ -730,7 +838,14 @@ describe('plc-ide devices panel (fbd workbench)', () => {
       {
         name: 'homeassistant · ha_entity',
         items: [
-          { kind: 'fb', type: 'FB_HaEntity', label: 'FB_HaEntity', hint: 'ha entity', lib: 'homeassistant', srcFile: 'ha_entity.st' },
+          {
+            kind: 'fb',
+            type: 'FB_HaEntity',
+            label: 'FB_HaEntity',
+            hint: 'ha entity',
+            lib: 'homeassistant',
+            srcFile: 'ha_entity.st',
+          },
         ],
       },
     ];
@@ -761,7 +876,11 @@ describe('plc-ide devices panel (fbd workbench)', () => {
       .find((b) => b.textContent?.includes('FB_HaEntity'))!
       .click();
     await el.updateComplete;
-    expect(blocks().some((b: { kind: string; type_ref: string }) => b.kind === 'fb' && b.type_ref === 'FB_HaEntity')).toBe(true);
+    expect(
+      blocks().some(
+        (b: { kind: string; type_ref: string }) => b.kind === 'fb' && b.type_ref === 'FB_HaEntity',
+      ),
+    ).toBe(true);
 
     el.remove();
   });
@@ -811,7 +930,9 @@ describe('plc-ide devices panel (fbd workbench)', () => {
     expect(p.interface.length).toBe(8);
     const ids = [...net.blocks, ...net.wires].map((x: { id: number }) => x.id);
     expect(new Set(ids).size).toBe(ids.length);
-    const ys = vars.map((b: { pos: { y: number } }) => b.pos.y).sort((a: number, b: number) => a - b);
+    const ys = vars
+      .map((b: { pos: { y: number } }) => b.pos.y)
+      .sort((a: number, b: number) => a - b);
     for (let i = 1; i < ys.length; i++) expect(ys[i]! - ys[i - 1]!).toBeGreaterThanOrEqual(4);
     for (const w of net.wires) {
       const src = net.blocks.find((b: { id: number }) => b.id === w.src.block);
@@ -828,7 +949,10 @@ describe('plc-ide Home Assistant panel', () => {
     localStorage.clear();
     sessionStorage.clear();
     document.body.innerHTML = '';
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false }) as Response));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false }) as Response),
+    );
   });
 
   const sensor = (id: string, domain = 'sensor'): HaEntity => ({
@@ -860,8 +984,16 @@ describe('plc-ide Home Assistant panel', () => {
       ],
       networks: [
         {
-          id: 'n1', kind: 'fbd', label: '', comments: [], assocs: [],
-          labels: [], jumps: [], returns: [], blocks: [], wires: [],
+          id: 'n1',
+          kind: 'fbd',
+          label: '',
+          comments: [],
+          assocs: [],
+          labels: [],
+          jumps: [],
+          returns: [],
+          blocks: [],
+          wires: [],
         },
       ],
     });
@@ -877,6 +1009,15 @@ describe('plc-ide Home Assistant panel', () => {
     el.activity = 'program';
     await el.updateComplete;
     el.navigate('program', 'devices');
+    await el.updateComplete;
+    return el;
+  };
+
+  const openHaTab = async () => {
+    const el = await mount();
+    el.activity = 'configure';
+    await el.updateComplete;
+    navTo(el, 'Home Assistant');
     await el.updateComplete;
     return el;
   };
@@ -897,6 +1038,42 @@ describe('plc-ide Home Assistant panel', () => {
     el.remove();
   });
 
+  it('edits the MQTT broker as a URL including HTTPS websocket endpoints', async () => {
+    seedHa();
+    const el = await openDevices();
+    const input = el.querySelector<HTMLInputElement>('.plc-ha-url input')!;
+    expect(input.value).toBe('mqtt://homeassistant.local:1883');
+    input.value = 'https://u%40ha:p%40ss@ha.example:4443/mqtt';
+    input.dispatchEvent(new Event('change'));
+    await el.updateComplete;
+
+    const broker = (
+      el as unknown as {
+        haBroker: {
+          host: string;
+          port: number;
+          transport: number;
+          useTls: boolean;
+          user: string;
+          pass: string;
+        };
+      }
+    ).haBroker;
+    expect(broker).toMatchObject({
+      host: 'ha.example/mqtt',
+      port: 4443,
+      transport: 4,
+      useTls: true,
+      user: 'u@ha',
+      pass: 'p@ss',
+    });
+    expect(el.querySelector('.plc-ha-broker summary')?.textContent?.replace(/\s+/g, ' ')).toContain(
+      'tplc @ https://ha.example:4443/mqtt',
+    );
+    expect(localStorage.getItem('plc.ha.broker')).toContain('ha.example/mqtt');
+    el.remove();
+  });
+
   it('imports one entity as an FB_HaEntity (kind 7) with a wired variable', async () => {
     seedHa();
     const el = await openDevices();
@@ -910,9 +1087,7 @@ describe('plc-ide Home Assistant panel', () => {
     await el.updateComplete;
 
     const p = pou();
-    const ha = p.networks[0].blocks.find(
-      (b: { type_ref: string }) => b.type_ref === 'FB_HaEntity',
-    );
+    const ha = p.networks[0].blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
     expect(ha).toBeTruthy();
     expect(ha.params.Kind).toBe('7');
     expect(ha.params.Topic).toContain("'homeassistant/sensor/outdoor_temp/state'");
@@ -956,7 +1131,9 @@ describe('plc-ide Home Assistant panel', () => {
         (pin: { name: string; type: string }) => pin.name === 'br1' && pin.type === 'FB_HaBridge',
       ),
     ).toBe(true);
-    expect(p.networks[0].blocks.filter((b: { kind: string }) => b.kind === 'variable')).toHaveLength(2);
+    expect(
+      p.networks[0].blocks.filter((b: { kind: string }) => b.kind === 'variable'),
+    ).toHaveLength(2);
     el.remove();
   });
 
@@ -999,9 +1176,7 @@ describe('plc-ide Home Assistant panel', () => {
 
     const p = pou();
     expect(p.interface.some((v: { name: string }) => v.name === 'NewTemp')).toBe(true);
-    const ha = p.networks[0].blocks.find(
-      (b: { type_ref: string }) => b.type_ref === 'FB_HaEntity',
-    );
+    const ha = p.networks[0].blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
     expect(ha).toBeTruthy();
     expect(ha.params.ObjId).toBe("'new_temp'");
     el.remove();
@@ -1023,9 +1198,7 @@ describe('plc-ide Home Assistant panel', () => {
     await el.updateComplete;
 
     const p = pou();
-    const ha = p.networks[0].blocks.find(
-      (b: { type_ref: string }) => b.type_ref === 'FB_HaEntity',
-    );
+    const ha = p.networks[0].blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
     expect(ha).toBeTruthy();
     expect(ha.params.Kind).toBe('0');
     expect(ha.params.ObjId).toBe("'pv'");
@@ -1034,6 +1207,193 @@ describe('plc-ide Home Assistant panel', () => {
         b.kind === 'variable' && b.name === 'PV' && b.role === 'in',
     );
     expect(vb).toBeTruthy();
+    el.remove();
+  });
+
+  it('renders named instance tabs and input/output/connection subtabs', async () => {
+    seedHa();
+    const el = await openHaTab();
+    expect(el.querySelector('.plc-ha-insttabs')?.textContent).toContain('Home Assistant');
+    const subtabs = [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-subtab')].map((b) =>
+      b.textContent?.trim(),
+    );
+    expect(subtabs).toEqual(['inputs', 'outputs', 'connection']);
+    expect(el.textContent).toContain('new input from Home Assistant');
+    expect(el.textContent).toContain('existing inputs from Home Assistant');
+    el.remove();
+  });
+
+  it('creates a switch input without FBD, then inserts it on demand', async () => {
+    seedHa();
+    const el = await openHaTab();
+    (el as unknown as { haInputName: string }).haInputName = 'Kitchen switch';
+    (el as unknown as { haInputKind: number }).haInputKind = 2;
+    (el as unknown as { haInputAddFbd: boolean }).haInputAddFbd = false;
+    el.requestUpdate();
+    await el.updateComplete;
+
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-pane .chip-btn')]
+      .find((b) => b.textContent?.includes('+ create input'))!
+      .click();
+    await el.updateComplete;
+
+    let saved = JSON.parse(localStorage.getItem(KEY)!);
+    expect(saved.haSignals).toHaveLength(1);
+    expect(saved.haSignals[0]).toMatchObject({
+      instance: 'default',
+      role: 'input',
+      binding: { kind: 2, var: 'KitchenSwitch', objId: 'kitchen_switch', ty: 'BOOL' },
+    });
+    expect(loadProject().haSignals).toHaveLength(1);
+    expect(
+      pou().networks[0].blocks.some((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity'),
+    ).toBe(false);
+
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-table .chip-btn')]
+      .find((b) => b.textContent?.trim() === '+ FBD')!
+      .click();
+    await el.updateComplete;
+    saved = JSON.parse(localStorage.getItem(KEY)!);
+    const ha = pou().networks[0].blocks.find(
+      (b: { type_ref: string }) => b.type_ref === 'FB_HaEntity',
+    );
+    expect(ha).toBeTruthy();
+    expect(ha.params.Kind).toBe('2');
+    expect(ha.params.ObjId).toBe("'kitchen_switch'");
+    expect(
+      saved.fbd.pous[0].interface.some((v: { name: string }) => v.name === 'KitchenSwitch'),
+    ).toBe(true);
+    el.remove();
+  });
+
+  it('creates the two PLC output kinds as instance-scoped catalog entries', async () => {
+    seedHa();
+    const el = await openHaTab();
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-subtab')]
+      .find((b) => b.textContent?.trim() === 'outputs')!
+      .click();
+    await el.updateComplete;
+
+    const create = (name: string, kind: number) => {
+      (el as unknown as { haOutputName: string }).haOutputName = name;
+      (el as unknown as { haOutputKind: number }).haOutputKind = kind;
+      (el as unknown as { haOutputAddFbd: boolean }).haOutputAddFbd = false;
+      el.requestUpdate();
+    };
+    create('Oven temperature', 0);
+    await el.updateComplete;
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-pane .chip-btn')]
+      .find((b) => b.textContent?.includes('+ create output'))!
+      .click();
+    await el.updateComplete;
+    create('Pump running', 1);
+    await el.updateComplete;
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-pane .chip-btn')]
+      .find((b) => b.textContent?.includes('+ create output'))!
+      .click();
+    await el.updateComplete;
+
+    const saved = JSON.parse(localStorage.getItem(KEY)!);
+    expect(saved.haSignals.map((x: { binding: { kind: number } }) => x.binding.kind)).toEqual([
+      0, 1,
+    ]);
+    expect(saved.haSignals.every((x: { role: string }) => x.role === 'output')).toBe(true);
+    expect(el.textContent).toContain('sensor');
+    expect(el.textContent).toContain('binary_sensor');
+    el.remove();
+  });
+
+  it('supports multiple named instances with independent URLs and brokers', async () => {
+    seedHa();
+    const el = await openHaTab();
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-subtab')]
+      .find((b) => b.textContent?.trim() === 'connection')!
+      .click();
+    await el.updateComplete;
+
+    const urlInput = () =>
+      [...el.querySelectorAll<HTMLInputElement>('.plc-ha-conn input')].find(
+        (i) => i.type !== 'password',
+      )!;
+    urlInput().value = 'http://ha-one.local:8123';
+    urlInput().dispatchEvent(new Event('change'));
+    await el.updateComplete;
+
+    const name = el.querySelector<HTMLInputElement>('.plc-ha-newinst')!;
+    name.value = 'Mountain cabin';
+    name.dispatchEvent(new Event('input'));
+    await el.updateComplete;
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-insttabs .chip-btn')]
+      .find((b) => b.textContent?.trim() === '+ add')!
+      .click();
+    await el.updateComplete;
+
+    expect(
+      [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-insttab')].map((b) =>
+        b.textContent?.trim(),
+      ),
+    ).toEqual(['Home Assistant', 'Mountain cabin']);
+    urlInput().value = 'http://ha-two.local:8123';
+    urlInput().dispatchEvent(new Event('change'));
+    await el.updateComplete;
+
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-insttab')]
+      .find((b) => b.textContent?.trim() === 'Home Assistant')!
+      .click();
+    await el.updateComplete;
+    expect(urlInput().value).toBe('http://ha-one.local:8123');
+
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-insttab')]
+      .find((b) => b.textContent?.trim() === 'Mountain cabin')!
+      .click();
+    await el.updateComplete;
+    expect(urlInput().value).toBe('http://ha-two.local:8123');
+
+    const instances = JSON.parse(localStorage.getItem('plc.ha.instances')!);
+    expect(instances.map((x: { name: string }) => x.name)).toEqual([
+      'Home Assistant',
+      'Mountain cabin',
+    ]);
+    expect(instances.map((x: { url: string }) => x.url)).toEqual([
+      'http://ha-one.local:8123',
+      'http://ha-two.local:8123',
+    ]);
+    el.remove();
+  });
+
+  it('copies the selected instance broker into inserted FBD blocks', async () => {
+    seedHa();
+    const el = await openHaTab();
+    const api = el as unknown as {
+      haInstName: string;
+      addHaInstance(): void;
+      setHaBrokerUrl(v: string): void;
+      haInputName: string;
+      haInputKind: number;
+      haInputAddFbd: boolean;
+    };
+    api.haInstName = 'Cabin';
+    api.addHaInstance();
+    api.setHaBrokerUrl('mqtts://cabin.example:8883');
+    api.haInputName = 'Cabin switch';
+    api.haInputKind = 2;
+    api.haInputAddFbd = true;
+    el.requestUpdate();
+    await el.updateComplete;
+
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-pane .chip-btn')]
+      .find((b) => b.textContent?.includes('+ create input'))!
+      .click();
+    await el.updateComplete;
+
+    const ha = pou().networks[0].blocks.find(
+      (b: { type_ref: string }) => b.type_ref === 'FB_HaEntity',
+    );
+    expect(ha).toBeTruthy();
+    expect(ha.params.Host).toBe("'cabin.example'");
+    expect(ha.params.Port).toBe('8883');
+    expect(ha.params.Transport).toBe('2');
+    expect(ha.params.UseTls).toBe('TRUE');
     el.remove();
   });
 });

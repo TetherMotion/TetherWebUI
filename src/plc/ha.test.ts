@@ -4,6 +4,7 @@ import {
   HA_BROKER_DEFAULT,
   discoverHa,
   exportBinding,
+  formatMqttUrl,
   haEntityParams,
   haGroup,
   haSyncGroup,
@@ -12,6 +13,8 @@ import {
   importBinding,
   kindForDomain,
   linkCode,
+  mqttEndpointLabel,
+  parseMqttUrl,
   signalBinding,
   stLit,
   tyForKind,
@@ -144,6 +147,62 @@ describe('Home Assistant binding model', () => {
   });
 });
 
+describe('MQTT broker URLs', () => {
+  it('parses plain and TLS MQTT URLs', () => {
+    expect(parseMqttUrl('homeassistant.local:1883')).toMatchObject({
+      host: 'homeassistant.local',
+      port: 1883,
+      transport: 1,
+      useTls: false,
+      endpoint: 'mqtt://homeassistant.local:1883',
+    });
+    expect(parseMqttUrl('mqtts://user%40ha:p%40ss@broker.example:8883')).toMatchObject({
+      host: 'broker.example',
+      port: 8883,
+      user: 'user@ha',
+      pass: 'p@ss',
+      hasAuth: true,
+      transport: 2,
+      useTls: true,
+    });
+  });
+
+  it('maps https/wss URLs to websocket TLS and preserves the upgrade path', () => {
+    const u = parseMqttUrl('https://ha.example:4443/mqtt?ingress=1');
+    expect(u).toMatchObject({
+      host: 'ha.example/mqtt?ingress=1',
+      port: 4443,
+      transport: 4,
+      useTls: true,
+      endpoint: 'https://ha.example:4443/mqtt?ingress=1',
+    });
+    expect(parseMqttUrl('http://ha.example/mqtt')).toMatchObject({
+      host: 'ha.example/mqtt',
+      port: 80,
+      transport: 3,
+      useTls: false,
+    });
+    expect(parseMqttUrl('ftp://ha.example')).toBeUndefined();
+  });
+
+  it('formats migrated endpoint fields and labels without credentials', () => {
+    const broker = {
+      ...HA_BROKER_DEFAULT,
+      host: 'broker.example/mqtt',
+      port: 443,
+      transport: 4,
+      useTls: true,
+    };
+    expect(formatMqttUrl(broker)).toBe('wss://broker.example:443/mqtt');
+    expect(mqttEndpointLabel({ ...broker, url: formatMqttUrl(broker) })).toBe(
+      'wss://broker.example:443/mqtt',
+    );
+    expect(mqttEndpointLabel({ ...broker, url: 'wss://user:secret@broker.example:443/mqtt' })).toBe(
+      'wss://broker.example:443/mqtt',
+    );
+  });
+});
+
 describe('transport selection + readout metadata', () => {
   it('splits ha urls into host/port', () => {
     expect(haUrlParts('http://ha.local:8123')).toEqual({ host: 'ha.local', port: 8123 });
@@ -177,8 +236,8 @@ describe('transport selection + readout metadata', () => {
     };
     const g = haSyncGroup([b], broker);
     expect(g.pins.some((p) => p.type === 'FB_HaSync')).toBe(true);
-    expect(g.code).toContain('sync1.HaHost := \'ha.local\';');
-    expect(g.code).toContain('sync1.HaToken := \'tok\';');
+    expect(g.code).toContain("sync1.HaHost := 'ha.local';");
+    expect(g.code).toContain("sync1.HaToken := 'tok';");
     expect(g.code).toContain('sync1.Link := 0;');
     expect(g.code).toContain("sync1.StatCls := 'measurement';");
     expect(g.code).toContain('sync1.Prec := 1;');

@@ -63,8 +63,21 @@ export interface HaBinding {
   precision: number;
 }
 
+/** A project-level Home Assistant signal definition.  Catalog entries
+    are instance-scoped; they become real HA entities when inserted into
+    logic and deployed. */
+export interface HaProjectSignal {
+  instance: string;
+  /** input = HA-controlled value read by the PLC; output = PLC state
+      published into HA.  Both-direction kinds still get one primary
+      workflow role in the catalog. */
+  role: 'input' | 'output';
+  binding: HaBinding;
+}
+
 export interface HaBroker {
   dev: string;
+  url: string;
   host: string;
   port: number;
   user: string;
@@ -87,6 +100,7 @@ export interface HaBroker {
 
 export const HA_BROKER_DEFAULT: HaBroker = {
   dev: 'tplc',
+  url: 'mqtt://homeassistant.local:1883',
   host: 'homeassistant.local',
   port: 1883,
   user: '',
@@ -104,6 +118,125 @@ export const HA_BROKER_DEFAULT: HaBroker = {
   haToken: '',
 };
 
+/** Persistent connection configuration for one named Home Assistant
+    instance. Tokens stay session-scoped in the IDE; they are not part
+    of this persisted shape. */
+export interface HaInstanceConfig {
+  id: string;
+  name: string;
+  url: string;
+  broker: HaBroker;
+}
+
+export interface MqttUrlParts {
+  host: string;
+  port: number;
+  user: string;
+  pass: string;
+  hasAuth: boolean;
+  transport: number;
+  useTls: boolean;
+  endpoint: string;
+}
+
+function urlDecoded(v: string): string {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
+}
+
+export function parseMqttUrl(input: string): MqttUrlParts | undefined {
+  const raw = input.trim();
+  if (!raw || /\s/.test(raw)) return undefined;
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `mqtt://${raw}`;
+  let u: URL;
+  try {
+    u = new URL(withScheme);
+  } catch {
+    return undefined;
+  }
+  const scheme = u.protocol.slice(0, -1).toLowerCase();
+  let transport: number;
+  let useTls: boolean;
+  let defPort: number;
+  switch (scheme) {
+    case 'mqtt':
+    case 'tcp':
+      transport = 1;
+      useTls = false;
+      defPort = 1883;
+      break;
+    case 'mqtts':
+    case 'ssl':
+      transport = 2;
+      useTls = true;
+      defPort = 8883;
+      break;
+    case 'ws':
+    case 'http':
+      transport = 3;
+      useTls = false;
+      defPort = 80;
+      break;
+    case 'wss':
+    case 'https':
+      transport = 4;
+      useTls = true;
+      defPort = 443;
+      break;
+    default:
+      return undefined;
+  }
+  if (!u.hostname) return undefined;
+  const port = u.port ? Number(u.port) : defPort;
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return undefined;
+  let path = '';
+  if (transport === 3 || transport === 4) {
+    path = u.pathname && u.pathname !== '/' ? u.pathname : '';
+    if (u.search) path = `${path || '/'}${u.search}`;
+  }
+  const host = `${u.hostname}${path}`;
+  const endpoint = `${scheme}://${u.hostname}:${port}${path}`;
+  return {
+    host,
+    port,
+    user: urlDecoded(u.username),
+    pass: urlDecoded(u.password),
+    hasAuth: u.username !== '' || u.password !== '',
+    transport,
+    useTls,
+    endpoint,
+  };
+}
+
+export function formatMqttUrl(
+  broker: Pick<HaBroker, 'host' | 'port' | 'transport' | 'useTls'>,
+): string {
+  const scheme =
+    broker.transport === 2
+      ? 'mqtts'
+      : broker.transport === 3
+        ? 'ws'
+        : broker.transport === 4
+          ? 'wss'
+          : broker.useTls
+            ? 'mqtts'
+            : 'mqtt';
+  const slash = broker.host.indexOf('/');
+  const host = slash >= 0 ? broker.host.slice(0, slash) : broker.host;
+  const path =
+    slash >= 0 && (broker.transport === 3 || broker.transport === 4)
+      ? broker.host.slice(slash)
+      : '';
+  return `${scheme}://${host}:${broker.port}${path}`;
+}
+
+export function mqttEndpointLabel(broker: HaBroker): string {
+  return (broker.url && parseMqttUrl(broker.url)?.endpoint) || `${broker.host}:${broker.port}`;
+}
+
 export const HA_KINDS: { kind: number; label: string; hint: string }[] = [
   { kind: 0, label: 'sensor', hint: 'PLC → HA numeric value' },
   { kind: 1, label: 'binary_sensor', hint: 'PLC → HA ON/OFF' },
@@ -115,7 +248,9 @@ export const HA_KINDS: { kind: number; label: string; hint: string }[] = [
 ];
 
 export function kindLabel(kind: number): string {
-  return kind === 7 ? 'ha_state (import)' : (HA_KINDS.find((k) => k.kind === kind)?.label ?? `kind ${kind}`);
+  return kind === 7
+    ? 'ha_state (import)'
+    : (HA_KINDS.find((k) => k.kind === kind)?.label ?? `kind ${kind}`);
 }
 
 export function kindForDomain(domain: string): number | undefined {
@@ -166,9 +301,17 @@ export function tyForKind(kind: number, domain = ''): string {
       return 'STRING[63]';
     case 7:
       if (
-        ['binary_sensor', 'switch', 'light', 'input_boolean', 'fan', 'cover', 'event', 'button', 'input_button'].includes(
-          domain,
-        )
+        [
+          'binary_sensor',
+          'switch',
+          'light',
+          'input_boolean',
+          'fan',
+          'cover',
+          'event',
+          'button',
+          'input_button',
+        ].includes(domain)
       )
         return 'BOOL';
       if (['text', 'input_text', 'select', 'input_select'].includes(domain)) return 'STRING[63]';
