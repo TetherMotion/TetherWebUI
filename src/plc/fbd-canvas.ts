@@ -42,7 +42,7 @@ import {
   typeSize,
   type DiscoveredDeviceSpec,
 } from './deploymap';
-import type { ProjectBinding } from './plc-ide';
+import type { ProjectBinding } from './deploymap';
 import { showContextMenu, type CtxItem } from '../ctxmenu';
 import { profileGroupAt } from './curve';
 import { TUNER_FB_TYPES, tuneGroupAt } from './tune';
@@ -64,6 +64,15 @@ interface Drag {
   starts: Map<number, { x: number; y: number }>;
   dx: number;
   dy: number;
+  moved: boolean;
+}
+
+interface ResizeDrag {
+  id: number;
+  sx: number;
+  sy: number;
+  startW: number;
+  startH: number;
   moved: boolean;
 }
 
@@ -159,6 +168,7 @@ export class FbdCanvas extends LitElement {
     libSources: { attribute: false },
     devDlg: { state: true },
     devForm: { state: true },
+    editBlockId: { state: true },
     ioBindings: { attribute: false },
     catalog: { attribute: false },
     discoveredDevices: { attribute: false },
@@ -189,6 +199,8 @@ export class FbdCanvas extends LitElement {
   declare devDlg?: { tpl?: DeviceTemplate };
   /** wizard form fields. */
   declare devForm?: DeviceForm;
+  /** block whose full settings dialog is open. */
+  declare editBlockId?: number;
   /** every `at` binding in the project — address allocation + collision
       checks in the device wizard (image space is project-wide). */
   declare ioBindings?: ProjectBinding[];
@@ -230,6 +242,7 @@ export class FbdCanvas extends LitElement {
   declare vb: { x: number; y: number; s: number };
 
   private drag?: Drag;
+  private resize?: ResizeDrag;
   private pan?: Pan;
   private clipboard?: Clipboard;
   private undoStack: string[] = [];
@@ -291,7 +304,9 @@ export class FbdCanvas extends LitElement {
     this.pending = undefined;
     this.pendingRec = undefined;
     this.placing = undefined;
+    this.editBlockId = undefined;
     this.drag = undefined;
+    this.resize = undefined;
     this.pan = undefined;
     this.marquee = undefined;
   }
@@ -617,12 +632,38 @@ export class FbdCanvas extends LitElement {
     );
   }
 
-  /** Double-click a block — opens its curve/tune editor when the block
-      belongs to one of those groups. */
+  private openBlockEditor(b: Block): void {
+    this.selIds = new Set([b.id]);
+    this.selWire = undefined;
+    this.selNote = undefined;
+    this.editBlockId = b.id;
+    this.requestUpdate();
+  }
+
   private onBlockDblClick(e: MouseEvent, b: Block): void {
     e.stopPropagation();
-    const k = this.editKindFor(b);
-    if (k) this.emitBlockEdit(k, b);
+    this.openBlockEditor(b);
+  }
+
+  private onSvgDblClick(e: MouseEvent): void {
+    const el = e.target as Element;
+    if (el.closest?.('.fbd-block, .fbd-note-g, .fbd-label, .fbd-wire, .fbd-pin')) return;
+    const stack =
+      typeof document.elementsFromPoint === 'function'
+        ? document.elementsFromPoint(e.clientX, e.clientY)
+        : [];
+    const blockEl = stack
+      .map((x) => x.closest?.('.fbd-block'))
+      .find((x): x is Element => !!x);
+    if (blockEl) {
+      const id = Number(blockEl.getAttribute('data-block'));
+      const b = this.net?.blocks.find((x) => x.id === id);
+      if (b) {
+        this.openBlockEditor(b);
+        return;
+      }
+    }
+    if (e.target === e.currentTarget && !this.libOpen) this.libOpen = true;
   }
 
   /** Right-click on a block — selects it first if it wasn't selected. */
@@ -634,26 +675,34 @@ export class FbdCanvas extends LitElement {
       this.selWire = undefined;
       this.selNote = undefined;
     }
-    const items: CtxItem[] = [];
+    const items: CtxItem[] = [
+      {
+        label: 'Edit settings…',
+        hint: 'dbl-click',
+        title: 'open the full block editor — type, instance, parameters, pins and advanced settings',
+        action: () => this.openBlockEditor(b),
+      },
+    ];
     const ek = this.editKindFor(b);
     if (ek === 'curve')
       items.push(
+        { sep: true },
         {
           label: 'Edit curve…',
           title: 'open the temperature-profile editor for this block',
           action: () => this.emitBlockEdit('curve', b),
         },
-        { sep: true },
       );
     if (ek === 'tune')
       items.push(
+        { sep: true },
         {
           label: 'Edit tune…',
           title: 'open the autotune configurator for this block',
           action: () => this.emitBlockEdit('tune', b),
         },
-        { sep: true },
       );
+    items.push({ sep: true });
     items.push(
       {
         label: this.selIds.size > 1 ? `Copy ${this.selIds.size} blocks` : 'Copy',
@@ -863,7 +912,12 @@ export class FbdCanvas extends LitElement {
     const sig = blockSig(b, this.pous);
     const pins = Math.max(sig.ins.length, sig.outs.length);
     const uw = b.kind === 'variable' ? 7 : 8;
-    return { w: uw * GX, h: Math.max(2 * ROW, (pins + 1) * ROW) };
+    const minW = 4 * GX;
+    const minH = Math.max(2 * ROW, (pins + 1) * ROW);
+    return {
+      w: Math.max(minW, b.w ?? uw * GX),
+      h: Math.max(minH, b.h ?? minH),
+    };
   }
 
   private inPinPos(b: Block, i: number): { x: number; y: number } {
@@ -1003,6 +1057,7 @@ export class FbdCanvas extends LitElement {
       this.pendingRec = undefined;
       this.placing = undefined;
       this.wirePick = undefined;
+      this.editBlockId = undefined;
       this.libOpen = false;
       this.libCast = false;
       this.selIds = new Set();
@@ -1068,6 +1123,28 @@ export class FbdCanvas extends LitElement {
       /* synthetic events */
     }
     e.stopPropagation();
+  }
+
+  private onResizeDown(e: PointerEvent, b: Block): void {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    this.selIds = new Set([b.id]);
+    this.selWire = undefined;
+    this.selNote = undefined;
+    const { w, h } = this.blockSize(b);
+    this.resize = {
+      id: b.id,
+      sx: e.clientX,
+      sy: e.clientY,
+      startW: w,
+      startH: h,
+      moved: false,
+    };
+    try {
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+    } catch {
+      /* synthetic events */
+    }
   }
 
   private onOutPinDown(e: PointerEvent, b: Block, i: number): void {
@@ -1239,6 +1316,21 @@ export class FbdCanvas extends LitElement {
       return;
     }
     const p = this.svgPt(e);
+    if (this.resize) {
+      const r = this.resize;
+      const b = this.net?.blocks.find((x) => x.id === r.id);
+      if (!b) return;
+      const w = Math.max(4 * GX, Math.round((r.startW + (e.clientX - r.sx) / this.vb.s) / GX) * GX);
+      const h = Math.max(2 * ROW, Math.round((r.startH + (e.clientY - r.sy) / this.vb.s) / GX) * GX);
+      if (w !== r.startW || h !== r.startH) {
+        if (!r.moved) this.snapshot();
+        r.moved = true;
+        b.w = w;
+        b.h = h;
+        this.requestUpdate();
+      }
+      return;
+    }
     if (this.marquee) {
       this.marquee = { ...this.marquee, x1: p.x, y1: p.y };
       return;
@@ -1271,6 +1363,15 @@ export class FbdCanvas extends LitElement {
   private onSvgUp(e: PointerEvent): void {
     if (this.pan) {
       this.pan = undefined;
+      return;
+    }
+    if (this.resize) {
+      const r = this.resize;
+      this.resize = undefined;
+      if (r.moved) {
+        this.emitChange();
+        this.requestUpdate();
+      }
       return;
     }
     if (this.pendingRec) {
@@ -1479,11 +1580,7 @@ export class FbdCanvas extends LitElement {
           @pointermove=${this.onSvgMove}
           @pointerup=${this.onSvgUp}
           @wheel=${this.onWheel}
-          @dblclick=${(e: MouseEvent) => {
-            /* empty-canvas double-click = quick add — the standard
-               toolbox shortcut; notes/blocks handle their own dblclick */
-            if (e.target === e.currentTarget && !this.libOpen) this.libOpen = true;
-          }}
+          @dblclick=${this.onSvgDblClick}
           @contextmenu=${(e: MouseEvent) => this.onCanvasMenu(e)}
         >
           ${net.comments.map((c) => {
@@ -1537,6 +1634,7 @@ export class FbdCanvas extends LitElement {
           ${net.wires.map((w) => this.wireSvg(w, net))}
           ${net.blocks.map((b) => this.blockSvg(b, net))}
           ${this.wireHandlesSvg(net)}
+          ${this.resizeHandleSvg(net)}
           ${this.pending ? this.pendingSvg(net) : nothing}
           ${this.pendingRec ? this.pendingRecSvg(net) : nothing}
           ${this.marquee ? this.marqueeSvg() : nothing}
@@ -1574,6 +1672,7 @@ export class FbdCanvas extends LitElement {
           })()}
         </div>
         ${this.selProps()}
+        ${this.editBlockId !== undefined ? this.blockEditDialog() : nothing}
         ${this.devDlg ? this.deviceWizard() : nothing}
       </div>
     `;
@@ -1732,6 +1831,44 @@ export class FbdCanvas extends LitElement {
           <div class="fbd-devdlg-btns">
             <button class="chip-btn primary" title="add the configured device to the network" @click=${() => this.addDevice()}>Add</button>
             <button class="chip-btn" title="close the device dialog without adding" @click=${() => { this.devDlg = undefined; this.devForm = undefined; }}>Cancel</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private blockEditDialog(): TemplateResult | typeof nothing {
+    const net = this.net;
+    const b = net?.blocks.find((x) => x.id === this.editBlockId);
+    if (!net || !b) return nothing;
+    const set = (f: (blk: Block) => void) =>
+      this.mutate((n) => {
+        const blk = n.blocks.find((x) => x.id === b.id);
+        if (blk) f(blk);
+      });
+    const close = () => {
+      this.editBlockId = undefined;
+      this.requestUpdate();
+    };
+    return html`
+      <div
+        class="fbd-devdlg fbd-settingsdlg"
+        @pointerdown=${(e: Event) => e.stopPropagation()}
+        @click=${(e: Event) => {
+          if (e.target === e.currentTarget) close();
+        }}
+      >
+        <div class="fbd-devdlg-box fbd-settingsbox">
+          <div class="fbd-settings-h">
+            <b>Edit ${b.type_ref || b.kind}</b>
+            <span class="plc-kind">b${b.id}</span>
+            <span class="plc-dim">${b.kind}</span>
+            <span class="spacer"></span>
+            <button class="chip-btn" title="close (Esc)" @click=${close}>✕</button>
+          </div>
+          <div class="fbd-settings-scroll">${this.blockSettings(b, net, set, 'dialog')}</div>
+          <div class="fbd-devdlg-btns">
+            <button class="chip-btn primary" @click=${close}>Close</button>
           </div>
         </div>
       </div>
@@ -2662,23 +2799,48 @@ export class FbdCanvas extends LitElement {
         const blk = net2.blocks.find((x) => x.id === selId);
         if (blk) f(blk);
       });
+    return this.blockSettings(b, net, set, 'inline');
+  }
+
+  private blockSettings(
+    b: Block,
+    net: Network,
+    set: (f: (blk: Block) => void) => void,
+    scope: string,
+  ): TemplateResult {
+    const listId = `fbd-varnames-${scope}`;
+    const ek = this.editKindFor(b);
     return html`
       <div class="fbd-props">
-        <span class="plc-kind">b${b.id}</span> <b>${b.type_ref || b.kind}</b> ${
+        <span class="plc-kind">b${b.id}</span>
+        <b>${b.type_ref || b.kind}</b>
+        <span class="plc-dim">${b.kind}</span>
+        ${
           b.kind === 'variable'
             ? html`name
                 <input
                   class="fbd-in"
-                  list="fbd-varnames"
+                  list=${listId}
                   placeholder="declared var…"
                   .value=${b.name ?? ''}
                   @change=${(e: Event) => set((x) => (x.name = (e.target as HTMLInputElement).value || undefined))}
                 />
-                <datalist id="fbd-varnames">
+                <datalist id=${listId}>
                   ${(this.pou?.interface ?? [])
                     .filter((v) => v.name)
                     .map((v) => html`<option value=${v.name}>${v.type}</option>`)}
-                </datalist>`
+                </datalist>
+                role
+                <select
+                  class="fbd-in"
+                  .value=${b.role ?? 'in'}
+                  @change=${(e: Event) =>
+                    set((x) => (x.role = (e.target as HTMLSelectElement).value as Block['role']))}
+                >
+                  <option value="in">in</option>
+                  <option value="out">out</option>
+                  <option value="in_out">in_out</option>
+                </select>`
             : nothing
         }
         at
@@ -2717,11 +2879,31 @@ export class FbdCanvas extends LitElement {
               x.params = p;
             })}
         />
+        comment
+        <input
+          class="fbd-in wide"
+          .value=${b.comment}
+          placeholder="block note"
+          @change=${(e: Event) => set((x) => (x.comment = (e.target as HTMLInputElement).value))}
+        />
         <button class="chip-btn" title="delete this block" @click=${() => this.deleteSel()}>Delete</button>
       </div>
       ${b.kind === 'device' ? this.deviceEditor(b, set) : nothing}
       ${this.pinParamEditor(b, net, set)}
       ${b.kind === 'st' ? this.stBlockEditor(b, set) : nothing}
+      ${
+        ek
+          ? html`<div class="fbd-props">
+              <button
+                class="chip-btn"
+                title="open the ${ek} editor for this block"
+                @click=${() => this.emitBlockEdit(ek, b)}
+              >
+                Edit ${ek}…
+              </button>
+            </div>`
+          : nothing
+      }
     `;
   }
 
@@ -2835,7 +3017,8 @@ export class FbdCanvas extends LitElement {
     const pinCls = (pn: string, dir: 'in' | 'out') =>
       `${bad(pn) ? 'err' : warn(pn) ? 'warn' : ''}${dir === 'in' && neg.has(ins.indexOf(pn)) ? ' negated' : ''}`;
     return svg`
-      <g class="fbd-block ${sel ? 'sel' : ''} ${flagged || bad() ? 'diag' : ''}" transform="translate(${x} ${y})"
+      <g class="fbd-block ${sel ? 'sel' : ''} ${flagged || bad() ? 'diag' : ''}" data-block="${b.id}"
+         transform="translate(${x} ${y})"
          @pointerenter=${(e: Event) => this.onBlockDocEnter(e, b)}
          @pointerleave=${hideBlockDoc}
          @pointerdown=${(e: PointerEvent) => this.onBlockDown(e, b)}
@@ -2960,6 +3143,16 @@ export class FbdCanvas extends LitElement {
         })}
       </g>
     `;
+  }
+
+  private resizeHandleSvg(net: Network) {
+    if (this.selIds.size !== 1) return nothing;
+    const b = net.blocks.find((x) => x.id === [...this.selIds][0]);
+    if (!b) return nothing;
+    const { w, h } = this.blockSize(b);
+    return svg`<rect class="fbd-resize" x="${b.pos.x * GX + w - 7}"
+      y="${b.pos.y * GX + h - 7}" width="12" height="12" rx="2"
+      @pointerdown=${(e: PointerEvent) => this.onResizeDown(e, b)} />`;
   }
 
   private pendingSvg(net: Network) {

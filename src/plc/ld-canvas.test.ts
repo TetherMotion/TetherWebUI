@@ -34,6 +34,42 @@ function priv<T extends (...args: never[]) => unknown>(cv: LdCanvas, name: strin
   return (fn as (...a: never[]) => unknown).bind(cv) as T;
 }
 
+describe('ld-canvas block settings', () => {
+  it('double-click opens full settings for contacts, coils and boxes', async () => {
+    const pou = makeLdPou([
+      vblock(1, 'a', 0, 0, 'in'),
+      vblock(2, 'q', 100, 0, 'out'),
+      {
+        id: 3,
+        kind: 'fb',
+        type_ref: 'TON',
+        instance: 'i1',
+        pos: { x: 200, y: 0 },
+        params: {},
+        exec_order: 0,
+        negated: [],
+        comment: '',
+      },
+    ]);
+    const cv = mount(pou);
+    await cv.updateComplete;
+    const syms = [...cv.querySelectorAll<SVGGElement>('.ld-sym')];
+    expect(syms).toHaveLength(3);
+    for (const g of syms) {
+      g.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      await cv.updateComplete;
+      const dlg = cv.querySelector<HTMLElement>('.fbd-settingsbox');
+      expect(dlg).toBeTruthy();
+      expect(dlg!.textContent).toContain('comment');
+      if (g.textContent?.includes('TON')) expect(dlg!.textContent).toContain('inst');
+      dlg!.querySelector<HTMLButtonElement>('.fbd-settings-h .chip-btn')!.click();
+      await cv.updateComplete;
+      expect(cv.querySelector('.fbd-settingsbox')).toBeNull();
+    }
+    cv.remove();
+  });
+});
+
 describe('ld-canvas wire tool', () => {
   it('autoWireSeries chains contacts left→right and feeds coils', async () => {
     const pou = makeLdPou([

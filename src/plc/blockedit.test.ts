@@ -193,7 +193,7 @@ describe('tuneGroupAt / tunerCfgFromGroup / applyTunerToNet', () => {
 });
 
 describe('fbd-canvas block edit events', () => {
-  it('double-click on a tuner block emits edit-tune', async () => {
+  it('double-click on a tuner opens settings and Edit tune emits edit-tune', async () => {
     const p = pou();
     applyTunerToPou(p, RELAY);
     const cv = mount(p);
@@ -209,6 +209,13 @@ describe('fbd-canvas block edit events', () => {
     const idx = titles.findIndex((t) => t.includes('FB_AtcRelayTune'));
     expect(idx).toBeGreaterThanOrEqual(0);
     groups[idx]!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await cv.updateComplete;
+    expect(cv.querySelector('.fbd-settingsbox')).toBeTruthy();
+    const editTune = [...cv.querySelectorAll<HTMLButtonElement>('.fbd-settingsbox .chip-btn')].find(
+      (b) => b.textContent?.includes('Edit tune'),
+    )!;
+    expect(editTune).toBeTruthy();
+    editTune.click();
     expect(got?.blockId).toBe(tuner.id);
     expect(got?.netIndex).toBe(0);
   });

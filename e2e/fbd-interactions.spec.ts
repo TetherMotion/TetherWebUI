@@ -5,9 +5,11 @@ import {
   edKind,
   freshPlcProject,
   newPou,
+  openBlockLibrary,
   openFreshIde,
   openPlcIde,
   openPou,
+  paletteItem,
   pin,
   projectJson,
 } from './plc-helpers';
@@ -68,7 +70,7 @@ function outBlocks(page: Page): Locator {
 function exactBlock(page: Page, title: string): Locator {
   return page
     .locator('fbd-canvas .fbd-block')
-    .filter({ has: page.locator('.fbd-title', { hasText: new RegExp(`^${title}$`) }) });
+    .filter({ has: page.locator('.fbd-title', { hasText: new RegExp(`^${title}(?:\\s|\\(|$)`) }) });
 }
 
 async function addWiredEl2004(page: Page): Promise<void> {
@@ -306,6 +308,67 @@ test.describe('FBD interaction regressions', () => {
     expect(net.wires).toHaveLength(8);
     const ys = vars.map((b: any) => b.pos.y).sort((a: number, b: number) => a - b);
     for (let i = 1; i < ys.length; i++) expect(ys[i] - ys[i - 1]).toBeGreaterThanOrEqual(4);
+  });
+
+  test('dragging the corner handle resizes the selected block and persists it', async ({ page }) => {
+    await openFreshIde(page);
+    await newPou(page, 'program');
+    await edKind(page, 'FBD');
+    await page.waitForSelector('fbd-canvas svg');
+    await page.locator('fbd-canvas .fbd-palette button[title*="variable input"]').click();
+    await exactBlock(page, 'v0').locator('.fbd-rect').click();
+    const handle = page.locator('fbd-canvas .fbd-resize');
+    await expect(handle).toBeVisible();
+    const hb = await handle.boundingBox();
+    await page.mouse.move(hb!.x + hb!.width / 2, hb!.y + hb!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(hb!.x + hb!.width / 2 + 110, hb!.y + hb!.height / 2 + 70, { steps: 10 });
+    await page.mouse.up();
+
+    const net = firstNet(await projectJson(page));
+    const b = net.blocks[0];
+    expect(b.w).toBeGreaterThan(7 * 14);
+    expect(b.h).toBeGreaterThan(2 * 24);
+    const rect = await page.locator('fbd-canvas .fbd-block .fbd-rect').first().getAttribute('width');
+    expect(Number(rect)).toBe(b.w);
+  });
+
+  test('double-click and context menu open the full block settings dialog', async ({ page }) => {
+    await openFreshIde(page);
+    await newPou(page, 'program');
+    await edKind(page, 'FBD');
+    await page.waitForSelector('fbd-canvas svg');
+    await page.locator('fbd-canvas .fbd-palette button[title*="variable input"]').click();
+    await openBlockLibrary(page);
+    await paletteItem(page, 'TON').first().click();
+
+    const v0 = exactBlock(page, 'v0');
+    await v0.locator('.fbd-rect').dblclick();
+    const dlg = page.locator('fbd-canvas .fbd-settingsbox');
+    await expect(dlg).toBeVisible();
+    await expect(dlg).toContainText('comment');
+    await expect(dlg).toContainText('role');
+    await dlg.locator('.fbd-settings-h .chip-btn').click();
+    await expect(dlg).toHaveCount(0);
+
+    const ton = exactBlock(page, 'TON');
+    await ton.locator('.fbd-rect').click({ button: 'right' });
+    await page.locator('.ctx-item', { hasText: 'Edit settings…' }).click();
+    await expect(dlg).toBeVisible();
+    await expect(dlg).toContainText('inst');
+    await expect(dlg.locator('.fbd-pinparams')).toBeVisible();
+    await dlg.locator('.fbd-settings-h .chip-btn').click();
+  });
+
+  test('device block settings expose endpoint and channel table', async ({ page }) => {
+    await addWiredEl2004(page);
+    const dev = exactBlock(page, 'EL2004');
+    await dev.locator('.fbd-rect').dblclick();
+    const dlg = page.locator('fbd-canvas .fbd-settingsbox');
+    await expect(dlg).toBeVisible();
+    await expect(dlg.locator('.fbd-devedit')).toBeVisible();
+    await expect(dlg.locator('.fbd-devep input')).toHaveValue('el2004.c1');
+    await expect(dlg.locator('.fbd-devtbl tbody tr:has(td)')).toHaveCount(4);
   });
 
   test('saved project after autoconnect has unique ids', async ({ page }) => {

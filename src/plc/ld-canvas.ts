@@ -18,6 +18,7 @@ import { LitElement, html, nothing, TemplateResult } from 'lit';
 import { Block, Comment, Jump, Label, Network, Pou, ReturnMarker, VarRole, Wire, nextNodeId } from './model';
 import { probeKeys, resolveKey, varKeys } from './mon';
 import { BUILTIN_FB_NAMES, blockSig, builtinFbSig } from './sigs';
+import { showContextMenu } from '../ctxmenu';
 
 const GRID = 28;          // px per grid step
 const SYM_W = 84;         // contact/coil symbol width
@@ -93,6 +94,7 @@ export class LdCanvas extends LitElement {
     boxType: { state: true },
     selIds: { state: true },
     editingBlock: { state: true },
+    editBlockId: { state: true },
     selWire: { state: true },
     marquee: { state: true },
     pending: { state: true },
@@ -109,6 +111,8 @@ export class LdCanvas extends LitElement {
   declare selIds: Set<number>;
   /** inline name edit in progress — foreignObject input over the label. */
   declare editingBlock?: number;
+  /** block whose full settings dialog is open. */
+  declare editBlockId?: number;
   declare selWire?: number;
   declare marquee?: Marquee;
   declare pending?: PendingWire;
@@ -582,6 +586,39 @@ export class LdCanvas extends LitElement {
     this.requestUpdate();
   }
 
+  private openBlockEditor(b: Block): void {
+    this.selIds = new Set([b.id]);
+    this.selWire = undefined;
+    this.editBlockId = b.id;
+    this.requestUpdate();
+  }
+
+  private onBlockMenu(e: MouseEvent, b: Block): void {
+    e.preventDefault();
+    e.stopPropagation();
+    this.openBlockEditor(b);
+    showContextMenu(e.clientX, e.clientY, [
+      {
+        label: 'Edit settings…',
+        hint: 'dbl-click',
+        title: 'open the full ladder element editor',
+        action: () => this.openBlockEditor(b),
+      },
+      {
+        label: 'Rename…',
+        title: 'edit the variable or instance name inline',
+        action: () => this.renameBlock(b),
+      },
+      { sep: true },
+      {
+        label: 'Delete',
+        hint: 'Del',
+        danger: true,
+        action: () => this.deleteSel(),
+      },
+    ]);
+  }
+
   private commitRename(id: number, value: string): void {
     if (this.editingBlock !== id) return;
     this.editingBlock = undefined;
@@ -960,6 +997,7 @@ export class LdCanvas extends LitElement {
     } else if (e.key === 'Escape') {
       this.wireSrc = 0;
       this.pending = undefined;
+      this.editBlockId = undefined;
       this.selIds = new Set();
       this.selWire = undefined;
       this.marquee = undefined;
@@ -1001,6 +1039,105 @@ export class LdCanvas extends LitElement {
       if (w.probe) delete w.probe;
       else w.probe = true;
     });
+  }
+
+  private editDialog(): TemplateResult | typeof nothing {
+    const net = this.net;
+    const b = net?.blocks.find((x) => x.id === this.editBlockId);
+    if (!net || !b) return nothing;
+    const isBox = b.kind === 'fb' || b.kind === 'function';
+    const sig = isBox ? blockSig(b, this.pous ?? []) : { ins: [], outs: [] };
+    const set = (fn: (x: Block) => void) =>
+      this.mutate((n) => {
+        const x = n.blocks.find((y) => y.id === b.id);
+        if (x) fn(x);
+      });
+    const close = () => {
+      this.editBlockId = undefined;
+      this.requestUpdate();
+    };
+    return html`
+      <div
+        class="fbd-devdlg fbd-settingsdlg"
+        @pointerdown=${(e: Event) => e.stopPropagation()}
+        @click=${(e: Event) => {
+          if (e.target === e.currentTarget) close();
+        }}
+      >
+        <div class="fbd-devdlg-box fbd-settingsbox">
+          <div class="fbd-settings-h">
+            <b>Edit ${this.blockLabel(b)}</b>
+            <span class="plc-kind">b${b.id}</span>
+            <span class="plc-dim">${b.kind}</span>
+            <span class="spacer"></span>
+            <button class="chip-btn" title="close (Esc)" @click=${close}>✕</button>
+          </div>
+          <div class="fbd-settings-scroll">
+            <div class="fbd-props">
+              ${isBox
+                ? html`type
+                    <input class="fbd-in" list="ld-edittypes" .value=${b.type_ref}
+                      @change=${(e: Event) =>
+                        set((x) => (x.type_ref = (e.target as HTMLInputElement).value.trim().toUpperCase()))} />
+                    <datalist id="ld-edittypes">
+                      ${BUILTIN_FB_NAMES.map((t) => html`<option value=${t}></option>`)}
+                      ${(this.pous ?? [])
+                        .filter((p) => p.kind === 'function_block' || p.kind === 'function')
+                        .map((p) => html`<option value=${p.name}></option>`)}
+                    </datalist>`
+                : nothing}
+              ${b.kind === 'fb'
+                ? html`inst
+                    <input class="fbd-in" .value=${b.instance ?? ''}
+                      @change=${(e: Event) =>
+                        set((x) => (x.instance = (e.target as HTMLInputElement).value.trim() || undefined))} />`
+                : nothing}
+              ${b.kind === 'variable'
+                ? html`name
+                    <input class="fbd-in" .value=${b.name ?? ''}
+                      @change=${(e: Event) => {
+                        const name = (e.target as HTMLInputElement).value.trim() || undefined;
+                        set((x) => (x.name = name));
+                        this.declareVar(name);
+                      }} />
+                    at
+                    <input class="fbd-in" .value=${b.at ?? ''} placeholder="%IX0.0"
+                      @change=${(e: Event) =>
+                        set((x) => (x.at = (e.target as HTMLInputElement).value || undefined))} />
+                    ${this.isContact(b)
+                      ? html`<label
+                          >NC
+                          <input type="checkbox" .checked=${b.negated.length > 0}
+                            @change=${(e: Event) =>
+                              set((x) => (x.negated = (e.target as HTMLInputElement).checked ? [0] : []))}
+                        /></label>`
+                      : nothing}`
+                : nothing}
+              ${isBox
+                ? sig.ins.slice(1).map(
+                    (pin) => html`${pin}
+                      <input class="fbd-in" .value=${b.params[pin] ?? ''}
+                        placeholder="literal"
+                        @change=${(e: Event) =>
+                          set((x) => {
+                            const v = (e.target as HTMLInputElement).value.trim();
+                            if (v) x.params[pin] = v;
+                            else delete x.params[pin];
+                          })} />`,
+                  )
+                : nothing}
+              comment
+              <input class="fbd-in wide" .value=${b.comment}
+                @change=${(e: Event) => set((x) => (x.comment = (e.target as HTMLInputElement).value))} />
+              <button class="chip-btn" title="delete this element" @click=${() => this.deleteSel()}>
+                Delete
+              </button>
+            </div>
+          </div>
+          <div class="fbd-devdlg-btns"><button class="chip-btn primary" @click=${close}>Close</button></div>
+        </div>
+      </div>
+    `;
   }
 
   /** selected-box strip: type, instance and param editors. Power-flow
@@ -1056,6 +1193,7 @@ export class LdCanvas extends LitElement {
     const vw = VB_W / vb.s;
     const vh = VB_H / vb.s;
     return html`
+      <div class="ld-canvas">
       <div class="ld-toolbar">
         ${(['select', 'no', 'nc', 'coil', 'box', 'wire'] as Tool[]).map(
           (t) => html`<button
@@ -1125,6 +1263,8 @@ export class LdCanvas extends LitElement {
         ${this.pending ? this.pendingSvg() : nothing}
         ${this.marquee ? this.marqueeSvg() : nothing}
       </svg>
+      ${this.editBlockId !== undefined ? this.editDialog() : nothing}
+      </div>
     `;
   }
 
@@ -1163,7 +1303,8 @@ export class LdCanvas extends LitElement {
       return html`<g class="ld-sym ${sel ? 'sel' : ''}"
           @pointerdown=${(e: PointerEvent) => this.onBlockDown(e, b)}
           @click=${(e: MouseEvent) => this.onBlockClick(e, b)}
-          @dblclick=${() => this.renameBlock(b)}>
+          @dblclick=${() => this.openBlockEditor(b)}
+          @contextmenu=${(e: MouseEvent) => this.onBlockMenu(e, b)}>
         <line x1=${x} y1=${cy} x2=${x + 14} y2=${cy} stroke=${stroke} />
         <line x1=${x + SYM_W - 14} y1=${cy} x2=${x + SYM_W} y2=${cy} stroke=${stroke} />
         <line x1=${x + 14} y1=${cy - 12} x2=${x + SYM_W - 14} y2=${cy - 12} stroke=${stroke} />
@@ -1182,7 +1323,8 @@ export class LdCanvas extends LitElement {
       return html`<g class="ld-sym ${sel ? 'sel' : ''}"
           @pointerdown=${(e: PointerEvent) => this.onBlockDown(e, b)}
           @click=${(e: MouseEvent) => this.onBlockClick(e, b)}
-          @dblclick=${() => this.renameBlock(b)}>
+          @dblclick=${() => this.openBlockEditor(b)}
+          @contextmenu=${(e: MouseEvent) => this.onBlockMenu(e, b)}>
         <line x1=${x} y1=${cy} x2=${x + 20} y2=${cy} stroke=${stroke} />
         <circle cx=${cx} cy=${cy} r=${SYM_H / 2 - 8} fill="none" stroke=${stroke} />
         <line x1=${x + SYM_W - 20} y1=${cy} x2=${x + SYM_W} y2=${cy} stroke=${stroke} />
@@ -1200,7 +1342,8 @@ export class LdCanvas extends LitElement {
     return html`<g class="ld-sym ${sel ? 'sel' : ''}"
         @pointerdown=${(e: PointerEvent) => this.onBlockDown(e, b)}
         @click=${(e: MouseEvent) => this.onBlockClick(e, b)}
-        @dblclick=${() => this.renameBlock(b)}>
+        @dblclick=${() => this.openBlockEditor(b)}
+        @contextmenu=${(e: MouseEvent) => this.onBlockMenu(e, b)}>
       <rect x=${x} y=${y} width=${SYM_W} height=${SYM_H} fill="none"
         stroke=${stroke} rx="3" />
       ${this.editingBlock === b.id

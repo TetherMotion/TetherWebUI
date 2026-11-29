@@ -3,6 +3,7 @@ import './fbd-canvas';
 import type { FbdCanvas } from './fbd-canvas';
 import { Pou } from './model';
 import { deviceChannelPins, type DiscoveredDeviceSpec } from './deploymap';
+import { hideContextMenu } from '../ctxmenu';
 
 function makePou(): Pou {
   return {
@@ -394,6 +395,28 @@ describe('fbd-canvas', () => {
     cv.remove();
   });
 
+  it('resizes the selected block with the corner handle', async () => {
+    const { cv, pou } = mount();
+    await cv.updateComplete;
+    cv.selIds = new Set([1]);
+    cv.requestUpdate();
+    await cv.updateComplete;
+    const handle = cv.querySelector<SVGRectElement>('.fbd-resize')!;
+    expect(handle).toBeTruthy();
+    handle.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 0, clientY: 0 }));
+    const svg = cv.querySelector('svg')!;
+    svg.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 112, clientY: 70 }));
+    svg.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 112, clientY: 70 }));
+    await cv.updateComplete;
+    const b = pou.networks[0]!.blocks[0]!;
+    expect(b.w).toBeGreaterThan(7 * 14);
+    expect(b.h).toBeGreaterThan(2 * 24);
+    expect(cv.querySelector<SVGRectElement>('.fbd-block .fbd-rect')!.getAttribute('width')).toBe(
+      String(b.w),
+    );
+    cv.remove();
+  });
+
   it('ctrl-c/ctrl-v pastes a remapped copy incl. internal wires', async () => {
     const { cv, pou } = mount();
     await cv.updateComplete;
@@ -505,6 +528,108 @@ describe('fbd-canvas', () => {
     const blk = [...cv.querySelectorAll('.fbd-block')][2]!;
     expect(blk.querySelectorAll('.fbd-pin.in').length).toBe(2);
     expect(blk.querySelectorAll('.fbd-pin.out').length).toBe(2);
+    cv.remove();
+  });
+
+  it('double-click opens full settings for every block kind', async () => {
+    const { cv, pou } = mount();
+    await cv.updateComplete;
+    const net = pou.networks[0]!;
+    net.blocks.push(
+      {
+        id: 30,
+        kind: 'st',
+        type_ref: 'ST',
+        pos: { x: 20, y: 8 },
+        params: { CODE: 'Q := A;' },
+        exec_order: 0,
+        negated: [],
+        comment: '',
+        pins: [
+          { name: 'A', kind: 'var_input', type: 'REAL' },
+          { name: 'Q', kind: 'var_output', type: 'REAL' },
+        ],
+      },
+      {
+        id: 31,
+        kind: 'device',
+        type_ref: 'EL2004',
+        pos: { x: 40, y: 2 },
+        params: {},
+        exec_order: 0,
+        negated: [],
+        comment: '',
+        endpoint: 'el2004.c1',
+        pins: [{ name: 'DO0', kind: 'var_input', type: 'BOOL' }],
+      },
+      {
+        id: 32,
+        kind: 'fb',
+        type_ref: 'TON',
+        instance: 'i1',
+        pos: { x: 20, y: 14 },
+        params: {},
+        exec_order: 0,
+        negated: [],
+        comment: '',
+      },
+      {
+        id: 33,
+        kind: 'function',
+        type_ref: 'F_HaRealStr',
+        pos: { x: 20, y: 20 },
+        params: {},
+        exec_order: 0,
+        negated: [],
+        comment: '',
+      },
+      {
+        id: 34,
+        kind: 'jump_target',
+        type_ref: '',
+        pos: { x: 20, y: 26 },
+        params: {},
+        exec_order: 0,
+        negated: [],
+        comment: '',
+      },
+    );
+    cv.requestUpdate();
+    await cv.updateComplete;
+
+    const groups = [...cv.querySelectorAll<SVGGElement>('.fbd-block')];
+    expect(groups).toHaveLength(7);
+    for (const g of groups) {
+      g.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      await cv.updateComplete;
+      const dlg = cv.querySelector<HTMLElement>('.fbd-settingsbox');
+      expect(dlg).toBeTruthy();
+      expect(dlg!.textContent).toContain('comment');
+      if (g.textContent?.includes('EL2004')) expect(dlg!.querySelector('.fbd-devedit')).toBeTruthy();
+      if (g.textContent?.includes('ST')) expect(dlg!.querySelector('.fbd-stcode')).toBeTruthy();
+      if (g.textContent?.includes('TON')) expect(dlg!.textContent).toContain('inst');
+      dlg!.querySelector<HTMLButtonElement>('.fbd-settings-h .chip-btn')!.click();
+      await cv.updateComplete;
+      expect(cv.querySelector('.fbd-settingsbox')).toBeNull();
+    }
+    cv.remove();
+  });
+
+  it('block context menu exposes Edit settings', async () => {
+    const { cv } = mount();
+    await cv.updateComplete;
+    const g = cv.querySelector<SVGGElement>('.fbd-block')!;
+    g.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }),
+    );
+    const item = [...document.querySelectorAll<HTMLButtonElement>('.ctx-item')].find((b) =>
+      b.textContent?.includes('Edit settings'),
+    )!;
+    expect(item).toBeTruthy();
+    item.click();
+    await cv.updateComplete;
+    expect(cv.querySelector('.fbd-settingsbox')).toBeTruthy();
+    hideContextMenu();
     cv.remove();
   });
 

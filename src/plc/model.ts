@@ -97,6 +97,9 @@ export interface Block {
    * empty/absent = file-transport channel.
    */
   endpoint?: string;
+  /** optional manual block size in canvas px (FBD/LD resize handle). */
+  w?: number;
+  h?: number;
 }
 
 export interface IfaceVar {

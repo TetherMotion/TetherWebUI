@@ -1608,6 +1608,23 @@ tile-frame {
   justify-content: flex-end;
 }
 
+.fbd-settingsbox {
+  width: min(720px, 92vw);
+  max-height: 82vh;
+}
+
+.fbd-settings-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fbd-settings-scroll {
+  min-height: 0;
+  overflow: auto;
+  padding-right: 4px;
+}
+
 .fbd-devtbl {
   border-collapse: collapse;
   font-size: 11px;
@@ -2830,6 +2847,14 @@ tile-frame {
 }
 .fbd-wire-end:hover {
   fill: var(--mint, #7fd);
+}
+
+.fbd-resize {
+  fill: var(--mint, #7fd);
+  stroke: var(--bg, #111);
+  stroke-width: 1;
+  cursor: nwse-resize;
+  opacity: 0.85;
 }
 
 /* selected annotation nodes */
