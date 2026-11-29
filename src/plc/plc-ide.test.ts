@@ -942,6 +942,103 @@ describe('plc-ide devices panel (fbd workbench)', () => {
     }
     el.remove();
   });
+
+  it('refuses a second autoconnect of an already-claimed bus endpoint', async () => {
+    seedWithNet();
+    const el = await openDevices();
+    (el as unknown as { busData: unknown }).busData = { simdir: '/tmp/x', topology: topo };
+    el.requestUpdate();
+    await el.updateComplete;
+
+    const row = [...el.querySelectorAll<HTMLElement>('.plc-busterm')].find((r) =>
+      r.textContent?.includes('EL2008'),
+    )!;
+    const wire = [...row.querySelectorAll<HTMLButtonElement>('.chip-btn')].find((b) =>
+      b.textContent?.includes('wire'),
+    )!;
+    /* two clicks before the panel re-renders — the guard must catch the
+       second one even though the first block is not visible yet */
+    wire.click();
+    wire.click();
+    await el.updateComplete;
+
+    const p = JSON.parse(localStorage.getItem(KEY)!).fbd.pous.find(
+      (x: { name: string }) => x.name === 'main',
+    );
+    const net = p.networks[0];
+    expect(net.blocks.filter((b: { kind: string }) => b.kind === 'device')).toHaveLength(1);
+    expect(p.interface).toHaveLength(8);
+    expect(p.interface.some((v: { name: string }) => /_\d+$/.test(v.name))).toBe(false);
+    el.remove();
+  });
+
+  it('recognizes an unqualified catalog endpoint as the named-bus terminal', async () => {
+    const seeded = seedWithNet();
+    seeded.fbd.pous[0]!.networks[0]!.blocks.push({
+      id: 1,
+      kind: 'device',
+      type_ref: 'EL2008',
+      pos: { x: 20, y: 2 },
+      params: {},
+      exec_order: 0,
+      negated: [],
+      comment: '',
+      endpoint: 'el2008.c1',
+      pins: Array.from({ length: 8 }, (_, i) => ({
+        name: `DO${i}`,
+        kind: 'var_input',
+        type: 'BOOL',
+        at: `%QX0.${i}`,
+      })),
+    } as never);
+    localStorage.setItem(KEY, JSON.stringify(seeded));
+
+    const el = await openDevices();
+    (el as unknown as { busData: unknown }).busData = {
+      simdir: '/tmp/x',
+      topology: null,
+      buses: [{ name: 'fast', topology: topo }],
+    };
+    el.requestUpdate();
+    await el.updateComplete;
+
+    const row = [...el.querySelectorAll<HTMLElement>('.plc-busterm')].find((r) =>
+      r.textContent?.includes('EL2008'),
+    )!;
+    expect(row.textContent).toContain('mapped ✓');
+    const labels = [...row.querySelectorAll<HTMLButtonElement>('.chip-btn')].map((b) =>
+      b.textContent?.trim(),
+    );
+    expect(labels).not.toContain('+ device');
+    expect(labels.some((t) => t?.includes('wire'))).toBe(false);
+    el.remove();
+  });
+
+  it('uses the live bus endpoint when the catalog adds a terminal', async () => {
+    seedWithNet();
+    const el = await openDevices();
+    (el as unknown as { busData: unknown }).busData = {
+      simdir: '/tmp/x',
+      topology: null,
+      buses: [{ name: 'fast', topology: topo }],
+    };
+    el.requestUpdate();
+    await el.updateComplete;
+
+    const add = [...el.querySelectorAll<HTMLButtonElement>('.plc-dev-term .chip-btn')].find(
+      (b) => b.textContent?.trim() === '+ EL2008',
+    )!;
+    add.click();
+    await el.updateComplete;
+
+    const net = JSON.parse(localStorage.getItem(KEY)!).fbd.pous.find(
+      (x: { name: string }) => x.name === 'main',
+    ).networks[0];
+    const dev = net.blocks.find((b: { kind: string }) => b.kind === 'device');
+    expect(dev.endpoint).toBe('fast/el2008.c1');
+    expect(dev.pins).toHaveLength(8);
+    el.remove();
+  });
 });
 
 describe('plc-ide Home Assistant panel', () => {

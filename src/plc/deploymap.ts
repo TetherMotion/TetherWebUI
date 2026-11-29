@@ -742,6 +742,13 @@ export function projectEndpointKeys(fbd: FbdProject): Set<string> {
   return s;
 }
 
+/** Endpoint key without its `<bus>/` qualifier (`fast/el2004.c1` →
+    `el2004.c1`); unqualified endpoints are returned unchanged. */
+export function endpointKey(endpoint: string): string {
+  const i = endpoint.indexOf('/');
+  return i >= 0 ? endpoint.slice(i + 1) : endpoint;
+}
+
 /** IEC type for a CiA 301 data-type code.  Returns undefined for
     string/domain/bitfield types that cannot be represented as one IEC
     scalar located variable. */
