@@ -12,6 +12,7 @@ import {
   parseAt,
   parseBusCatalog,
   parseBusTopology,
+  parseDeployMap,
   projectEndpointKeys,
   projectIoBindingsEx,
   serializeDeployMap,
@@ -272,7 +273,6 @@ describe('serializeDeployMap roundtrip', () => {
       ]),
     ]);
     const r = await generateDeployMap({ fbd: p });
-    const { parseDeployMap } = await import('./plc-ide');
     const back = parseDeployMap(r.text);
     expect(back.channels).toHaveLength(r.map.channels.length);
     expect(back.bindings).toHaveLength(r.map.bindings.length);

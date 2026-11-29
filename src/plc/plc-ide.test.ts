@@ -88,7 +88,7 @@ describe('plc-ide tasks pane', () => {
 
 describe('parseDeployMap', () => {
   it('parses bridge-format channels, binds, safety and hash', async () => {
-    const { parseDeployMap, deployMapOverlaps } = await import('./plc-ide');
+    const { parseDeployMap, deployMapOverlaps } = await import('./deploymap');
     const text = [
       '# deploy map',
       'image in=64 out=64',
@@ -114,7 +114,7 @@ describe('parseDeployMap', () => {
   });
 
   it('flags overlapping image ranges in the same direction only', async () => {
-    const { parseDeployMap, deployMapOverlaps } = await import('./plc-ide');
+    const { parseDeployMap, deployMapOverlaps } = await import('./deploymap');
     const m = parseDeployMap(
       [
         'in off=0 size=4 key=a',
@@ -131,7 +131,7 @@ describe('parseDeployMap', () => {
   });
 
   it('returns an empty map for missing section bytes', async () => {
-    const { parseDeployMap } = await import('./plc-ide');
+    const { parseDeployMap } = await import('./deploymap');
     const m = parseDeployMap('');
     expect(m.channels).toHaveLength(0);
     expect(m.bindings).toHaveLength(0);
@@ -141,7 +141,7 @@ describe('parseDeployMap', () => {
 
 describe('projectIoBindings', () => {
   it('collects at bindings from globals, interfaces, vars and device pins', async () => {
-    const { projectIoBindings } = await import('./plc-ide');
+    const { projectIoBindings } = await import('./deploymap');
     const { emptyProject } = await import('./model');
     const fbd = emptyProject('x');
     fbd.global_vars.push({ name: 'g_in', kind: 'var_global', type: 'BOOL', at: '%IX0.0' });

@@ -59,14 +59,22 @@ import {
   parseAt,
   parseBusCatalog,
   parseBusTopology,
+  parseDeployMap,
+  deployMapOverlaps,
+  rangesOverlap,
+  projectIoBindings,
   projectIoBindingsEx,
   stIoBindings,
   typeSize,
   validateDeployMapText,
   TERMINALS,
   type BusSlave,
+  type DeployMap,
+  type DeployMapBinding,
+  type DeployMapChannel,
   type DiscoveredDeviceSpec,
   type MapViolation,
+  type ProjectBinding,
   type TerminalSpec,
 } from './deploymap';
 import type { StEditor, StNavEvent } from './st-editor';
@@ -455,143 +463,6 @@ function evalWatchExpr(
   }
   const r = parseExpr();
   return pos === tokens.length ? r : undefined;
-}
-
-// ---- deploy map (bridge format, DEPLOY_MAP section 0x0031) ------------
-
-export interface DeployMapChannel {
-  dir: 'in' | 'out';
-  off: number;
-  size: number;
-  key: string;
-  pdo?: string;
-  type?: string;
-  safe?: string;
-}
-
-export interface DeployMapBinding {
-  at: string;
-  key: string;
-}
-
-export interface DeployMap {
-  inSize?: number;
-  outSize?: number;
-  hash?: string;
-  channels: DeployMapChannel[];
-  bindings: DeployMapBinding[];
-  safety: string[];
-}
-
-/** Parse the bridge-format deploy map text (`image`/`in`/`out`/`bind`/
-    `safety`/`hash` lines, `#` comments). Unknown lines are skipped —
-    the runtime's parser is authoritative; this view is best-effort. */
-export function parseDeployMap(text: string): DeployMap {
-  const m: DeployMap = { channels: [], bindings: [], safety: [] };
-  for (const raw of text.split('\n')) {
-    const line = raw.replace(/#.*$/, '').trim();
-    if (!line) continue;
-    const t = line.split(/\s+/);
-    const kv = (p: string) => {
-      const tok = t.find((x) => x.startsWith(p));
-      return tok ? tok.slice(p.length) : undefined;
-    };
-    if (t[0] === 'image') {
-      const iv = kv('in=');
-      const ov = kv('out=');
-      /* `image in=64 out=64` — tokens are "in=64" style */
-      for (let i = 1; i + 1 < t.length; i += 2) {
-        if (t[i] === 'in') m.inSize = parseInt(t[i + 1]!, 0) || undefined;
-        if (t[i] === 'out') m.outSize = parseInt(t[i + 1]!, 0) || undefined;
-      }
-      if (iv !== undefined) m.inSize = parseInt(iv, 0) || m.inSize;
-      if (ov !== undefined) m.outSize = parseInt(ov, 0) || m.outSize;
-      continue;
-    }
-    if (t[0] === 'hash') {
-      m.hash = t[1];
-      continue;
-    }
-    if (t[0] === 'safety') {
-      if (t[1]) m.safety.push(t[1]);
-      continue;
-    }
-    if (t[0] === 'bind') {
-      if (t.length >= 3) {
-        let at = t[1]!;
-        if (at.startsWith('"') && at.endsWith('"')) at = at.slice(1, -1);
-        m.bindings.push({ at, key: t[2]! });
-      }
-      continue;
-    }
-    if (t[0] === 'in' || t[0] === 'out') {
-      const dir = t[0] as 'in' | 'out';
-      const pdo = kv('pdo=');
-      /* runtime derives the channel key for bus endpoints:
-         pdo=<ep> → key=<ep>.tx (in) / <ep>.rx (out) */
-      const key = kv('key=') ?? (pdo !== undefined ? `${pdo}.${dir === 'in' ? 'tx' : 'rx'}` : '');
-      const c: DeployMapChannel = {
-        dir,
-        off: parseInt(kv('off=') ?? '0', 0) || 0,
-        size: parseInt(kv('size=') ?? '0', 0) || 0,
-        key,
-      };
-      if (pdo !== undefined) c.pdo = pdo;
-      const ty = kv('type=');
-      if (ty !== undefined) c.type = ty;
-      const safe = kv('safe=');
-      if (safe !== undefined) c.safe = safe;
-      if (c.key) m.channels.push(c);
-    }
-  }
-  return m;
-}
-
-export interface ProjectBinding {
-  /** dotted name: global, POU.var, or POU.block.channel. */
-  name: string;
-  at: string;
-  type?: string;
-}
-
-/** Every `at` binding declared in the project — globals, POU
-    interface vars, variable blocks and device channels. This is the
-    compile-time view (what tplcc writes to the IO_MAP section);
-    the deploy map above is the runtime channel view. */
-export function projectIoBindings(fbd: FbdProject): ProjectBinding[] {
-  const out: ProjectBinding[] = [];
-  const push = (name: string, at?: string, type?: string) => {
-    if (at) out.push({ name, at, type });
-  };
-  for (const g of fbd.global_vars) push(`⚙ ${g.name}`, g.at, g.type);
-  for (const pou of fbd.pous) {
-    for (const v of pou.interface) push(`${pou.name}.${v.name}`, v.at, v.type);
-    for (const net of pou.networks) {
-      for (const b of net.blocks) {
-        if (b.kind === 'variable') push(`${pou.name}.${b.name ?? `#${b.id}`}`, b.at);
-        else if (b.kind === 'device')
-          for (const p of b.pins ?? []) push(`${pou.name}.${b.type_ref}.${p.name}`, p.at, p.type);
-      }
-    }
-  }
-  return out.sort((a, b) => a.at.localeCompare(b.at) || a.name.localeCompare(b.name));
-}
-
-function rangesOverlap(a: DeployMapChannel, b: DeployMapChannel): boolean {
-  return a.dir === b.dir && a.off < b.off + b.size && b.off < a.off + a.size;
-}
-
-/** Indices of channels whose image range overlaps another channel in
-    the same direction — two writers fighting over the same bytes. */
-export function deployMapOverlaps(chans: DeployMapChannel[]): number[] {
-  const bad = new Set<number>();
-  for (let i = 0; i < chans.length; i++)
-    for (let j = i + 1; j < chans.length; j++)
-      if (rangesOverlap(chans[i]!, chans[j]!)) {
-        bad.add(i);
-        bad.add(j);
-      }
-  return [...bad];
 }
 
 export class TetherPlcIde extends LitElement {
