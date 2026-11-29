@@ -1531,6 +1531,7 @@ export class FbdCanvas extends LitElement {
             : nothing}
           ${net.wires.map((w) => this.wireSvg(w, net))}
           ${net.blocks.map((b) => this.blockSvg(b, net))}
+          ${this.wireHandlesSvg(net)}
           ${this.pending ? this.pendingSvg(net) : nothing}
           ${this.pendingRec ? this.pendingRecSvg(net) : nothing}
           ${this.marquee ? this.marqueeSvg() : nothing}
@@ -2872,24 +2873,29 @@ export class FbdCanvas extends LitElement {
               points="${pts}"></polyline><polyline class="fbd-line" fill="none"
               points="${pts}"></polyline>`;
         })}
-        ${
-          /* reconnect handles — drag an end dot onto another pin to
-             re-source / re-destination this wire */
-          sel
-            ? svg`
-                <circle class="fbd-wire-end" cx="${from.x}" cy="${from.y}" r="5"
-                  @pointerdown=${(e: PointerEvent) => this.onWireEndDown(e, w, 'src', -1)} />
-                ${w.dsts.map((d, di) => {
-                  const db = net.blocks.find((b) => b.id === d.block);
-                  if (!db) return nothing;
-                  const di2 = inIndex(db, d.port, this.pous);
-                  const to = this.inPinPos(db, Math.max(0, di2));
-                  return svg`<circle class="fbd-wire-end" cx="${to.x}" cy="${to.y}" r="5"
-                    @pointerdown=${(e: PointerEvent) => this.onWireEndDown(e, w, 'dst', di)} />`;
-                })}
-              `
-            : nothing
-        }
+      </g>
+    `;
+  }
+
+  private wireHandlesSvg(net: Network) {
+    const w = net.wires.find((x) => x.id === this.selWire);
+    if (!w) return nothing;
+    const sb = net.blocks.find((b) => b.id === w.src.block);
+    if (!sb) return nothing;
+    const si = outIndex(sb, w.src.port, this.pous);
+    const from = this.outPinPos(sb, Math.max(0, si));
+    return svg`
+      <g class="fbd-wire-ends">
+        <circle class="fbd-wire-end" cx="${from.x}" cy="${from.y}" r="5"
+          @pointerdown=${(e: PointerEvent) => this.onWireEndDown(e, w, 'src', -1)} />
+        ${w.dsts.map((d, di) => {
+          const db = net.blocks.find((b) => b.id === d.block);
+          if (!db) return nothing;
+          const di2 = inIndex(db, d.port, this.pous);
+          const to = this.inPinPos(db, Math.max(0, di2));
+          return svg`<circle class="fbd-wire-end" cx="${to.x}" cy="${to.y}" r="5"
+            @pointerdown=${(e: PointerEvent) => this.onWireEndDown(e, w, 'dst', di)} />`;
+        })}
       </g>
     `;
   }
