@@ -5,6 +5,7 @@ import {
   channelSummary,
   deviceStDecls,
   endpointCollisions,
+  endpointKey,
   generateDeployMap,
   mkDiscoveredDevice,
   mkTerminalDevice,
@@ -395,6 +396,14 @@ describe('projectEndpointKeys', () => {
     ]);
     const keys = projectEndpointKeys(p);
     expect(keys).toEqual(new Set(['el2008.c1', 'el1014.c1']));
+  });
+});
+
+describe('endpointKey', () => {
+  it('strips the bus qualifier and leaves root-bus keys alone', () => {
+    expect(endpointKey('fast/el2008.c1')).toBe('el2008.c1');
+    expect(endpointKey('el2008.c1')).toBe('el2008.c1');
+    expect(endpointKey('')).toBe('');
   });
 });
 

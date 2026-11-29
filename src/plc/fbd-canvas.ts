@@ -41,8 +41,8 @@ import {
   TERMINALS,
   typeSize,
   type DiscoveredDeviceSpec,
+  type ProjectBinding,
 } from './deploymap';
-import type { ProjectBinding } from './plc-ide';
 import { showContextMenu, type CtxItem } from '../ctxmenu';
 import { profileGroupAt } from './curve';
 import { TUNER_FB_TYPES, tuneGroupAt } from './tune';

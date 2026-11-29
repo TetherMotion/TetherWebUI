@@ -51,6 +51,7 @@ import {
   busSegments,
   channelSummary,
   endpointCollisions,
+  endpointKey,
   generateDeployMap,
   mkDiscoveredDevice,
   mkDiscoveredDeviceEx,
@@ -5734,8 +5735,7 @@ export class TetherPlcIde extends LitElement {
   private staleEndpointBlock(): TemplateResult | typeof nothing {
     const claimed = this.deviceEndpointMap();
     if (!claimed.size) return nothing;
-    const onBus = this.allBusEndpointKeys();
-    const stale = [...claimed.entries()].filter(([k]) => !onBus.has(k));
+    const stale = [...claimed.entries()].filter(([k]) => !this.endpointOnBus(k));
     if (!stale.length) return nothing;
     return html`<h4 class="plc-warn">${stale.length} project endpoint(s) not on any bus</h4>
       ${stale.map(
@@ -5766,6 +5766,15 @@ export class TetherPlcIde extends LitElement {
     for (const b of this.busData?.buses ?? [])
       if (b.name !== 'default') add(b.topology, b.name);
     return s;
+  }
+
+  /** true when a project endpoint names a key present on some bus.
+      Unqualified claims also match a named bus's key — the same
+      catalog-add-before-naming case `endpointClaim` recognizes. */
+  private endpointOnBus(ep: string): boolean {
+    const keys = this.allBusEndpointKeys();
+    if (keys.has(ep)) return true;
+    return !ep.includes('/') && [...keys].some((k) => k.endsWith(`/${ep}`));
   }
 
   /** Bus topology entries for tree rendering — the default bus first
@@ -6036,6 +6045,22 @@ export class TetherPlcIde extends LitElement {
     return m;
   }
 
+  /** The device block claiming `ep`, if any. Exact matches win; a
+      bus-qualified endpoint also claims an unqualified block with the
+      same key when the root bus does not own that key — that is a
+      terminal added from the offline catalog/palette before the bus
+      was named, not a second physical terminal. A block qualified with
+      a *different* bus is deliberately not a match. */
+  private endpointClaim(ep: string): { pouId: string; pouName: string; net: number } | undefined {
+    const map = this.deviceEndpointMap();
+    const exact = map.get(ep);
+    if (exact) return exact;
+    if (!ep.includes('/')) return undefined;
+    const key = endpointKey(ep);
+    if (this.allBusEndpointKeys().has(key)) return undefined;
+    return map.get(key);
+  }
+
   /** .topology → segmented bus tree for ONE bus: EK1100 groups =
       physical locations, terminals show channels/endpoint/coverage
       and add themselves as device blocks in one click. @p prefix is
@@ -6050,10 +6075,9 @@ export class TetherPlcIde extends LitElement {
 
     const qual = (k: string) => (prefix && k ? `${prefix}/${k}` : k);
     const segs = busSegments(slaves);
-    const claimed = this.deviceEndpointMap();
     const unmapped = segs
       .flatMap((g) => g.terminals)
-      .filter((t) => t.key && !claimed.has(qual(t.key)) && t.supported !== false);
+      .filter((t) => t.key && !this.endpointClaim(qual(t.key)) && t.supported !== false);
 
     return html`
       <h4>
@@ -6079,7 +6103,7 @@ export class TetherPlcIde extends LitElement {
                 : html`◇ no coupler — chain head`}
             </h5>
             ${seg.terminals.length
-              ? seg.terminals.map((t) => this.busTermRow(t, claimed, undefined, prefix))
+              ? seg.terminals.map((t) => this.busTermRow(t, undefined, prefix))
               : html`<div class="plc-dim plc-busterm">no terminals</div>`}
           </div>
         `,
@@ -6100,7 +6124,6 @@ export class TetherPlcIde extends LitElement {
     const pou =
       this.project.fbd.pous.find((p) => p.id === this.devTargetPou) ??
       this.busDeviceTarget();
-    const claimed = this.deviceEndpointMap();
     const entities = this.catGroups.filter((g) =>
       g.items.some((i) => i.lib && TetherPlcIde.ENTITY_LIBS.test(i.lib)),
     );
@@ -6141,7 +6164,7 @@ export class TetherPlcIde extends LitElement {
           const qual = (k: string) => (be.prefix && k ? `${be.prefix}/${k}` : k);
           const unmapped = segs
             .flatMap((g) => g.terminals)
-            .filter((t) => t.key && !claimed.has(qual(t.key)) && t.supported !== false);
+            .filter((t) => t.key && !this.endpointClaim(qual(t.key)) && t.supported !== false);
           return html`<div class="plc-dev-sec">
             <h5 class="plc-busseg-h">
               EtherCAT bus ${be.name}
@@ -6155,7 +6178,7 @@ export class TetherPlcIde extends LitElement {
                 ${seg.coupler
                   ? html`<div class="plc-dim plc-dev-seg">◆ ${seg.coupler.part || 'EK1100'} — segment ${seg.idx}</div>`
                   : nothing}
-                ${seg.terminals.map((t) => this.busTermRow(t, claimed, pou, be.prefix))}
+                ${seg.terminals.map((t) => this.busTermRow(t, pou, be.prefix))}
               `,
             )}
           </div>`;
@@ -6211,15 +6234,10 @@ export class TetherPlcIde extends LitElement {
     `;
   }
 
-  private busTermRow(
-    s: BusSlave,
-    claimed: ReturnType<typeof this.deviceEndpointMap>,
-    pou?: Pou,
-    prefix = '',
-  ): TemplateResult {
+  private busTermRow(s: BusSlave, pou?: Pou, prefix = ''): TemplateResult {
     const qual = (k: string) => (prefix && k ? `${prefix}/${k}` : k);
     const ep = s.key ? qual(s.key) : '';
-    const ref = ep ? claimed.get(ep) : undefined;
+    const ref = ep ? this.endpointClaim(ep) : undefined;
     const uns = s.supported === false;
     const hex = (v?: number) => (v !== undefined ? `0x${v.toString(16).toUpperCase().padStart(8, '0')}` : '?');
     return html`
@@ -6335,6 +6353,16 @@ export class TetherPlcIde extends LitElement {
       this.flash('add a POU first — discovered terminals become device blocks');
       return false;
     }
+    /* One physical terminal = one device block. Without this guard a
+       second ⚡ wire / + add click appends a duplicate block and a
+       fresh set of `_2`, `_3`, … autoconnect variables. */
+    if (spec.endpoint) {
+      const ref = this.endpointClaim(spec.endpoint);
+      if (ref) {
+        this.flash(`${spec.endpoint} already mapped in ${ref.pouName} — open it instead`);
+        return false;
+      }
+    }
     const ni = this.deviceTargetNet(p);
     const net = p.networks[ni]!;
     let nextId = nextNodeId(p);
@@ -6420,6 +6448,18 @@ export class TetherPlcIde extends LitElement {
   }
 
   private addTerminalDevice(t: TerminalSpec, wire = false, pou?: Pou): boolean {
+    /* Prefer the live bus terminal for this part: its endpoint is
+       bus-qualified (`<bus>/<key>`) and its pins are bit-exact, so the
+       project↔bus diff recognizes it. Only fall back to the offline
+       suggestion when the part is not on any bus. */
+    const live = this.discoveredDeviceSpecs().filter(
+      (s) => s.endpoint && s.type_ref.toUpperCase() === t.part.toUpperCase(),
+    );
+    const free = live.find((s) => !this.endpointClaim(s.endpoint));
+    if (free) return this.insertDeviceSpec(free, wire, pou);
+    /* every live terminal of this part is claimed (or there is none) —
+       fall back to the offline catalog so extra terminals stay
+       designable without a second physical claim */
     const spec = mkTerminalDevice(this.project, t);
     if (!spec) return false;
     return this.insertDeviceSpec(spec, wire, pou);
