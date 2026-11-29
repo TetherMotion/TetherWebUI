@@ -527,6 +527,51 @@ describe('plc-ide discovery card', () => {
     expect(blk.endpoint).toBe('cell1/el1004.c1');
     el.remove();
   });
+  it('shows the pump failure inline when a bus pump exits', async () => {
+    seed();
+    const el = await mount();
+    stubCtl(el, vi.fn(async (op: string) => (op === 'iface_list' ? { ifaces: [], auto: '' } : { ok: true })));
+    (el as unknown as { ctl: { url: string } }).ctl.url = 'http://bus.test';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        ({
+          ok: true,
+          json: async () => ({
+            simdir: '/s',
+            buses: [
+              {
+                name: 'cell1',
+                configured: true,
+                kind: 'raw',
+                iface: 'eth9',
+                hz: 500,
+                running: false,
+                exit: 1,
+                logtail: "tplc-ec-pump: error: bind AF_PACKET on 'eth9' failed: no such interface",
+              },
+            ],
+          }),
+        }) as Response,
+      ),
+    );
+    await showDiscovery(el);
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    const cards = [...el.querySelectorAll<HTMLElement>('.plc-buscard')];
+    const card = cards.find((c) => c.textContent?.includes('cell1'))!;
+    expect(card).toBeTruthy();
+    /* exited chip carries the failure as its tooltip */
+    const chip = card.querySelector<HTMLElement>('.plc-busstat-exit')!;
+    expect(chip).toBeTruthy();
+    expect(chip.getAttribute('title')).toContain('no such interface');
+    /* and the failure text is visible in the card itself — no digging
+       through pump.log files */
+    expect(card.textContent).toContain("bind AF_PACKET on 'eth9' failed");
+    el.remove();
+  });
+
 });
 
 describe('plc-ide devices panel (fbd workbench)', () => {

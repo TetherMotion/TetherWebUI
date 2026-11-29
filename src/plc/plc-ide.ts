@@ -263,6 +263,9 @@ export interface BusArtifact {
   running?: boolean;
   pid?: number;
   exit?: number;
+  /** tail of the bus's pump.log when the pump died — why it failed,
+      inlined so the file never has to be opened. */
+  logtail?: string;
 }
 
 /** Editable link/scan state for one bus ('' = default root bus,
@@ -5595,7 +5598,10 @@ export class TetherPlcIde extends LitElement {
         ● running${b.pid ? html` <span class="plc-dim">pid ${b.pid}</span>` : nothing}
       </span>`;
     if (b.exit !== undefined)
-      return html`<span class="plc-busstat plc-busstat-exit" title="pump exited — see <simdir>/${b.name}/pump.log">exited ${b.exit}</span>`;
+      return html`<span
+        class="plc-busstat plc-busstat-exit"
+        title=${b.logtail ? `pump exited:\n${b.logtail}` : `pump exited — see <simdir>/${b.name}/pump.log`}
+        >exited ${b.exit}</span>`;
     return html`<span class="plc-busstat">stopped</span>`;
   }
 
@@ -5677,6 +5683,9 @@ export class TetherPlcIde extends LitElement {
             : nothing}
         </div>
         ${d.log ? html`<pre class="plc-dim plc-simlog">${d.log}</pre>` : nothing}
+        ${!b.running && b.logtail
+          ? html`<pre class="plc-warn plc-simlog" style="white-space:pre-wrap">${b.logtail}</pre>`
+          : nothing}
         ${this.busTree(b.name, b.topology ?? '')}
         ${
           b.fleet || b.bus
