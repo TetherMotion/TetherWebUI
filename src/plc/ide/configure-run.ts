@@ -1,0 +1,211 @@
+/** composition layer: small configure sections and run/tasks headers. */
+import { html, nothing, TemplateResult } from 'lit';
+import { icon } from '../../icons';
+import { IdeHaLegacy } from './ha-legacy';
+
+export abstract class IdeConfigureRun extends IdeHaLegacy {
+  /* forward composition contracts — later layers implement these
+     members; the abstract declarations keep cross-layer calls typed. */
+  protected abstract ctlOp(...args: any[]): any;
+  protected abstract debugCard(...args: any[]): any;
+  protected abstract ioMapCard(...args: any[]): any;
+  protected abstract journalCard(...args: any[]): any;
+  protected abstract odCard(...args: any[]): any;
+  protected abstract onBuildDeploy(...args: any[]): any;
+  protected abstract onPkgFile(...args: any[]): any;
+  protected abstract progTable(...args: any[]): any;
+  protected abstract refreshCtl(...args: any[]): any;
+  protected abstract retainCard(...args: any[]): any;
+  protected abstract shadowCard(...args: any[]): any;
+
+  /** I/O Mapping — deploy map moved out of the old Deploy pane. */
+  protected iomapSection(): TemplateResult {
+    this.ensureBusData();
+    return html`
+      <div class="tile-scroll">
+        <h3>
+          I/O Mapping
+          <span class="plc-dim">process image ↔ transport channels, saved with the project</span>
+        </h3>
+        ${this.ioMapCard()}
+      </div>
+    `;
+  }
+
+  // ---- Configure: libraries / services / commissioning --------------
+
+  /** Libraries — sources resolved into the project. */
+  protected librariesSection(): TemplateResult {
+    const libs = this.catalogLibs ?? [];
+    const groupCount = this.catGroups.length;
+    return html`
+      <div class="tile-scroll">
+        <h3>Libraries <span class="plc-dim">sources compiled into the project</span></h3>
+        ${this.libraryRows()}
+        <h4>installed catalog</h4>
+        ${
+          libs.length
+            ? html`<p class="plc-dim">
+                ${libs.map((l) => l.name).join(', ')} — ${groupCount} source file
+                group${groupCount === 1 ? '' : 's'}. Blocks you use resolve automatically: their
+                source is fetched and embedded when a block, pin, or ST reference appears — nothing
+                to attach by hand.
+              </p>`
+            : html`<p class="plc-dim">
+                no installed-library catalog — start <code>tplc serve</code> with a libraries dir
+                (<code>--libdir</code>) and the blocks appear in the FBD palette with automatic
+                source resolution.
+              </p>`
+        }
+      </div>
+    `;
+  }
+
+  /** Services — runtime service connections (MQTT brokers, …). */
+  protected servicesSection(): TemplateResult {
+    return html`
+      <div class="tile-scroll">
+        <h3>Services <span class="plc-dim">runtime service connections</span></h3>
+        ${this.ctlOk === false ? this.ctlOfflineNote() : nothing} ${this.mqttBrokersCard()}
+      </div>
+    `;
+  }
+
+  /** Sections that host re-homed rail tiles (commissioning,
+      diagnostics, explore) — the tile elements mount in updated(). */
+  protected tilesSection(name: string): TemplateResult {
+    return html`
+      <div class="tile-scroll">
+        <h3>${name}</h3>
+        <div class="plc-tiles"></div>
+      </div>
+    `;
+  }
+
+  // ---- Debug: run control / task runtime ----------------------------
+
+  /** Run-control header — always visible while the Debug activity is
+      active: program state + deploy/start/stop actions. The detailed
+      cards stay in the Run section below. */
+  protected runHeader(): TemplateResult {
+    const ctl = this.ctl;
+    const p = this.prog;
+    const state = p ? (['stopped', 'running', 'fault'][p.state] ?? `s${p.state}`) : 'no program';
+    const retainKb =
+      p?.retainDirtyBytes !== undefined
+        ? `${(Number(p.retainDirtyBytes) / 1024).toFixed(1)}kB`
+        : '';
+    return html`
+      <div class="plc-runbar">
+        <span class="plc-runstate ${p ? `s${p.state}` : ''}">
+          ${p ? icon('circle-dot') : icon('circle')} ${state}
+        </span>
+        <span class="plc-dim">
+          ${p ? `${p.name}${p.epoch !== undefined ? ` · epoch ${p.epoch}` : ''}${p.version ? ` · ${p.version}` : ''}${p.deployedAtNs ? ` · deployed ${new Date(Number(p.deployedAtNs / 1_000_000n)).toLocaleTimeString()}` : ''}` : 'connect to a target — Debug → Run refreshes'}
+        </span>
+        <span class="spacer"></span>
+        <input type="file" id="plc-pkg" accept=".tplc" hidden @change=${this.onPkgFile} />
+        <button
+          class="chip-btn"
+          title="compile the project and deploy the .tplc package to the connected target"
+          ?disabled=${this.compiling}
+          @click=${() => void this.onBuildDeploy()}
+        >
+          ${this.compiling ? 'building…' : html`${icon('save')} build & deploy`}
+        </button>
+        <button
+          class="chip-btn"
+          title="deploy a pre-built .tplc package file instead of compiling"
+          @click=${() => this.querySelector<HTMLInputElement>('#plc-pkg')?.click()}
+        >
+          ${icon('file-input')} .tplc…
+        </button>
+        <button
+          class="chip-btn"
+          title="start the deployed program on the target"
+          @click=${() => this.ctlOp('start', () => ctl.progStart())}
+        >
+          ${icon('play')} start
+        </button>
+        <button
+          class="chip-btn"
+          title="stop the running program on the target"
+          @click=${() => this.ctlOp('stop', () => ctl.progStop())}
+        >
+          ${icon('square')} stop
+        </button>
+        <button
+          class="chip-btn"
+          title="rollback to the previously deployed program version"
+          @click=${() => this.ctlOp('rollback', () => ctl.progRollback())}
+        >
+          ${icon('rotate-ccw')} rollback
+        </button>
+        ${
+          this.deployFrac !== undefined
+            ? html`<span class="plc-dim">uploading ${(this.deployFrac * 100).toFixed(0)}%</span>`
+            : nothing
+        }
+        ${retainKb ? html`<span class="plc-dim" title="dirty retain bytes">retain ${retainKb}</span>` : nothing}
+        ${
+          p?.shadowState !== undefined
+            ? html`<span class="plc-dim">shadow ${p.shadowState}</span>`
+            : nothing
+        }
+      </div>
+    `;
+  }
+
+  /** Run — program/task detail tables (the old Deploy pane's run
+      half; its configuration passengers live under Configure). */
+  protected runSection(): TemplateResult {
+    return html`
+      <div class="tile-scroll">
+        <h3>Run <span class="plc-dim">program + task detail</span></h3>
+        <div class="plc-ctlbar">
+          <span class="plc-dim">backend</span>
+          <code>${this.ctl.url}</code>
+          ${
+            this.ctlOk === undefined
+              ? nothing
+              : html`<span class="${this.ctlOk ? 'plc-ok' : 'fbd-warn'}"
+                  >${this.ctlOk ? 'connected' : 'unreachable'}</span
+                >`
+          }
+          <button
+            class="chip-btn"
+            title="re-probe the backend and refresh program/task state"
+            @click=${this.refreshCtl}
+          >
+            refresh
+          </button>
+        </div>
+        ${this.ctlOk === false ? this.ctlOfflineNote() : nothing}
+        ${this.ctlErr ? html`<p class="fbd-warn">${this.ctlErr}</p>` : nothing}
+        ${this.prog ? this.progTable(this.prog) : nothing} ${this.shadowCard()}
+        ${this.retain ? this.retainCard(this.retain) : nothing} ${this.odCard()}
+        ${this.journalCard()}
+        ${this.rt ? html`<p class="plc-dim">rt: up ${this.rt.uptimeS}s · ${this.rt.progCount} progs (${this.rt.runningCount} running) · master ${this.rt.masterStatus} plc ${this.rt.plcStatus}${this.rt.version ? ` · ${this.rt.version}` : ''}</p>` : nothing}
+      </div>
+    `;
+  }
+
+  /** Tasks (runtime) — suspend/step/resume + trigger/watch channels. */
+  protected tasksRtSection(): TemplateResult {
+    return html`
+      <div class="tile-scroll">
+        <h3>Tasks <span class="plc-dim">runtime control — suspend, step, triggers</span></h3>
+        ${this.ctlOk === false ? this.ctlOfflineNote() : nothing}
+        ${
+          this.dbg
+            ? this.debugCard(this.dbg)
+            : html`<p class="plc-dim">
+                no debug state yet — connect to a running PLC (Debug → Run → refresh).
+              </p>`
+        }
+      </div>
+    `;
+  }
+
+  /* ---------------- project pane ---------------- */
+}

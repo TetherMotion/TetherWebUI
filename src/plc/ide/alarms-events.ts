@@ -1,0 +1,645 @@
+/** composition layer: alarm rules, navigation banners, historian and MQTT/event feed. */
+import { html, nothing, TemplateResult } from 'lit';
+import { HistChannel, MqttConn, MqttJournalEntry } from '../ctl';
+import { ALARM_OPS, buildAlarmPou, defaultRule, type AlarmRule } from '../alarms';
+import { codecsForSize, hex } from '../typedval';
+import type { Activity, Pane } from './types';
+import { sparkline } from './utils';
+import { IdeInputSim } from './input-sim';
+
+export abstract class IdeAlarmsEvents extends IdeInputSim {
+  /* forward composition contracts — later layers implement these
+     members; the abstract declarations keep cross-layer calls typed. */
+  protected abstract refreshCtl(...args: any[]): any;
+
+  protected alarmRules(): AlarmRule[] {
+    if (!this.project.alarms) this.project.alarms = [];
+    return this.project.alarms;
+  }
+
+  protected setAlarmRule(i: number, k: keyof AlarmRule, v: string): void {
+    const r = this.alarmRules()[i];
+    if (!r) return;
+    if (k === 'priority')
+      (r as unknown as Record<string, number>).priority = Math.max(0, Math.min(3, Number(v) || 0));
+    else if (k === 'op') (r as unknown as Record<string, string>).op = v;
+    else (r as unknown as Record<string, string>)[k] = v;
+    this.save();
+    this.requestUpdate();
+  }
+
+  protected addAlarmRule(): void {
+    const rules = this.alarmRules();
+    const id = Math.max(0, ...rules.map((r) => r.id)) + 1;
+    rules.push(defaultRule(id));
+    this.save();
+    this.requestUpdate();
+  }
+
+  protected delAlarmRule(i: number): void {
+    this.alarmRules().splice(i, 1);
+    this.save();
+    this.requestUpdate();
+  }
+
+  /** (re)generate the AlarmRules FBD program + ensure a task runs it. */
+  protected buildAlarmProgram(): void {
+    const rules = this.alarmRules();
+    const pou = buildAlarmPou(rules);
+    const idx = this.project.fbd.pous.findIndex((p) => p.name === 'AlarmRules');
+    if (idx >= 0) this.project.fbd.pous[idx] = pou;
+    else this.project.fbd.pous.push(pou);
+    /* run it on the first task (create MAIN if none) */
+    const fbd = this.project.fbd;
+    if (!fbd.tasks.length) {
+      fbd.tasks.push({ name: 'MAIN', period_ns: 100000000, priority: 0, programs: [] } as never);
+    }
+    const t = fbd.tasks[0]! as { programs?: string[] };
+    t.programs = t.programs ?? [];
+    if (!t.programs.includes('p_alarms') && !t.programs.includes('AlarmRules'))
+      t.programs.push('p_alarms');
+    this.save();
+    this.flash(`AlarmRules program built (${rules.length} rules)`);
+    this.selPou = pou.id;
+    this.gotoActivity('program', 'fbd');
+  }
+
+  protected alarmRulesEditor(): TemplateResult {
+    const rules = this.alarmRules();
+    return html`
+      <div class="plc-ops">
+        <button class="chip-btn" title="add an alarm rule" @click=${() => this.addAlarmRule()}>
+          + rule
+        </button>
+        <button
+          class="chip-btn primary"
+          title="generate the AlarmRules FBD program from these rules and schedule it on a task"
+          ?disabled=${!rules.length}
+          @click=${() => this.buildAlarmProgram()}
+        >
+          build AlarmRules
+        </button>
+        ${
+          rules.length
+            ? html`<button
+                class="chip-btn"
+                title="remove all alarm rules"
+                @click=${() => {
+                  this.project.alarms = [];
+                  this.save();
+                  this.requestUpdate();
+                }}
+              >
+                clear
+              </button>`
+            : nothing
+        }
+      </div>
+      ${
+        rules.length
+          ? html`<table class="plc-table">
+              <thead>
+                <tr>
+                  <th>name</th>
+                  <th>signal</th>
+                  <th>op</th>
+                  <th>threshold</th>
+                  <th>pri</th>
+                  <th>msg</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rules.map(
+                  (r, i) =>
+                    html`<tr>
+                      <td>
+                        <input
+                          class="plc-mapcell"
+                          .value=${r.name}
+                          @change=${(e: Event) => this.setAlarmRule(i, 'name', (e.target as HTMLInputElement).value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          class="plc-mapcell"
+                          style="width:12ch"
+                          list="plc-sig-names"
+                          .value=${r.signal}
+                          placeholder="%IX0.0 / var"
+                          @change=${(e: Event) => this.setAlarmRule(i, 'signal', (e.target as HTMLInputElement).value)}
+                        />
+                      </td>
+                      <td>
+                        <select
+                          class="plc-mapcell"
+                          .value=${r.op}
+                          @change=${(e: Event) => this.setAlarmRule(i, 'op', (e.target as HTMLSelectElement).value)}
+                        >
+                          ${ALARM_OPS.map((o) => html`<option value=${o.op}>${o.op}</option>`)}
+                        </select>
+                      </td>
+                      <td>
+                        <input
+                          class="plc-mapcell"
+                          style="width:8ch"
+                          .value=${r.threshold}
+                          @change=${(e: Event) => this.setAlarmRule(i, 'threshold', (e.target as HTMLInputElement).value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          class="plc-mapcell"
+                          type="number"
+                          min="0"
+                          max="3"
+                          style="width:4ch"
+                          .value=${String(r.priority)}
+                          @change=${(e: Event) => this.setAlarmRule(i, 'priority', (e.target as HTMLInputElement).value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          class="plc-mapcell"
+                          style="width:14ch"
+                          .value=${r.message ?? ''}
+                          @change=${(e: Event) => this.setAlarmRule(i, 'message', (e.target as HTMLInputElement).value)}
+                        />
+                      </td>
+                      <td>
+                        <button
+                          class="chip-btn"
+                          title="delete this alarm rule"
+                          @click=${() => this.delAlarmRule(i)}
+                        >
+                          ✕
+                        </button>
+                      </td>
+                    </tr>`,
+                )}
+              </tbody>
+            </table>`
+          : html`<p class="plc-dim">
+              no alarm rules yet — add a condition on a signal below, then click build to generate
+              the AlarmRules program.
+            </p>`
+      }
+    `;
+  }
+
+  /** Cross-activity navigation: ask the shell to switch activities
+      (`plc-navigate` bubbles up to tether-shell) and apply locally as
+      a fallback when no shell hosts the IDE. Program targets map onto
+      editor tabs — 'st'/'fbd'/'curves' open the selected document. */
+  protected gotoActivity(activity: Activity, pane: Pane): void {
+    this.activity = activity;
+    this.pane = pane;
+    if (activity === 'program') this.programNav(pane);
+    this.dispatchEvent(
+      new CustomEvent<{ activity: Activity; pane: Pane }>('plc-navigate', {
+        detail: { activity, pane },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  /** Program-activity deep links: section ids translate to the tab the
+      document opens in ('st' → ST tab of selPou, 'fbd' → FBD tab…). */
+  protected programNav(pane: Pane): void {
+    if (pane === 'st') {
+      if (this.selLib) this.openTab(this.selLib, 'lib');
+      else if (this.selPou && this.selPou !== '__globals' && this.selPou !== '__devices')
+        this.openTab(this.selPou, 'st');
+    } else if (pane === 'fbd' || pane === 'explorer') {
+      if (this.selPou === '__globals') this.openTab('__globals', 'globals');
+      else if (this.selPou === '__devices') this.openTab('__devices', 'devices');
+      else if (this.selPou) this.openTab(this.selPou, 'fbd');
+    } else if (
+      pane === 'curves' &&
+      this.selPou &&
+      this.selPou !== '__globals' &&
+      this.selPou !== '__devices'
+    ) {
+      this.openTab(this.selPou, 'curve');
+    } else if (pane === 'devices') {
+      this.openTab('__devices', 'devices');
+    }
+  }
+
+  /** Persistent "backend unreachable" banner for the Program activity —
+      the IDE silently degrades to browser-local without it, which read
+      as "my project vanished". Shows the probed URL and a jump to the
+      Target setting. */
+  protected backendBanner(): TemplateResult {
+    return html`<div class="plc-offbanner">
+      <span class="fbd-warn">● backend unreachable</span>
+      <code>${this.ctl.url}</code>
+      <span class="plc-dim"
+        >— deploy/check/library features need 'tplc serve'; the project stays browser-local until it
+        answers.</span
+      >
+      <span class="spacer"></span>
+      <button class="chip-btn" title="re-probe the backend" @click=${this.refreshCtl}>retry</button>
+      <button
+        class="chip-btn"
+        title="open Configure → Target to point at a different backend"
+        @click=${() => this.gotoActivity('configure', 'target')}
+      >
+        Configure → Target
+      </button>
+    </div>`;
+  }
+
+  /** Shared "no live target" note with a jump to Debug → Run. */
+  protected ctlOfflineNote(): TemplateResult {
+    return html`<p class="plc-dim">
+      Can't reach the running PLC — connect to a target on the
+      <button
+        class="chip-btn"
+        title="open Debug → Run to connect to a running PLC target"
+        @click=${() => {
+          this.gotoActivity('debug', 'run');
+          void this.refreshCtl();
+        }}
+      >
+        Debug → Run
+      </button>
+      section first.
+    </p>`;
+  }
+
+  /** Historian card — named debug channels → flight-recorder ring
+      + sparkline trend. Lives in Debug → Events & Alarms. */
+  protected historianCard(chans: HistChannel[]): TemplateResult {
+    return html`
+      <h4>
+        Historian
+        <span class="plc-dim">named channels → flight-recorder ring</span>
+      </h4>
+      <div class="plc-ops">
+        <input
+          class="fbd-in wide"
+          list="plc-sig-names"
+          placeholder="symbols e.g. temp.sp, pv, cnt"
+          .value=${this.histNamesInput}
+          @input=${(e: Event) => (this.histNamesInput = (e.target as HTMLInputElement).value)}
+          @keydown=${(e: KeyboardEvent) => {
+            if (e.key === 'Enter') void this.armHist();
+          }}
+        />
+        <button
+          class="chip-btn"
+          title="arm the historian: record the listed symbols into the trace ring"
+          @click=${() => void this.armHist()}
+        >
+          arm
+        </button>
+        <button
+          class="chip-btn"
+          title="clear the historian flight-recorder ring"
+          ?disabled=${!chans.length}
+          @click=${() => void this.ctl.dbgTraceClear().then(() => this.refreshCtl())}
+        >
+          clear ring
+        </button>
+      </div>
+      ${
+        chans.length
+          ? html`
+              <table class="plc-table">
+                <thead>
+                  <tr>
+                    <th>channel</th>
+                    <th>off</th>
+                    <th>len</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${chans.map(
+                    (c, i) => html`
+                      <tr>
+                        <td>${c.name}</td>
+                        <td>${c.off.toString()}</td>
+                        <td>${c.len}</td>
+                        <td>
+                          <input
+                            type="radio"
+                            name="trendch"
+                            .checked=${this.trendCh === i}
+                            @change=${() => {
+                              this.trendCh = i;
+                              this.trendSamples = [];
+                              this.trendLastSeq = 0n;
+                            }}
+                          />
+                        </td>
+                      </tr>
+                    `,
+                  )}
+                </tbody>
+              </table>
+              <div class="plc-ops">
+                <span class="plc-dim">decode</span>
+                ${codecsForSize(chans[this.trendCh]?.len ?? 0).map(
+                  (c) => html`
+                    <button
+                      class="chip-btn ${
+                        this.trendCodecFor(chans[this.trendCh]).label === c.label ? 'active' : ''
+                      }"
+                      title=${`decode channel bytes as ${c.label}`}
+                      @click=${() => {
+                        this.trendCodecLabel = c.label;
+                        this.trendSamples = [];
+                        this.trendLastSeq = 0n;
+                        this.requestUpdate();
+                      }}
+                    >
+                      ${c.label}
+                    </button>
+                  `,
+                )}
+              </div>
+              <div class="plc-trend">
+                ${sparkline(this.trendSamples, 320, 48)}
+                <span class="plc-dim">
+                  ${chans[this.trendCh]?.name ?? ''}
+                  ${
+                    this.trendSamples.length
+                      ? `= ${this.trendSamples[this.trendSamples.length - 1]}`
+                      : '—'
+                  }
+                  (${this.trendSamples.length} samples)
+                </span>
+              </div>
+            `
+          : html`<p class="plc-dim">no historian channels armed</p>`
+      }
+    `;
+  }
+
+  // ---- events (MQTT/HA message feed + history) ------------------------
+
+  protected mqttTransportName(t: number): string {
+    return ['auto', 'tcp', 'ssl', 'ws', 'wss'][t] ?? `t${t}`;
+  }
+
+  protected mqttConnLabel(c: MqttConn): string {
+    const scheme =
+      c.transport === 3
+        ? 'ws'
+        : c.transport === 4
+          ? 'wss'
+          : c.transport === 1
+            ? 'tcp'
+            : c.transport === 2
+              ? 'ssl'
+              : c.tls
+                ? 'ssl'
+                : 'tcp';
+    return `${scheme}://${c.host}:${c.port}`;
+  }
+
+  /** payload as display text: UTF-8 when printable, hex otherwise. */
+  protected mqttPayloadText(p: Uint8Array): string {
+    if (!p.length) return '—';
+    try {
+      const s = new TextDecoder('utf-8', { fatal: true }).decode(p);
+      if (/^[\x20-\x7e\t\r\n]*$/.test(s)) return s;
+      return hex(p.subarray(0, 48)) + (p.length > 48 ? '…' : '');
+    } catch {
+      return hex(p.subarray(0, 48)) + (p.length > 48 ? '…' : '');
+    }
+  }
+
+  protected fmtMs(tsMs: bigint): string {
+    const d = new Date(Number(tsMs));
+    const p = (n: number, w = 2) => String(n).padStart(w, '0');
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+  }
+
+  /** merged journal view: newest first across all connections. */
+  protected mqttFeed(): { conn: MqttConn; e: MqttJournalEntry }[] {
+    const rows: { conn: MqttConn; e: MqttJournalEntry }[] = [];
+    for (const c of this.mqttConns ?? []) {
+      for (const e of this.mqttJournals.get(c.handle)?.entries ?? []) rows.push({ conn: c, e });
+    }
+    rows.sort((a, b) => (a.e.tsMs < b.e.tsMs ? 1 : -1));
+    return rows.slice(0, 200);
+  }
+
+  /** Events & Alarms — the Debug section: rules, live events, the
+      merged journal stream, and the historian trend. */
+  protected eventsPane(): TemplateResult {
+    const st = this.alarmStats;
+    const live = this.alarms ?? [];
+    const chans = this.histChans ?? [];
+    return html`
+      <div class="tile-scroll">
+        <h3>
+          Events &amp; Alarms
+          ${
+            st
+              ? html`<span class="plc-dim">
+                  live ${st.live} · raised ${st.raised} · cleared ${st.cleared} · confirmed
+                  ${st.confirmed}${st.dropped ? ` · dropped ${st.dropped}` : ''}
+                </span>`
+              : nothing
+          }
+        </h3>
+        ${this.ctlOk === false ? this.ctlOfflineNote() : nothing}
+        <h4>Rules <span class="plc-dim">compiled into the AlarmRules program</span></h4>
+        ${this.alarmRulesEditor()}
+        <h4>Live events</h4>
+        ${
+          live.length
+            ? html`
+                <table class="plc-table">
+                  <thead>
+                    <tr>
+                      <th>id</th>
+                      <th>sev</th>
+                      <th>state</th>
+                      <th>event</th>
+                      <th>text</th>
+                      <th>raised</th>
+                      <th>ack</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${live.map(
+                      (e) => html`
+                        <tr>
+                          <td>#${e.id}</td>
+                          <td>${this.sevName(e.severity)}</td>
+                          <td>${this.evStateName(e.state)}</td>
+                          <td>cls${e.cls}/evt${e.eventId}</td>
+                          <td>${e.text}</td>
+                          <td>${this.fmtNs(e.raisedNs)}</td>
+                          <td>
+                            ${
+                              e.state === 1
+                                ? html`<button
+                                    class="chip-btn"
+                                    title="acknowledge this alarm event"
+                                    @click=${() => void this.confirmAlarm(e.id)}
+                                  >
+                                    ack
+                                  </button>`
+                                : '—'
+                            }
+                          </td>
+                        </tr>
+                      `,
+                    )}
+                  </tbody>
+                </table>
+              `
+            : html`<p class="plc-dim">no live events</p>`
+        }
+        <h4>Journal <span class="plc-dim">program events + MQTT feed, merged</span></h4>
+        ${this.mergedEvents()}
+        ${chans.length || this.histNamesInput ? this.historianCard(chans) : nothing}
+      </div>
+    `;
+  }
+
+  /** Merged journal stream — alarm transitions + MQTT messages, one
+      filterable timeline. Shared by the Debug section and the dock. */
+  protected mergedEvents(): TemplateResult {
+    interface Row {
+      ms: number;
+      src: string;
+      sev: string;
+      text: string;
+    }
+    const rows: Row[] = [
+      ...(this.alarmHist ?? []).map((r) => ({
+        ms: Number(r.tsNs / 1_000_000n),
+        src: `evt#${r.journalId}`,
+        sev: this.sevName(r.severity),
+        text: `${this.evStateName(r.state)} · cls${r.cls}/evt${r.eventId} · ${r.text}`,
+      })),
+      ...this.mqttFeed().map(({ conn, e }) => ({
+        ms: Number(e.tsMs),
+        src: `mqtt#${conn.handle}`,
+        sev: e.qos ? `qos${e.qos}` : 'rx',
+        text: `${e.topic} · ${this.mqttPayloadText(e.payload)}`,
+      })),
+    ].sort((a, b) => b.ms - a.ms);
+    const q = this.evFilter.trim().toLowerCase();
+    const shown = q
+      ? rows.filter((r) => `${r.src} ${r.sev} ${r.text}`.toLowerCase().includes(q))
+      : rows;
+    return html`
+      <input
+        class="fbd-in wide"
+        placeholder="filter source / severity / text…"
+        .value=${this.evFilter}
+        @input=${(e: Event) => {
+          this.evFilter = (e.target as HTMLInputElement).value;
+          this.requestUpdate();
+        }}
+      />
+      ${
+        shown.length
+          ? html`<table class="plc-table">
+              <thead>
+                <tr>
+                  <th>time</th>
+                  <th>src</th>
+                  <th>sev</th>
+                  <th>event</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${shown.slice(0, 200).map(
+                  (r) =>
+                    html`<tr>
+                      <td>${this.fmtMs(BigInt(r.ms))}</td>
+                      <td class="plc-dim">${r.src}</td>
+                      <td>${r.sev}</td>
+                      <td>${r.text}</td>
+                    </tr>`,
+                )}
+              </tbody>
+            </table>`
+          : html`<p class="plc-dim">${q ? 'no matching events' : 'no events journaled yet'}</p>`
+      }
+    `;
+  }
+
+  /** MQTT broker connection table — shared by Debug → Events and
+      Configure → Services. */
+  protected mqttBrokersCard(): TemplateResult {
+    const conns = this.mqttConns ?? [];
+    return html`
+      <h4>MQTT brokers</h4>
+      ${
+        conns.length
+          ? html`
+              <table class="plc-table">
+                <thead>
+                  <tr>
+                    <th>hdl</th>
+                    <th>broker</th>
+                    <th>transport</th>
+                    <th>state</th>
+                    <th>journaled</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${conns.map(
+                    (c) => html`
+                      <tr>
+                        <td>#${c.handle}</td>
+                        <td>
+                          ${this.mqttConnLabel(c)}<br /><span class="plc-dim"
+                            >${c.clientId || '—'}</span
+                          >
+                        </td>
+                        <td>
+                          ${this.mqttTransportName(c.transport)}${c.tls ? ' 🔒' : ''} ·
+                          mqtt${c.mqttVersion}
+                        </td>
+                        <td>
+                          ${c.state === 2 ? 'connected' : c.state === 1 ? 'connecting' : 'down'}
+                        </td>
+                        <td>${this.mqttJournals.get(c.handle)?.total ?? 0}</td>
+                      </tr>
+                    `,
+                  )}
+                </tbody>
+              </table>
+            `
+          : html`<p class="plc-dim">
+              no MQTT brokers connected yet — the journal fills once a program uses an MQTT block
+              (FB_MqttRx / FB_Mqtt / FB_HaEntity).
+            </p>`
+      }
+    `;
+  }
+
+  /** ~1.5 s poll while an mqtt-backed section is open. */
+  protected mqttTick = async (): Promise<void> => {
+    if ((this.pane !== 'events' && this.pane !== 'services') || !this.ctlOk) {
+      if (this.mqttTimer !== undefined) {
+        clearInterval(this.mqttTimer);
+        this.mqttTimer = undefined;
+      }
+      return;
+    }
+    await this.refreshCtl();
+  };
+
+  protected ensureMqttTimer(): void {
+    if (this.mqttTimer !== undefined) return;
+    this.mqttTimer = window.setInterval(() => void this.mqttTick(), 1500);
+  }
+
+  // ---- deploy --------------------------------------------------------
+
+  // ---- Configure: target / discovery / i/o map ----------------------
+
+  /** Target — which backend + machine the IDE is bound to. */
+}

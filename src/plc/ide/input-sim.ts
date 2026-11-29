@@ -1,0 +1,310 @@
+/** composition layer: input forcing simulation and deterministic sim runner. */
+import { html, nothing, TemplateResult } from 'lit';
+import { DbgSym } from '../ctl';
+import { projectSources } from '../build';
+import { parseAt, projectIoBindingsEx, typeSize, type ProjectBinding } from '../deploymap';
+import { defaultCodec, IEC_SCALARS, hex } from '../typedval';
+import { safeDecode } from './utils';
+import { IdeEventsCore } from './events-core';
+
+export abstract class IdeInputSim extends IdeEventsCore {
+  /* forward composition contracts — later layers implement these
+     members; the abstract declarations keep cross-layer calls typed. */
+  protected abstract ctlOfflineNote(...args: any[]): any;
+
+  protected inputSimSyms = new Map<string, DbgSym | null>();
+
+  /** resolve a binding to its debug symbol — qualified first, then the
+      bare variable name (the symmap indexes both spellings in practice). */
+  protected async inputSimResolve(name: string): Promise<DbgSym | undefined> {
+    if (this.inputSimSyms.has(name)) return this.inputSimSyms.get(name) ?? undefined;
+    let sym: DbgSym | undefined;
+    const bare = name.replace(/^⚙ /, '').split('.').pop()!;
+    const qualified = name.replace(/^⚙ /, '');
+    for (const cand of qualified === bare ? [bare] : [qualified, bare]) {
+      try {
+        sym = await this.ctl.dbgResolve(cand);
+        break;
+      } catch {
+        /* try the next spelling */
+      }
+    }
+    this.inputSimSyms.set(name, sym ?? null);
+    return sym;
+  }
+
+  /** force/clear one input binding from the simulation panel. */
+  protected async inputSimForce(b: ProjectBinding, text: string): Promise<void> {
+    const sym = await this.inputSimResolve(b.name);
+    if (!sym) {
+      this.flash(`${b.name}: not in the running program's symmap — deploy first?`);
+      return;
+    }
+    const size = typeSize(b.type);
+    const codec =
+      IEC_SCALARS.find((c) => c.label === (b.type ?? '').toUpperCase() && c.size === size) ??
+      defaultCodec(sym.size);
+    let bytes: Uint8Array;
+    try {
+      bytes = codec.encode(text);
+    } catch (e) {
+      this.flash(`${b.name}: ${e instanceof Error ? e.message : e}`);
+      return;
+    }
+    try {
+      await this.ctl.dbgForce(sym.offset, bytes);
+      this.flash(`${b.name} := ${text} — input forced (clear to release)`);
+    } catch (e) {
+      this.flash(`cannot force ${b.name}: ${e instanceof Error ? e.message : e}`);
+    }
+    this.forces = await this.ctl.dbgForceList().catch(() => this.forces);
+    this.requestUpdate();
+  }
+
+  protected async inputSimClear(b: ProjectBinding): Promise<void> {
+    const sym = await this.inputSimResolve(b.name);
+    if (!sym || !this.forces) return;
+    const hit = this.forces.filter((f) => f.offset === sym.offset);
+    for (const f of hit) await this.ctl.dbgForceClear(f.handle).catch(() => undefined);
+    if (hit.length) this.flash(`${b.name}: force cleared`);
+    this.forces = await this.ctl.dbgForceList().catch(() => this.forces);
+    this.requestUpdate();
+  }
+
+  /** live value of a binding decoded from the polled image bytes. */
+  protected inputSimLive(b: ProjectBinding): string {
+    const a = parseAt(b.at);
+    const img = a?.region === 'Q' ? this.imgOut : this.imgIn;
+    if (!a || !img) return '—';
+    if (a.width === 'X') {
+      const byte = img[a.byte];
+      if (byte === undefined) return '—';
+      return byte & (1 << (a.bit ?? 0)) ? '1' : '0';
+    }
+    const size = typeSize(b.type);
+    const bytes = img.slice(a.byte, a.byte + size);
+    if (bytes.length < size) return '—';
+    const codec =
+      IEC_SCALARS.find((c) => c.label === (b.type ?? '').toUpperCase() && c.size === size) ??
+      defaultCodec(size);
+    return safeDecode(codec, bytes);
+  }
+
+  /** Input simulation — every %I binding as a live row with one-click
+      force. This is the no-hardware test loop: toggle inputs here and
+      watch the logic react on the canvas/watch pane. */
+  protected inputSimCard(): TemplateResult | typeof nothing {
+    const binds = projectIoBindingsEx(this.project).filter((b) => b.at.startsWith('%I'));
+    if (!binds.length) return nothing;
+    /* resolve once per binding in the background — the map gains a key
+       (or null) after the first attempt, so this cannot loop */
+    if (this.ctlOk !== false)
+      for (const b of binds)
+        if (!this.inputSimSyms.has(b.name))
+          void this.inputSimResolve(b.name).then(() => this.requestUpdate());
+    const forcedOffs = new Set((this.forces ?? []).map((f) => f.offset));
+    const row = (b: ProjectBinding) => {
+      const sym = this.inputSimSyms.get(b.name);
+      const forced = sym ? forcedOffs.has(sym.offset) : false;
+      const isBool = (b.type ?? '').toUpperCase() === 'BOOL' || b.at.startsWith('%IX');
+      const live = this.inputSimLive(b);
+      return html`<tr class=${forced ? 'plc-row-warn' : nothing}>
+        <td>${b.name}</td>
+        <td class="plc-dim">${b.at}</td>
+        <td class="plc-dim">${b.type ?? ''}</td>
+        <td class=${live === '1' ? 'plc-inpsim-on' : 'plc-dim'}>${live}</td>
+        <td>
+          ${
+            isBool
+              ? html`<button
+                  class="chip-btn plc-inpsim-tgl ${live === '1' ? 'on' : ''}"
+                  title=${
+                    forced
+                      ? 'forced — click again to flip the forced value'
+                      : 'force this input — click toggles the forced value'
+                  }
+                  @click=${() => void this.inputSimForce(b, live === '1' ? 'FALSE' : 'TRUE')}
+                >
+                  ${live === '1' ? '1' : '0'}
+                </button>`
+              : html`<input
+                    class="fbd-in plc-inpsim-val"
+                    placeholder="value"
+                    @keydown=${(e: KeyboardEvent) => {
+                      if (e.key === 'Enter')
+                        void this.inputSimForce(b, (e.target as HTMLInputElement).value);
+                    }}
+                  />
+                  <button
+                    class="chip-btn"
+                    title="force the typed value"
+                    @click=${(e: Event) => {
+                      const inp = (e.target as HTMLElement).parentElement?.querySelector('input');
+                      if (inp) void this.inputSimForce(b, (inp as HTMLInputElement).value);
+                    }}
+                  >
+                    force
+                  </button>`
+          }
+          ${
+            forced
+              ? html`<button
+                  class="chip-btn"
+                  title="clear the force — input follows the channel again"
+                  @click=${() => void this.inputSimClear(b)}
+                >
+                  clear
+                </button>`
+              : nothing
+          }
+          ${
+            sym === null
+              ? html`<span
+                  class="plc-dim"
+                  title="the running program has no such symbol — deploy the project first"
+                  >not deployed</span
+                >`
+              : nothing
+          }
+        </td>
+      </tr>`;
+    };
+    return html`
+      <h4>
+        simulate inputs
+        <span class="plc-dim">force %I values — no hardware needed; clears on force-clear</span>
+      </h4>
+      <table class="plc-table plc-inpsim">
+        <tbody>
+          ${binds.map(row)}
+        </tbody>
+      </table>
+    `;
+  }
+
+  protected ioImageSection(): TemplateResult {
+    const binds = projectIoBindingsEx(this.project).filter(
+      (b) => b.at.startsWith('%I') || b.at.startsWith('%Q'),
+    );
+    const dump = (region: 'I' | 'Q', bytes?: Uint8Array) => {
+      if (!bytes?.length)
+        return html`<p class="plc-dim">
+          ${this.ctlOk === false ? 'backend offline — no image data' : `no %${region} bytes (size 0?)`}
+        </p>`;
+      const rows: TemplateResult[] = [];
+      for (let off = 0; off < bytes.length; off += 16) {
+        const chunk = bytes.subarray(off, Math.min(off + 16, bytes.length));
+        const names = binds
+          .filter((b) => {
+            const a = parseAt(b.at);
+            return a && a.region === region && a.byte >= off && a.byte < off + 16;
+          })
+          .map((b) => `${b.name}@${b.at}`)
+          .join(' ');
+        rows.push(
+          html`<tr>
+            <td class="plc-dim">%${region}${off.toString().padStart(4, '0')}</td>
+            <td class="plc-hex">
+              ${[...chunk].map((b) => b.toString(16).padStart(2, '0')).join(' ')}
+            </td>
+            <td class="plc-dim">${names}</td>
+          </tr>`,
+        );
+      }
+      return html`<table class="plc-table plc-imgtable">
+        <tbody>
+          ${rows}
+        </tbody>
+      </table>`;
+    };
+    return html`
+      <div class="tile-scroll">
+        <h3>
+          I/O Image
+          <span class="plc-dim">live %I/%Q process-image bytes (IMAGE_READ, 700ms)</span>
+        </h3>
+        ${this.ctlOk === false ? this.ctlOfflineNote() : nothing} ${this.inputSimCard()}
+        <h4>%I <span class="plc-dim">inputs · ${this.mapRows?.inSize ?? 64} B</span></h4>
+        ${dump('I', this.imgIn)}
+        <h4>%Q <span class="plc-dim">outputs · ${this.mapRows?.outSize ?? 64} B</span></h4>
+        ${dump('Q', this.imgOut)}
+      </div>
+    `;
+  }
+
+  /** Simulate — deterministic step-file runs against tether-plc-sim,
+      no live target needed. Sources compile through the same path as
+      build&deploy; the sim runs server-side via the sim_run meta-op. */
+  protected simulateSection(): TemplateResult {
+    return html`
+      <div class="tile-scroll">
+        <h3>
+          Simulate
+          <span class="plc-dim">tether-plc-sim — deterministic steps, no target</span>
+        </h3>
+        <p class="plc-dim">
+          Step format:
+          <code
+            >step &lt;n&gt; time=&lt;ns|ms|s&gt; in &lt;i&gt;=&lt;hex&gt; expect
+            &lt;o&gt;=&lt;hex&gt;</code
+          >
+          — the project compiles, then the sim replays the steps against a fresh image and reports
+          pass/fail per expectation.
+        </p>
+        <textarea
+          class="fbd-textarea plc-simsteps"
+          rows="10"
+          spellcheck="false"
+          .value=${this.simSteps}
+          @input=${(e: Event) => (this.simSteps = (e.target as HTMLTextAreaElement).value)}
+        ></textarea>
+        <div class="plc-ops">
+          <button
+            class="chip-btn"
+            title="compile the project and replay the step file in tether-plc-sim"
+            ?disabled=${this.simBusy}
+            @click=${() => void this.onSimRun()}
+          >
+            ${this.simBusy ? 'running…' : 'compile & run'}
+          </button>
+          ${this.simOut ? html`<span class="plc-dim">${this.simVerdict()}</span>` : nothing}
+        </div>
+        ${this.simOut ? html`<pre class="plc-dim plc-simlog">${this.simOut}</pre>` : nothing}
+      </div>
+    `;
+  }
+
+  protected simVerdict(): string {
+    const m = /(\d+) pass,\s*(\d+) fail/.exec(this.simOut);
+    if (!m) return this.simOut.includes('exit 0') ? 'passed' : 'see output';
+    return m[2] === '0' ? `✓ ${m[1]} passed` : `✗ ${m[2]} failed / ${m[1]} passed`;
+  }
+
+  protected async onSimRun(): Promise<void> {
+    this.simBusy = true;
+    this.simOut = '';
+    this.requestUpdate();
+    try {
+      await this.ensureLibSources();
+      const { files } = projectSources(this.project);
+      const r = await this.ctl.meta<{ exit: number; output: string; compile?: unknown }>(
+        'sim_run',
+        {
+          files,
+          steps: this.simSteps,
+          in: this.mapRows?.inSize ?? 64,
+          out: this.mapRows?.outSize ?? 64,
+        },
+      );
+      this.simOut = (r.output ?? '(no output)').trimEnd();
+      if (r.exit !== 0 && !this.simOut) this.simOut = `sim exited ${r.exit}`;
+    } catch (e) {
+      this.simOut = `sim_run failed: ${e instanceof Error ? e.message : e}`;
+    } finally {
+      this.simBusy = false;
+      this.requestUpdate();
+    }
+  }
+
+  // ---- alarm rules ----------------------------------------------------
+}
