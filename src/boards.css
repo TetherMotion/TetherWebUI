@@ -3417,6 +3417,54 @@ tile-frame {
   padding: 0 4px;
 }
 
+/* Home Assistant discovery + signal onboarding (Devices doc) */
+.plc-ha-conn,
+.plc-ha-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 4px 0 8px;
+}
+.plc-ha-conn .fbd-in.wide {
+  min-width: 220px;
+}
+.plc-ha-broker {
+  margin: 4px 0 8px;
+}
+.plc-ha-broker summary {
+  cursor: pointer;
+  font-size: 11px;
+}
+.plc-ha-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px 10px;
+  margin: 6px 0;
+}
+.plc-ha-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--dim, #5a6470);
+}
+.plc-ha-field .fbd-in {
+  width: 100%;
+}
+.plc-ha-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+.plc-ha-table td,
+.plc-ha-table th {
+  font-size: 11px;
+}
+.plc-ha-table {
+  margin-bottom: 8px;
+}
+
 /* phase 3 — workflow progress in the status strip */
 .plc-flow {
   display: inline-flex;

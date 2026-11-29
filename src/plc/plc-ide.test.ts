@@ -3,6 +3,7 @@ import './plc-ide';
 import { emptyProject } from './model';
 import type { PlcProject } from './store';
 import type { TetherPlcIde } from './plc-ide';
+import type { HaEntity } from './ha';
 
 const KEY = 'tether.plc.project.v1';
 
@@ -796,6 +797,219 @@ describe('plc-ide devices panel (fbd workbench)', () => {
       expect(src.kind).toBe('variable');
       expect(dst.kind).toBe('device');
     }
+    el.remove();
+  });
+});
+
+describe('plc-ide Home Assistant panel', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    document.body.innerHTML = '';
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false }) as Response));
+  });
+
+  const sensor = (id: string, domain = 'sensor'): HaEntity => ({
+    entity_id: `${domain}.${id}`,
+    domain,
+    object_id: id,
+    name: id.replace(/_/g, ' '),
+    state: '1',
+    unit: domain === 'sensor' ? '°C' : undefined,
+    device_class: domain === 'sensor' ? 'temperature' : undefined,
+    kind: domain === 'sensor' ? 0 : 2,
+    direction: domain === 'sensor' ? 'plc_to_ha' : 'both',
+    supported: true,
+    writable: domain !== 'sensor',
+    import_topic: `homeassistant/${domain}/${id}/state`,
+    suggested_var: id.replace(/(^|_)(\w)/g, (_m, _p, c: string) => c.toUpperCase()),
+  });
+
+  const seedHa = (): PlcProject => {
+    const fbd = emptyProject('demo');
+    fbd.pous.push({
+      id: 'p1',
+      name: 'main',
+      kind: 'program',
+      en_eno: 'off',
+      interface: [
+        { name: 'PV', kind: 'var', type: 'LREAL' },
+        { name: 'Pump', kind: 'var', type: 'BOOL' },
+      ],
+      networks: [
+        {
+          id: 'n1', kind: 'fbd', label: '', comments: [], assocs: [],
+          labels: [], jumps: [], returns: [], blocks: [], wires: [],
+        },
+      ],
+    });
+    const p: PlcProject = { fbd, stSources: {} };
+    localStorage.setItem(KEY, JSON.stringify(p));
+    return p;
+  };
+
+  const openDevices = async () => {
+    const el = await mount();
+    el.activity = 'program';
+    await el.updateComplete;
+    el.navigate('program', 'devices');
+    await el.updateComplete;
+    return el;
+  };
+
+  const pou = () =>
+    JSON.parse(localStorage.getItem(KEY)!).fbd.pous.find(
+      (p: { name: string }) => p.name === 'main',
+    );
+
+  it('renders discovery + PLC signal onboarding', async () => {
+    seedHa();
+    const el = await openDevices();
+    const doc = el.querySelector<HTMLElement>('.plc-dev-doc')!;
+    expect(doc.textContent).toContain('Home Assistant');
+    expect(doc.textContent).toContain('PLC signals');
+    expect(doc.textContent).toContain('PV');
+    expect(doc.textContent).toContain('Pump');
+    el.remove();
+  });
+
+  it('imports one entity as an FB_HaEntity (kind 7) with a wired variable', async () => {
+    seedHa();
+    const el = await openDevices();
+    (el as unknown as { haEntities: HaEntity[] }).haEntities = [sensor('outdoor_temp')];
+    el.requestUpdate();
+    await el.updateComplete;
+
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-table .chip-btn')]
+      .find((b) => b.textContent?.includes('+ import'))!
+      .click();
+    await el.updateComplete;
+
+    const p = pou();
+    const ha = p.networks[0].blocks.find(
+      (b: { type_ref: string }) => b.type_ref === 'FB_HaEntity',
+    );
+    expect(ha).toBeTruthy();
+    expect(ha.params.Kind).toBe('7');
+    expect(ha.params.Topic).toContain("'homeassistant/sensor/outdoor_temp/state'");
+    const vb = p.networks[0].blocks.find(
+      (b: { kind: string; name: string }) => b.kind === 'variable' && b.name === 'OutdoorTemp',
+    );
+    expect(vb).toBeTruthy();
+    expect(p.interface.some((v: { name: string }) => v.name === 'OutdoorTemp')).toBe(true);
+    expect(
+      p.networks[0].wires.some((w: { src: { port: string } }) => w.src.port === 'OutValue'),
+    ).toBe(true);
+    el.remove();
+  });
+
+  it('imports several entities as one FB_HaBridge group', async () => {
+    seedHa();
+    const el = await openDevices();
+    (el as unknown as { haEntities: HaEntity[] }).haEntities = [
+      sensor('outdoor_temp'),
+      sensor('indoor_temp'),
+    ];
+    (el as unknown as { haSel: Set<string> }).haSel = new Set([
+      'sensor.outdoor_temp',
+      'sensor.indoor_temp',
+    ]);
+    el.requestUpdate();
+    await el.updateComplete;
+
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-filter .chip-btn')]
+      .find((b) => b.textContent?.includes('import selected'))!
+      .click();
+    await el.updateComplete;
+
+    const p = pou();
+    const st = p.networks[0].blocks.find((b: { kind: string }) => b.kind === 'st');
+    expect(st).toBeTruthy();
+    expect(st.params.CODE).toContain('br1.CHAN[1].Kind := 7;');
+    expect(st.params.CODE).toContain('br1.CHAN[2].Kind := 7;');
+    expect(
+      st.pins.some(
+        (pin: { name: string; type: string }) => pin.name === 'br1' && pin.type === 'FB_HaBridge',
+      ),
+    ).toBe(true);
+    expect(p.networks[0].blocks.filter((b: { kind: string }) => b.kind === 'variable')).toHaveLength(2);
+    el.remove();
+  });
+
+  it('infers the HA kind from the variable type in auto mode', async () => {
+    seedHa();
+    const el = await openDevices();
+    (el as unknown as { haSignalKind: number }).haSignalKind = -1;
+    el.requestUpdate();
+    await el.updateComplete;
+
+    const row = [...el.querySelectorAll<HTMLElement>('.plc-ha-table tr')].find((r) =>
+      r.textContent?.includes('Pump'),
+    )!;
+    [...row.querySelectorAll<HTMLButtonElement>('.chip-btn')]
+      .find((b) => b.textContent?.includes('+ expose'))!
+      .click();
+    await el.updateComplete;
+
+    const ha = pou().networks[0].blocks.find(
+      (b: { type_ref: string }) => b.type_ref === 'FB_HaEntity',
+    );
+    expect(ha).toBeTruthy();
+    expect(ha.params.Kind).toBe('1');
+    el.remove();
+  });
+
+  it('creates a new signal variable and exposes it', async () => {
+    seedHa();
+    const el = await openDevices();
+    (el as unknown as { haNewName: string }).haNewName = 'NewTemp';
+    (el as unknown as { haNewType: string }).haNewType = 'LREAL';
+    (el as unknown as { haSignalKind: number }).haSignalKind = 0;
+    el.requestUpdate();
+    await el.updateComplete;
+
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-filter .chip-btn')]
+      .find((b) => b.textContent?.includes('create'))!
+      .click();
+    await el.updateComplete;
+
+    const p = pou();
+    expect(p.interface.some((v: { name: string }) => v.name === 'NewTemp')).toBe(true);
+    const ha = p.networks[0].blocks.find(
+      (b: { type_ref: string }) => b.type_ref === 'FB_HaEntity',
+    );
+    expect(ha).toBeTruthy();
+    expect(ha.params.ObjId).toBe("'new_temp'");
+    el.remove();
+  });
+
+  it('exposes a project variable as a new HA entity', async () => {
+    seedHa();
+    const el = await openDevices();
+    (el as unknown as { haSignalKind: number }).haSignalKind = 0;
+    el.requestUpdate();
+    await el.updateComplete;
+
+    const row = [...el.querySelectorAll<HTMLElement>('.plc-ha-table tr')].find((r) =>
+      r.textContent?.includes('PV'),
+    )!;
+    [...row.querySelectorAll<HTMLButtonElement>('.chip-btn')]
+      .find((b) => b.textContent?.includes('+ expose'))!
+      .click();
+    await el.updateComplete;
+
+    const p = pou();
+    const ha = p.networks[0].blocks.find(
+      (b: { type_ref: string }) => b.type_ref === 'FB_HaEntity',
+    );
+    expect(ha).toBeTruthy();
+    expect(ha.params.Kind).toBe('0');
+    expect(ha.params.ObjId).toBe("'pv'");
+    const vb = p.networks[0].blocks.find(
+      (b: { kind: string; name: string; role: string }) =>
+        b.kind === 'variable' && b.name === 'PV' && b.role === 'in',
+    );
+    expect(vb).toBeTruthy();
     el.remove();
   });
 });

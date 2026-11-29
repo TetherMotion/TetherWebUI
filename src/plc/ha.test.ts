@@ -1,0 +1,141 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { MetaChannel } from './build';
+import {
+  HA_BROKER_DEFAULT,
+  discoverHa,
+  exportBinding,
+  haEntityParams,
+  haGroup,
+  importBinding,
+  kindForDomain,
+  signalBinding,
+  stLit,
+  tyForKind,
+  type HaEntity,
+} from './ha';
+
+const sensor: HaEntity = {
+  entity_id: 'sensor.outdoor_temperature',
+  domain: 'sensor',
+  object_id: 'outdoor_temperature',
+  name: 'Outdoor temperature',
+  state: '21.5',
+  unit: '°C',
+  device_class: 'temperature',
+  min: -20,
+  max: 50,
+  step: 0.5,
+  kind: 0,
+  direction: 'plc_to_ha',
+  supported: true,
+  writable: false,
+  import_topic: 'homeassistant/sensor/outdoor_temperature/state',
+  suggested_var: 'OutdoorTemperature',
+};
+
+describe('Home Assistant binding model', () => {
+  it('maps domains and types', () => {
+    expect(kindForDomain('switch')).toBe(2);
+    expect(kindForDomain('input_number')).toBe(3);
+    expect(kindForDomain('camera')).toBeUndefined();
+    expect(tyForKind(1)).toBe('BOOL');
+    expect(tyForKind(5)).toBe('STRING[63]');
+    expect(tyForKind(7, 'binary_sensor')).toBe('BOOL');
+    expect(tyForKind(7, 'sensor')).toBe('LREAL');
+  });
+
+  it('builds import and export bindings', () => {
+    const imp = importBinding(sensor);
+    expect(imp).toMatchObject({
+      kind: 7,
+      objId: 'outdoor_temperature',
+      topic: sensor.import_topic,
+      var: 'OutdoorTemperature',
+      ty: 'LREAL',
+      direction: 'ha_to_plc',
+    });
+    const exp = exportBinding(sensor, 'Main.PV');
+    expect(exp).toMatchObject({
+      kind: 0,
+      var: 'PV',
+      objId: 'outdoor_temperature',
+      autoWr: false,
+      direction: 'plc_to_ha',
+    });
+  });
+
+  it('builds signal bindings with inferred kind/name', () => {
+    const b = signalBinding('Main.Pump', 'BOOL', 2);
+    expect(b.kind).toBe(2);
+    expect(b.objId).toBe('pump');
+    expect(b.name).toBe('Pump');
+    expect(b.var).toBe('Pump');
+    expect(b.autoWr).toBe(true);
+    expect(b.direction).toBe('both');
+  });
+
+  it('renders FB_HaEntity params with ST literals', () => {
+    const p = haEntityParams(importBinding(sensor), { ...HA_BROKER_DEFAULT, dev: "o'ven" });
+    expect(p.Kind).toBe('7');
+    expect(p.Topic).toBe("'homeassistant/sensor/outdoor_temperature/state'");
+    expect(p.Dev).toBe("'o''ven'");
+    expect(p.Execute).toBe('TRUE');
+    expect(stLit("a'b")).toBe("'a''b'");
+  });
+
+  it('groups several bindings behind one FB_HaBridge', () => {
+    const a = signalBinding('PV', 'LREAL', 0, 'PV', 'degC');
+    const b = signalBinding('Pump', 'BOOL', 2, 'Pump');
+    const g = haGroup([a, b], HA_BROKER_DEFAULT);
+    expect(g.pins.some((p) => p.name === 'br1' && p.type === 'FB_HaBridge')).toBe(true);
+    expect(g.signals.map((s) => `${s.name}:${s.kind}`)).toEqual([
+      'S1:var_input',
+      'S2:var_input',
+      'S2_STATE:var_output',
+    ]);
+    expect(g.code).toContain('br1.CHAN[1].Kind := 0;');
+    expect(g.code).toContain('br1.CHAN[2].Kind := 2;');
+    expect(g.code).toContain('IF S2 <> last2 THEN br1.CHAN[2].BVal := S2; last2 := S2; END_IF;');
+    expect(g.code).toContain('S2_STATE := br1.CHAN[2].BVal;');
+    expect(g.code).toContain('br1();');
+  });
+
+  it('fans out beyond 16 channels', () => {
+    const bs = Array.from({ length: 17 }, (_, i) => signalBinding(`V${i}`, 'LREAL', 0));
+    const g = haGroup(bs, HA_BROKER_DEFAULT);
+    expect(g.pins.filter((p) => p.name.startsWith('br'))).toHaveLength(2);
+    expect(g.code).toContain('br1.CHAN[16].Kind := 0;');
+    expect(g.code).toContain('br2.CHAN[1].Kind := 0;');
+    expect(g.code).toContain('br2();');
+  });
+
+  it('uses BVal for a BOOL kind-7 import', () => {
+    const door: HaEntity = {
+      ...sensor,
+      entity_id: 'binary_sensor.door',
+      domain: 'binary_sensor',
+      object_id: 'door',
+      name: 'Door',
+      unit: undefined,
+      device_class: undefined,
+      kind: 1,
+      import_topic: 'homeassistant/binary_sensor/door/state',
+      suggested_var: 'Door',
+    };
+    const b = importBinding(door);
+    expect(b.ty).toBe('BOOL');
+    const g = haGroup([b], HA_BROKER_DEFAULT);
+    expect(g.code).toContain('S1 := br1.CHAN[1].BVal;');
+  });
+
+  it('calls the shared ha_discover meta-op', async () => {
+    const meta = {
+      meta: vi.fn(async () => ({ entities: [sensor] })),
+    } as unknown as MetaChannel;
+    await expect(discoverHa(meta, 'http://ha:8123', 'tok')).resolves.toEqual([sensor]);
+    expect(meta.meta).toHaveBeenCalledWith('ha_discover', {
+      url: 'http://ha:8123',
+      token: 'tok',
+    });
+  });
+});

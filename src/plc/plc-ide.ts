@@ -90,8 +90,32 @@ import {
 } from './stnav';
 import type { DefTarget, StWorld, Usage } from './stnav';
 import { ENTITY_LIB_RE, type PaletteItem } from './palette';
+import {
+  HA_BROKER_DEFAULT,
+  HA_KINDS,
+  discoverHa,
+  haEntityParams,
+  haGroup,
+  importBinding,
+  kindLabel,
+  signalBinding,
+  type HaBinding,
+  type HaBroker,
+  type HaEntity,
+} from './ha';
 import { ALARM_OPS, buildAlarmPou, defaultRule, ruleStem, type AlarmRule } from './alarms';
-import { Block, FbdProject, IfaceKind, IfaceVar, Network, Pou, Task, TaskTrigger, nextNodeId } from './model';
+import {
+  Block,
+  FbdProject,
+  IfaceKind,
+  IfaceVar,
+  Network,
+  Pou,
+  Task,
+  TaskTrigger,
+  Wire,
+  nextNodeId,
+} from './model';
 import { entryWritable, writeScalar } from './mon';
 import {
   codecFromSchema,
@@ -465,6 +489,16 @@ function evalWatchExpr(
   return pos === tokens.length ? r : undefined;
 }
 
+function loadHaBroker(): HaBroker {
+  try {
+    const raw = localStorage.getItem('plc.ha.broker');
+    if (raw) return { ...HA_BROKER_DEFAULT, ...(JSON.parse(raw) as Partial<HaBroker>) };
+  } catch {
+    /* corrupt prefs — fall back to defaults */
+  }
+  return { ...HA_BROKER_DEFAULT };
+}
+
 export class TetherPlcIde extends LitElement {
   declare hub?: DataHub;
   declare activity: Activity;
@@ -499,6 +533,22 @@ export class TetherPlcIde extends LitElement {
     inputDlg: { state: true },
     confirmDlg: { state: true },
     shortcutsOpen: { state: true },
+    haUrl: { state: true },
+    haToken: { state: true },
+    haEntities: { state: true },
+    haScanning: { state: true },
+    haErr: { state: true },
+    haFilter: { state: true },
+    haDomain: { state: true },
+    haSel: { state: true },
+    haSigSel: { state: true },
+    haSignalKind: { state: true },
+    haSignalName: { state: true },
+    haSignalUnit: { state: true },
+    haSignalDevCls: { state: true },
+    haNewName: { state: true },
+    haNewType: { state: true },
+    haBroker: { state: true },
   };
 
   declare pane: Pane;
@@ -593,6 +643,26 @@ export class TetherPlcIde extends LitElement {
   declare usagesPanel?: { name: string; list: Usage[] };
   /** attached library source open in the ST pane (no fbd POU) */
   declare selLib?: string;
+  /** Home Assistant discovery (Devices pane) — REST URL + token,
+      normalized entities, and the MQTT broker used by the generated
+      blocks. URL/broker persist; the token stays in this tab. */
+  declare haUrl: string;
+  declare haToken: string;
+  declare haEntities?: HaEntity[];
+  declare haScanning: boolean;
+  declare haErr: string;
+  declare haFilter: string;
+  declare haDomain: string;
+  declare haSel: Set<string>;
+  declare haSigSel: Set<string>;
+  declare haSignalKind: number;
+  declare haSignalName: string;
+  declare haSignalUnit: string;
+  declare haSignalDevCls: string;
+  /** "create signal" row — a new POU variable, exposed immediately. */
+  declare haNewName: string;
+  declare haNewType: string;
+  declare haBroker: HaBroker;
 
   private ctl = new PlcCtl();
   private dbgSymName = '';
@@ -741,6 +811,21 @@ export class TetherPlcIde extends LitElement {
     this.selNet = 0;
     this.status = '';
     this.ctlErr = '';
+    this.haUrl = localStorage.getItem('plc.ha.url') ?? 'http://homeassistant.local:8123';
+    this.haToken = sessionStorage.getItem('plc.ha.token') ?? '';
+    this.haScanning = false;
+    this.haErr = '';
+    this.haFilter = '';
+    this.haDomain = '';
+    this.haSel = new Set();
+    this.haSigSel = new Set();
+    this.haSignalKind = -1; // auto: infer from the variable type
+    this.haSignalName = '';
+    this.haSignalUnit = '';
+    this.haSignalDevCls = '';
+    this.haNewName = '';
+    this.haNewType = 'LREAL';
+    this.haBroker = loadHaBroker();
   }
 
   createRenderRoot(): this {
@@ -6058,6 +6143,7 @@ export class TetherPlcIde extends LitElement {
             )}
           </div>`;
         })}
+        ${this.haSection(pou)}
         ${entities.length
           ? html`<div class="plc-dev-sec">
               <h5 class="plc-busseg-h">entities <span class="plc-dim">homeassistant · mqtt · fieldbus services</span></h5>
@@ -6320,6 +6406,629 @@ export class TetherPlcIde extends LitElement {
     const spec = mkTerminalDevice(this.project, t);
     if (!spec) return false;
     return this.insertDeviceSpec(spec, wire, pou);
+  }
+
+  // ---- Home Assistant discovery + signal onboarding ----------------
+
+  private setHaUrl(v: string): void {
+    this.haUrl = v.trim();
+    localStorage.setItem('plc.ha.url', this.haUrl);
+  }
+
+  private setHaToken(v: string): void {
+    this.haToken = v.trim();
+    sessionStorage.setItem('plc.ha.token', this.haToken);
+  }
+
+  private setHaBroker(patch: Partial<HaBroker>): void {
+    this.haBroker = { ...this.haBroker, ...patch };
+    localStorage.setItem('plc.ha.broker', JSON.stringify(this.haBroker));
+  }
+
+  private async haScan(): Promise<void> {
+    this.haScanning = true;
+    this.haErr = '';
+    try {
+      const ents = await discoverHa(this.ctl, this.haUrl, this.haToken);
+      this.haEntities = ents;
+      this.haSel = new Set();
+      this.flash(`Home Assistant: ${ents.length} entities`);
+    } catch (e) {
+      this.haEntities = undefined;
+      this.haErr = e instanceof Error ? e.message : String(e);
+    } finally {
+      this.haScanning = false;
+    }
+  }
+
+  private haFiltered(): HaEntity[] {
+    const q = this.haFilter.trim().toLowerCase();
+    return (this.haEntities ?? []).filter(
+      (e) =>
+        (!this.haDomain || e.domain === this.haDomain) &&
+        (!q || e.entity_id.toLowerCase().includes(q) || e.name.toLowerCase().includes(q)),
+    );
+  }
+
+  private toggleHaSel(id: string, on: boolean): void {
+    const s = new Set(this.haSel);
+    if (on) s.add(id);
+    else s.delete(id);
+    this.haSel = s;
+  }
+
+  private toggleHaSigSel(key: string, on: boolean): void {
+    const s = new Set(this.haSigSel);
+    if (on) s.add(key);
+    else s.delete(key);
+    this.haSigSel = s;
+  }
+
+  /** PLC variables that can be exposed as new HA entities — the target
+      POU's own interface (so the generated variable block resolves). */
+  private haSignalRows(pou: Pou): IfaceVar[] {
+    return pou.interface.filter(
+      (v) => v.kind === 'var' || v.kind === 'var_output' || v.kind === 'var_in_out',
+    );
+  }
+
+  /** Auto-choose: one signal → FB_HaEntity; several → one FB_HaBridge
+      group (single MQTT connection). */
+  private addHaBindings(bindings: HaBinding[], pou?: Pou): void {
+    if (!bindings.length) return;
+    if (bindings.length === 1) this.addHaEntityBlock(bindings[0]!, pou);
+    else this.addHaGroupBlock(bindings, pou);
+  }
+
+  /** Ensure a POU variable exists (case-insensitive) and return its name. */
+  private ensurePouVar(pou: Pou, name: string, ty: string): string {
+    const want = name || 'HaSignal';
+    const have = pou.interface.find((v) => v.name.toUpperCase() === want.toUpperCase());
+    if (have && have.type.toUpperCase() === ty.toUpperCase()) return have.name;
+    let n = want;
+    let k = 2;
+    while (pou.interface.some((v) => v.name.toUpperCase() === n.toUpperCase())) n = `${want}_${k++}`;
+    pou.interface.push({ name: n, kind: 'var', type: ty });
+    return n;
+  }
+
+  private uniqueHaInstance(net: Network, base: string): string {
+    const used = new Set(net.blocks.map((b) => (b.instance ?? '').toUpperCase()));
+    let k = 1;
+    while (used.has(`${base}${k}`.toUpperCase())) k++;
+    return `${base}${k}`;
+  }
+
+  /** Insert one FB_HaEntity + variable block(s) for a binding. */
+  private addHaEntityBlock(b: HaBinding, pou?: Pou): boolean {
+    const p = pou ?? this.busDeviceTarget();
+    if (!p) {
+      this.flash('add a POU first — HA signals become blocks in a program');
+      return false;
+    }
+    const ni = this.deviceTargetNet(p);
+    const net = p.networks[ni]!;
+    let nextId = nextNodeId(p);
+    const allocId = () => nextId++;
+    const baseY = this.deviceInsertBaseY(net);
+    const binding: HaBinding = { ...b, var: this.ensurePouVar(p, b.var, b.ty) };
+    const blk: Block = {
+      id: allocId(),
+      kind: 'fb',
+      type_ref: 'FB_HaEntity',
+      instance: this.uniqueHaInstance(net, 'ha'),
+      pos: { x: 30, y: baseY },
+      params: haEntityParams(binding, this.haBroker),
+      exec_order: 0,
+      negated: [],
+      comment: `Home Assistant ${kindLabel(binding.kind)} — ${binding.name}`,
+    };
+    const blocks: Block[] = [blk];
+    const wires: Wire[] = [];
+    const addVar = (role: 'in' | 'out', port: string, x: number) => {
+      const vb: Block = {
+        id: allocId(),
+        kind: 'variable',
+        type_ref: '',
+        role,
+        name: binding.var,
+        pos: { x, y: baseY + 4 },
+        params: {},
+        exec_order: 0,
+        negated: [],
+        comment: '',
+      };
+      blocks.push(vb);
+      wires.push(
+        role === 'out'
+          ? {
+              id: allocId(),
+              src: { block: blk.id, port },
+              dsts: [{ block: vb.id, port: '' }],
+            }
+          : {
+              id: allocId(),
+              src: { block: vb.id, port: '' },
+              dsts: [{ block: blk.id, port }],
+            },
+      );
+    };
+    const inField =
+      binding.kind === 1 || binding.kind === 2 ? 'BVal' : binding.kind === 5 ? 'Txt' : 'Value';
+    const outField =
+      binding.kind === 4
+        ? 'Event'
+        : binding.kind === 6
+          ? 'RxTxt'
+          : binding.kind === 7
+            ? binding.ty === 'BOOL'
+              ? 'OutBVal'
+              : binding.ty.toUpperCase().startsWith('STRING')
+                ? 'OutTxt'
+                : 'OutValue'
+            : binding.kind === 1 || binding.kind === 2
+              ? 'OutBVal'
+              : binding.kind === 5
+                ? 'OutTxt'
+                : 'OutValue';
+    if (binding.direction === 'plc_to_ha' || binding.direction === 'both') addVar('in', inField, 2);
+    if (binding.direction === 'ha_to_plc' || binding.direction === 'both')
+      addVar('out', outField, 56);
+    p.networks[ni] = {
+      ...net,
+      blocks: [...net.blocks, ...blocks],
+      wires: [...net.wires, ...wires],
+    };
+    this.commitPou(p);
+    void this.attachLibSrc('homeassistant', 'ha_entity.st');
+    this.save();
+    this.flash(`added HA ${kindLabel(binding.kind)} — ${binding.name} (${binding.var})`);
+    return true;
+  }
+
+  /** Insert several bindings as one inline-ST block driving a single
+      FB_HaBridge, with every signal exposed as a pin. */
+  private addHaGroupBlock(bindings: HaBinding[], pou?: Pou): boolean {
+    const p = pou ?? this.busDeviceTarget();
+    if (!p) {
+      this.flash('add a POU first — HA signals become blocks in a program');
+      return false;
+    }
+    const ni = this.deviceTargetNet(p);
+    const net = p.networks[ni]!;
+    let nextId = nextNodeId(p);
+    const allocId = () => nextId++;
+    const baseY = this.deviceInsertBaseY(net);
+    const bs = bindings.map((b) => ({ ...b, var: this.ensurePouVar(p, b.var, b.ty) }));
+    const g = haGroup(bs, this.haBroker);
+    const blk: Block = {
+      id: allocId(),
+      kind: 'st',
+      type_ref: 'ST',
+      pos: { x: 30, y: baseY },
+      params: { CODE: g.code },
+      exec_order: 0,
+      negated: [],
+      comment: `Home Assistant — ${bs.length} signals (one FB_HaBridge)`,
+      pins: g.pins,
+    };
+    const blocks: Block[] = [blk];
+    const wires: Wire[] = [];
+    g.signals.forEach((pin) => {
+      const b = bs[pin.binding]!;
+      const vb: Block = {
+        id: allocId(),
+        kind: 'variable',
+        type_ref: '',
+        role: pin.kind === 'var_output' ? 'out' : 'in',
+        name: b.var,
+        pos: { x: pin.kind === 'var_output' ? 56 : 2, y: baseY + pin.binding * 4 },
+        params: {},
+        exec_order: 0,
+        negated: [],
+        comment: '',
+      };
+      blocks.push(vb);
+      wires.push(
+        pin.kind === 'var_output'
+          ? {
+              id: allocId(),
+              src: { block: blk.id, port: pin.name },
+              dsts: [{ block: vb.id, port: '' }],
+            }
+          : {
+              id: allocId(),
+              src: { block: vb.id, port: '' },
+              dsts: [{ block: blk.id, port: pin.name }],
+            },
+      );
+    });
+    p.networks[ni] = {
+      ...net,
+      blocks: [...net.blocks, ...blocks],
+      wires: [...net.wires, ...wires],
+    };
+    this.commitPou(p);
+    void this.attachLibSrc('homeassistant', 'ha_bridge.st');
+    this.save();
+    this.flash(`added Home Assistant group — ${bs.length} signals`);
+    return true;
+  }
+
+  private haAutoKind(ty: string): number {
+    return ty.toUpperCase() === 'BOOL'
+      ? 1
+      : ty.toUpperCase().startsWith('STRING')
+        ? 5
+        : 0;
+  }
+
+  private exposeHaVar(pou: Pou, v: IfaceVar): void {
+    const kind = this.haSignalKind >= 0 ? this.haSignalKind : this.haAutoKind(v.type);
+    const b = signalBinding(
+      v.name,
+      v.type,
+      kind,
+      this.haSignalName.trim() || undefined,
+      this.haSignalUnit.trim() || undefined,
+      this.haSignalDevCls.trim() || undefined,
+      0,
+      kind === 3 ? 100 : 0,
+      kind === 3 ? 1 : 0,
+    );
+    this.addHaBindings([b], pou);
+  }
+
+  private exposeHaSelected(pou: Pou): void {
+    const rows = this.haSignalRows(pou).filter((v) => this.haSigSel.has(v.name));
+    if (!rows.length) return;
+    const bindings = rows.map((v) => {
+      const kind = this.haSignalKind >= 0 ? this.haSignalKind : this.haAutoKind(v.type);
+      return signalBinding(
+        v.name,
+        v.type,
+        kind,
+        this.haSignalName.trim() || undefined,
+        this.haSignalUnit.trim() || undefined,
+        this.haSignalDevCls.trim() || undefined,
+        0,
+        kind === 3 ? 100 : 0,
+        kind === 3 ? 1 : 0,
+      );
+    });
+    this.addHaBindings(bindings, pou);
+    this.haSigSel = new Set();
+  }
+
+  /** Create a new POU variable and expose it as an HA entity. */
+  private createHaSignal(pou: Pou): void {
+    const name = this.haNewName.trim();
+    if (!name) {
+      this.flash('enter a signal name');
+      return;
+    }
+    const vName = this.ensurePouVar(pou, name, this.haNewType);
+    const v = pou.interface.find((x) => x.name === vName);
+    if (!v) return;
+    this.exposeHaVar(pou, v);
+    this.haNewName = '';
+  }
+
+  /** Home Assistant section of the Devices document: REST discovery,
+      entity import, and project-signal export. */
+  private haSection(pou: Pou): TemplateResult {
+    const ents = this.haEntities;
+    const filtered = this.haFiltered();
+    const rows = this.haSignalRows(pou);
+    const sel = this.haSel;
+    return html`
+      <div class="plc-dev-sec plc-ha">
+        <h5 class="plc-busseg-h">
+          Home Assistant
+          <span class="plc-dim">discovery · signals · target ${pou.name}</span>
+        </h5>
+        <div class="plc-ha-conn">
+          <input
+            class="fbd-in wide"
+            title="Home Assistant URL (REST API, e.g. http://homeassistant.local:8123)"
+            placeholder="http://homeassistant.local:8123"
+            .value=${this.haUrl}
+            @change=${(e: Event) => this.setHaUrl((e.target as HTMLInputElement).value)}
+          />
+          <input
+            class="fbd-in wide"
+            type="password"
+            title="Long-lived access token (HA Profile → Security). Kept for this tab only."
+            placeholder="long-lived access token"
+            .value=${this.haToken}
+            @change=${(e: Event) => this.setHaToken((e.target as HTMLInputElement).value)}
+          />
+          <button
+            class="chip-btn"
+            ?disabled=${this.haScanning}
+            title="fetch /api/states and normalize entities"
+            @click=${() => void this.haScan()}
+          >
+            ${this.haScanning ? 'scanning…' : 'scan'}
+          </button>
+        </div>
+        ${this.haErr ? html`<p class="fbd-warn">${this.haErr}</p>` : nothing}
+        <details class="plc-ha-broker">
+          <summary class="plc-dim">
+            MQTT broker / device — ${this.haBroker.dev} @ ${this.haBroker.host}:${this.haBroker.port}
+          </summary>
+          ${this.haBrokerCard()}
+        </details>
+        ${
+          ents
+            ? this.haEntityTable(filtered, pou)
+            : html`<p class="plc-dim">
+                scan to list Home Assistant entities. Importing mirrors an existing entity's state into a
+                PLC variable (HA <code>mqtt_statestream</code>); the PLC-signals table below creates new
+                HA entities via MQTT discovery.
+              </p>`
+        }
+        <h5 class="plc-busseg-h">
+          PLC signals
+          <span class="plc-dim">expose ${pou.name} variables as new HA entities</span>
+        </h5>
+        <div class="plc-ha-filter">
+          <select
+            title="HA entity kind — defaults from the variable type"
+            @change=${(e: Event) => {
+              this.haSignalKind = Number((e.target as HTMLSelectElement).value);
+            }}
+          >
+            <option value="-1" ?selected=${this.haSignalKind === -1}>
+              auto — infer from the variable type
+            </option>
+            ${HA_KINDS.map(
+              (k) =>
+                html`<option value=${k.kind} ?selected=${k.kind === this.haSignalKind}>
+                  ${k.label} — ${k.hint}
+                </option>`,
+            )}
+          </select>
+          <input
+            class="fbd-in"
+            placeholder="name (optional)"
+            .value=${this.haSignalName}
+            @change=${(e: Event) => {
+              this.haSignalName = (e.target as HTMLInputElement).value;
+            }}
+          />
+          <input
+            class="fbd-in"
+            placeholder="unit"
+            .value=${this.haSignalUnit}
+            @change=${(e: Event) => {
+              this.haSignalUnit = (e.target as HTMLInputElement).value;
+            }}
+          />
+          <input
+            class="fbd-in"
+            placeholder="device class"
+            .value=${this.haSignalDevCls}
+            @change=${(e: Event) => {
+              this.haSignalDevCls = (e.target as HTMLInputElement).value;
+            }}
+          />
+          <button
+            class="chip-btn"
+            ?disabled=${this.haSigSel.size === 0}
+            title="expose the selected variables (1 → FB_HaEntity, several → one FB_HaBridge)"
+            @click=${() => this.exposeHaSelected(pou)}
+          >
+            expose selected${this.haSigSel.size ? ` (${this.haSigSel.size})` : ''}
+          </button>
+        </div>
+        <div class="plc-ha-filter">
+          <input
+            class="fbd-in"
+            placeholder="new signal name"
+            .value=${this.haNewName}
+            @change=${(e: Event) => {
+              this.haNewName = (e.target as HTMLInputElement).value;
+            }}
+          />
+          <select
+            title="IEC type of the new POU variable"
+            @change=${(e: Event) => {
+              this.haNewType = (e.target as HTMLSelectElement).value;
+            }}
+          >
+            ${['LREAL', 'REAL', 'BOOL', 'INT', 'DINT', 'STRING[63]'].map(
+              (t) =>
+                html`<option value=${t} ?selected=${t === this.haNewType}>${t}</option>`,
+            )}
+          </select>
+          <button
+            class="chip-btn"
+            ?disabled=${!this.haNewName.trim()}
+            title="declare the variable in ${pou.name} and expose it immediately"
+            @click=${() => this.createHaSignal(pou)}
+          >
+            + create &amp; expose
+          </button>
+        </div>
+        ${
+          rows.length
+            ? html`<table class="plc-table plc-ha-table">
+                <thead>
+                  <tr><th></th><th>variable</th><th>type</th><th>suggested kind</th><th></th></tr>
+                </thead>
+                <tbody>
+                  ${rows.map((v) => {
+                    const suggested = this.haAutoKind(v.type);
+                    return html`<tr>
+                      <td>
+                        <input
+                          type="checkbox"
+                          .checked=${this.haSigSel.has(v.name)}
+                          @change=${(e: Event) =>
+                            this.toggleHaSigSel(v.name, (e.target as HTMLInputElement).checked)}
+                        />
+                      </td>
+                      <td>${v.name}</td>
+                      <td class="plc-dim">${v.type}</td>
+                      <td class="plc-dim">${kindLabel(suggested)}</td>
+                      <td>
+                        <button
+                          class="chip-btn"
+                          title="expose ${v.name} as a new HA entity"
+                          @click=${() => this.exposeHaVar(pou, v)}
+                        >
+                          + expose
+                        </button>
+                      </td>
+                    </tr>`;
+                  })}
+                </tbody>
+              </table>`
+            : html`<p class="plc-dim">${pou.name} has no variables yet — add an interface variable first.</p>`
+        }
+      </div>
+    `;
+  }
+
+  private haBrokerCard(): TemplateResult {
+    const b = this.haBroker;
+    const text = (key: keyof HaBroker, label: string, val: string) => html`
+      <label class="plc-ha-field"
+        >${label}
+        <input
+          class="fbd-in"
+          .value=${val}
+          @change=${(e: Event) => this.setHaBroker({ [key]: (e.target as HTMLInputElement).value })}
+        />
+      </label>
+    `;
+    return html`
+      <div class="plc-ha-grid">
+        ${text('dev', 'device', b.dev)} ${text('host', 'host', b.host)}
+        <label class="plc-ha-field"
+          >port
+          <input
+            class="fbd-in"
+            type="number"
+            .value=${String(b.port)}
+            @change=${(e: Event) =>
+              this.setHaBroker({ port: Number((e.target as HTMLInputElement).value) || 1883 })}
+          />
+        </label>
+        ${text('user', 'user', b.user)} ${text('pass', 'pass', b.pass)}
+        <label class="plc-ha-field plc-ha-check"
+          ><input
+            type="checkbox"
+            .checked=${b.useTls}
+            @change=${(e: Event) =>
+              this.setHaBroker({ useTls: (e.target as HTMLInputElement).checked })}
+          />
+          TLS</label
+        >
+        <label class="plc-ha-field plc-ha-check"
+          ><input
+            type="checkbox"
+            .checked=${b.insecure}
+            @change=${(e: Event) =>
+              this.setHaBroker({ insecure: (e.target as HTMLInputElement).checked })}
+          />
+          insecure</label
+        >
+        <label class="plc-ha-field"
+          >cycle
+          <input
+            class="fbd-in"
+            type="number"
+            step="0.01"
+            .value=${String(b.cycle)}
+            @change=${(e: Event) =>
+              this.setHaBroker({ cycle: Number((e.target as HTMLInputElement).value) || 0.1 })}
+          />
+        </label>
+      </div>
+    `;
+  }
+
+  private haEntityTable(ents: HaEntity[], pou: Pou): TemplateResult {
+    if (!ents.length) {
+      return html`<p class="plc-dim">
+        no entities match — ${this.haEntities?.length ?? 0} discovered
+      </p>`;
+    }
+    const sel = this.haSel;
+    return html`
+      <div class="plc-ha-filter">
+        <input
+          class="fbd-in"
+          placeholder="filter entities…"
+          .value=${this.haFilter}
+          @input=${(e: Event) => {
+            this.haFilter = (e.target as HTMLInputElement).value;
+          }}
+        />
+        <select
+          @change=${(e: Event) => {
+            this.haDomain = (e.target as HTMLSelectElement).value;
+          }}
+        >
+          <option value="">all domains</option>
+          ${['sensor', 'binary_sensor', 'switch', 'light', 'number', 'text', 'button', 'event'].map(
+            (d) => html`<option value=${d} ?selected=${d === this.haDomain}>${d}</option>`,
+          )}
+        </select>
+        <button
+          class="chip-btn"
+          ?disabled=${sel.size === 0}
+          title="mirror the selected entities into PLC variables (HA MQTT statestream)"
+          @click=${() => {
+            const all = this.haEntities ?? [];
+            const bs = all.filter((e) => sel.has(e.entity_id)).map((e) => importBinding(e));
+            this.addHaBindings(bs, pou);
+            this.haSel = new Set();
+          }}
+        >
+          import selected${sel.size ? ` (${sel.size})` : ''}
+        </button>
+      </div>
+      <table class="plc-table plc-ha-table">
+        <thead>
+          <tr><th></th><th>entity</th><th>state</th><th>unit</th><th>kind</th><th></th></tr>
+        </thead>
+        <tbody>
+          ${ents.slice(0, 300).map(
+            (e) => html`<tr>
+              <td>
+                <input
+                  type="checkbox"
+                  .checked=${sel.has(e.entity_id)}
+                  @change=${(ev: Event) =>
+                    this.toggleHaSel(e.entity_id, (ev.target as HTMLInputElement).checked)}
+                />
+              </td>
+              <td>
+                ${e.entity_id}<br /><span class="plc-dim">${e.name}</span>
+              </td>
+              <td>${e.state}</td>
+              <td>${e.unit ?? ''}</td>
+              <td class="plc-dim">${kindLabel(7)}</td>
+              <td>
+                <button
+                  class="chip-btn"
+                  title="mirror ${e.entity_id} into a PLC variable (requires HA mqtt_statestream)"
+                  @click=${() => this.addHaBindings([importBinding(e)], pou)}
+                >
+                  + import
+                </button>
+              </td>
+            </tr>`,
+          )}
+        </tbody>
+      </table>
+      ${ents.length > 300
+        ? html`<p class="plc-dim">showing 300 of ${ents.length} — filter to narrow</p>`
+        : nothing}
+    `;
   }
 
   /** Place a catalog entity FB (FB_HaEntity, mqtt blocks, IO-Link, …)
