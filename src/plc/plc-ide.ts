@@ -5966,17 +5966,20 @@ export class TetherPlcIde extends LitElement {
     d.log = '';
     this.requestUpdate();
     try {
-      const r = await this.ctl.meta<{ exit: number; stderr: string; fleet: string }>(
-        'bus_scan',
-        {
-          ...(busParam ? { bus: busParam } : {}),
-          ...(link === 'raw'
-            ? { iface: (d.iface || this.busIfaceAuto).trim() }
-            : { peer: d.peer, port: d.port }),
-        },
-      );
-      d.log = r.stderr?.trim() ?? '';
-      if (r.exit !== 0)
+      const r = await this.ctl.meta<{
+        exit: number;
+        stderr: string;
+        stdout?: string;
+        timed_out?: boolean;
+        fleet: string;
+      }>('bus_scan', {
+        ...(busParam ? { bus: busParam } : {}),
+        ...(link === 'raw'
+          ? { iface: (d.iface || this.busIfaceAuto).trim() }
+          : { peer: d.peer, port: d.port }),
+      });
+      d.log = [r.stdout?.trim(), r.stderr?.trim()].filter(Boolean).join('\n');
+      if (r.exit !== 0 && !r.timed_out)
         d.log += `${d.log ? '\n' : ''}(scan exited ${r.exit} — EtherCAT discovery needs a live bus or UDP slave chain)`;
       if (link === 'udp' && d.peer.trim() && !this.busPeerRecent.includes(d.peer.trim())) {
         this.busPeerRecent = [d.peer.trim(), ...this.busPeerRecent].slice(0, 6);
