@@ -6,8 +6,12 @@ import {
   exportBinding,
   haEntityParams,
   haGroup,
+  haSyncGroup,
+  haTransportGroup,
+  haUrlParts,
   importBinding,
   kindForDomain,
+  linkCode,
   signalBinding,
   stLit,
   tyForKind,
@@ -137,5 +141,56 @@ describe('Home Assistant binding model', () => {
       url: 'http://ha:8123',
       token: 'tok',
     });
+  });
+});
+
+describe('transport selection + readout metadata', () => {
+  it('splits ha urls into host/port', () => {
+    expect(haUrlParts('http://ha.local:8123')).toEqual({ host: 'ha.local', port: 8123 });
+    expect(haUrlParts('http://192.168.1.5')).toEqual({ host: '192.168.1.5', port: 8123 });
+    expect(linkCode('mqtt')).toBe(1);
+    expect(linkCode('api')).toBe(2);
+    expect(linkCode('auto')).toBe(0);
+  });
+
+  it('carries discovery metadata into bindings', () => {
+    const rich: HaEntity = {
+      ...sensor,
+      state_class: 'measurement',
+      icon: 'mdi:thermometer',
+      precision: 1,
+    };
+    const exp = exportBinding(rich);
+    expect(exp.stateClass).toBe('measurement');
+    expect(exp.icon).toBe('mdi:thermometer');
+    expect(exp.precision).toBe(1);
+    expect(exp.entityId).toBe('sensor.outdoor_temperature');
+  });
+
+  it('haSyncGroup emits one FB_HaSync per binding with link wiring', () => {
+    const b = { ...signalBinding('Main.PV', 'LREAL', 0), stateClass: 'measurement', precision: 1 };
+    const broker = {
+      ...HA_BROKER_DEFAULT,
+      link: 'auto' as const,
+      haUrl: 'http://ha.local:8123',
+      haToken: 'tok',
+    };
+    const g = haSyncGroup([b], broker);
+    expect(g.pins.some((p) => p.type === 'FB_HaSync')).toBe(true);
+    expect(g.code).toContain('sync1.HaHost := \'ha.local\';');
+    expect(g.code).toContain('sync1.HaToken := \'tok\';');
+    expect(g.code).toContain('sync1.Link := 0;');
+    expect(g.code).toContain("sync1.StatCls := 'measurement';");
+    expect(g.code).toContain('sync1.Prec := 1;');
+    expect(g.code).toContain('sync1();');
+  });
+
+  it('haTransportGroup dispatches on the broker link', () => {
+    const b = signalBinding('Main.PV', 'LREAL', 0);
+    const mqtt = haTransportGroup([b], { ...HA_BROKER_DEFAULT, link: 'mqtt' });
+    expect(mqtt.pins.some((p) => p.type === 'FB_HaBridge')).toBe(true);
+    const api = haTransportGroup([b], { ...HA_BROKER_DEFAULT, link: 'api' });
+    expect(api.pins.some((p) => p.type === 'FB_HaSync')).toBe(true);
+    expect(api.code).toContain('Link := 2;');
   });
 });

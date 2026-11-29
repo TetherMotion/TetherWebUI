@@ -96,6 +96,7 @@ import {
   discoverHa,
   haEntityParams,
   haGroup,
+  haTransportGroup,
   importBinding,
   kindLabel,
   signalBinding,
@@ -6660,7 +6661,8 @@ export class TetherPlcIde extends LitElement {
     const allocId = () => nextId++;
     const baseY = this.deviceInsertBaseY(net);
     const bs = bindings.map((b) => ({ ...b, var: this.ensurePouVar(p, b.var, b.ty) }));
-    const g = haGroup(bs, this.haBroker);
+    const broker: HaBroker = { ...this.haBroker, haUrl: this.haUrl, haToken: this.haToken };
+    const g = haTransportGroup(bs, broker);
     const blk: Block = {
       id: allocId(),
       kind: 'st',
@@ -6669,7 +6671,7 @@ export class TetherPlcIde extends LitElement {
       params: { CODE: g.code },
       exec_order: 0,
       negated: [],
-      comment: `Home Assistant — ${bs.length} signals (one FB_HaBridge)`,
+      comment: `Home Assistant — ${bs.length} signals (${broker.link === 'mqtt' ? 'FB_HaBridge' : 'FB_HaSync ' + broker.link})`,
       pins: g.pins,
     };
     const blocks: Block[] = [blk];
@@ -7027,7 +7029,25 @@ export class TetherPlcIde extends LitElement {
               this.setHaBroker({ cycle: Number((e.target as HTMLInputElement).value) || 0.1 })}
           />
         </label>
+        <label class="plc-ha-field"
+          >link
+          <select
+            @change=${(e: Event) =>
+              this.setHaBroker({ link: (e.target as HTMLSelectElement).value as HaBroker['link'] })}
+          >
+            <option value="mqtt" ?selected=${b.link === 'mqtt'}>mqtt</option>
+            <option value="auto" ?selected=${b.link === 'auto'}>auto (mqtt+api)</option>
+            <option value="api" ?selected=${b.link === 'api'}>api (REST)</option>
+          </select>
+        </label>
       </div>
+      ${b.link !== 'mqtt'
+        ? html`<p class="plc-dim">
+            ${b.link === 'auto'
+              ? 'auto: MQTT first, REST fallback — entity creation stays MQTT discovery.'
+              : 'api: REST only (http://) — needs the URL + long-lived token above; entity creation is unavailable.'}
+          </p>`
+        : ''}
     `;
   }
 

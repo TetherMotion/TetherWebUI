@@ -22,6 +22,10 @@ export interface HaEntity {
   min?: number;
   max?: number;
   step?: number;
+  state_class?: string;
+  icon?: string;
+  entity_category?: string;
+  precision?: number;
   kind: number;
   direction: 'plc_to_ha' | 'ha_to_plc' | 'both';
   supported: boolean;
@@ -47,6 +51,16 @@ export interface HaBinding {
   /** IEC type of `var`. */
   ty: string;
   direction: 'plc_to_ha' | 'ha_to_plc' | 'both';
+  /** REST entity path (domain.object) — defaults to `<domain>.<objId>`. */
+  entityId: string;
+  /** HA state_class (measurement/total/total_increasing) — readout metadata. */
+  stateClass: string;
+  /** mdi icon override. */
+  icon: string;
+  /** HA entity category (config/diagnostic). */
+  entityCategory: string;
+  /** suggested display precision; -1 omits. */
+  precision: number;
 }
 
 export interface HaBroker {
@@ -63,6 +77,12 @@ export interface HaBroker {
   cert: string;
   key: string;
   cycle: number;
+  /** runtime transport: mqtt (default), api (REST), auto (MQTT first). */
+  link: 'mqtt' | 'api' | 'auto';
+  /** HA base URL for the REST path (http://host:8123). */
+  haUrl: string;
+  /** long-lived access token (REST path). */
+  haToken: string;
 }
 
 export const HA_BROKER_DEFAULT: HaBroker = {
@@ -79,6 +99,9 @@ export const HA_BROKER_DEFAULT: HaBroker = {
   cert: '',
   key: '',
   cycle: 0.1,
+  link: 'mqtt',
+  haUrl: 'http://homeassistant.local:8123',
+  haToken: '',
 };
 
 export const HA_KINDS: { kind: number; label: string; hint: string }[] = [
@@ -217,6 +240,11 @@ export function importBinding(e: HaEntity, varName?: string): HaBinding {
     var: pin,
     ty: tyForKind(7, e.domain),
     direction: 'ha_to_plc',
+    entityId: e.entity_id,
+    stateClass: e.state_class ?? '',
+    icon: e.icon ?? '',
+    entityCategory: e.entity_category ?? '',
+    precision: e.precision ?? -1,
   };
 }
 
@@ -237,6 +265,11 @@ export function exportBinding(e: HaEntity, varName?: string): HaBinding {
     var: pin,
     ty: tyForKind(e.kind, e.domain),
     direction: directionForKind(e.kind),
+    entityId: e.entity_id,
+    stateClass: e.state_class ?? '',
+    icon: e.icon ?? '',
+    entityCategory: e.entity_category ?? '',
+    precision: e.precision ?? -1,
   };
 }
 
@@ -266,6 +299,11 @@ export function signalBinding(
     var: stem,
     ty,
     direction: directionForKind(kind),
+    entityId: '',
+    stateClass: '',
+    icon: '',
+    entityCategory: '',
+    precision: -1,
   };
 }
 
@@ -431,6 +469,145 @@ export function haGroup(bindings: HaBinding[], broker: HaBroker): HaGroup {
   });
   for (let k = 1; k <= nbridges; k++) lines.push(`br${k}();`);
   return { pins, signals, code: lines.join('\n') };
+}
+
+/** host/port split for the REST link. */
+export function haUrlParts(url: string): { host: string; port: number } {
+  const m = url.match(/^https?:\/\/([^:/\s]+)(?::(\d+))?/);
+  return { host: m?.[1] ?? 'homeassistant.local', port: m?.[2] ? Number(m[2]) : 8123 };
+}
+
+/** Link enum the ST blocks use: 0 auto, 1 mqtt, 2 api. */
+export function linkCode(link: HaBroker['link']): number {
+  return link === 'api' ? 2 : link === 'mqtt' ? 1 : 0;
+}
+
+/**
+ * Build one `FB_HaSync` group for several bindings (link auto/api).
+ * Unlike `haGroup`'s channel fan-out this is one FB per signal: the
+ * sync block owns both the MQTT entity and the REST exchange and picks
+ * the live transport at runtime.  Entity creation stays MQTT
+ * discovery; the API path covers readout/state write/service command
+ * plus push events (the wrapper's websocket subscription).
+ */
+export function haSyncGroup(bindings: HaBinding[], broker: HaBroker): HaGroup {
+  const hp = haUrlParts(broker.haUrl);
+  const pins: IfaceVar[] = [];
+  const signals: HaGroupPin[] = [];
+  bindings.forEach((b, i) => {
+    pins.push({ name: `sync${i + 1}`, kind: 'var', type: 'FB_HaSync' });
+  });
+  pins.push({ name: 'init', kind: 'var', type: 'BOOL' });
+  bindings.forEach((b, i) => {
+    const n = i + 1;
+    if (b.direction === 'plc_to_ha' || b.direction === 'both') {
+      pins.push({ name: `S${n}`, kind: 'var_input', type: b.ty });
+      signals.push({ name: `S${n}`, kind: 'var_input', type: b.ty, binding: i });
+    }
+    if (b.direction === 'ha_to_plc') {
+      pins.push({ name: `S${n}`, kind: 'var_output', type: b.ty });
+      signals.push({ name: `S${n}`, kind: 'var_output', type: b.ty, binding: i });
+    } else if (b.direction === 'both') {
+      pins.push({ name: `S${n}_STATE`, kind: 'var_output', type: b.ty });
+      signals.push({ name: `S${n}_STATE`, kind: 'var_output', type: b.ty, binding: i });
+    }
+    if (b.direction === 'both') {
+      pins.push({ name: `last${n}`, kind: 'var', type: b.ty });
+    }
+  });
+
+  const lines: string[] = [];
+  lines.push('IF NOT init THEN');
+  bindings.forEach((b, i) => {
+    const p = `sync${i + 1}`;
+    lines.push(`    ${p}.Execute := TRUE;`);
+    lines.push(`    ${p}.CycleTime := ${fmtNum(broker.cycle)};`);
+    lines.push(`    ${p}.Dev := ${stLit(broker.dev)};`);
+    lines.push(`    ${p}.Host := ${stLit(broker.host)};`);
+    lines.push(`    ${p}.Port := ${broker.port};`);
+    lines.push(`    ${p}.User := ${stLit(broker.user)};`);
+    lines.push(`    ${p}.Pass := ${stLit(broker.pass)};`);
+    lines.push(`    ${p}.MqttVer := ${broker.mqttVer};`);
+    lines.push(`    ${p}.Transport := ${broker.transport};`);
+    if (broker.useTls) lines.push(`    ${p}.UseTls := TRUE;`);
+    if (broker.insecure) lines.push(`    ${p}.TlsInsecure := TRUE;`);
+    lines.push(`    ${p}.HaHost := ${stLit(hp.host)};`);
+    lines.push(`    ${p}.HaPort := ${hp.port};`);
+    lines.push(`    ${p}.HaToken := ${stLit(broker.haToken)};`);
+    lines.push(`    ${p}.HaCycle := T#100ms;`);
+    lines.push(`    ${p}.En := TRUE;`);
+    lines.push(`    ${p}.Kind := ${b.kind};`);
+    lines.push(`    ${p}.ObjId := ${stLit(b.objId)};`);
+    const eid = b.entityId || `${b.kind === 7 ? 'sensor' : domainForKind(b.kind)}.${b.objId}`;
+    lines.push(`    ${p}.EntityId := ${stLit(eid)};`);
+    lines.push(`    ${p}.Name := ${stLit(b.name)};`);
+    if (b.unit) lines.push(`    ${p}.Unit := ${stLit(b.unit)};`);
+    if (b.deviceClass) lines.push(`    ${p}.DevCls := ${stLit(b.deviceClass)};`);
+    if (b.stateClass) lines.push(`    ${p}.StatCls := ${stLit(b.stateClass)};`);
+    if (b.icon) lines.push(`    ${p}.Icon := ${stLit(b.icon)};`);
+    if (b.precision >= 0) lines.push(`    ${p}.Prec := ${b.precision};`);
+    if (b.topic) lines.push(`    ${p}.Topic := ${stLit(b.topic)};`);
+    if (b.min !== 0 || b.max !== 0) {
+      lines.push(`    ${p}.MinV := ${fmtNum(b.min)};`);
+      lines.push(`    ${p}.MaxV := ${fmtNum(b.max)};`);
+    }
+    if (b.step) lines.push(`    ${p}.StepV := ${fmtNum(b.step)};`);
+    lines.push(`    ${p}.Link := ${linkCode(broker.link)};`);
+  });
+  lines.push('    init := TRUE;');
+  lines.push('END_IF;');
+
+  bindings.forEach((b, i) => {
+    const n = i + 1;
+    const p = `sync${i + 1}`;
+    const field = b.kind === 1 || b.kind === 2 ? 'BVal' : b.kind === 5 ? 'Txt' : 'Value';
+    if (b.direction === 'plc_to_ha' || b.direction === 'both') {
+      if (b.direction === 'both') {
+        lines.push(`IF S${n} <> last${n} THEN ${p}.${field} := S${n}; last${n} := S${n}; END_IF;`);
+      } else {
+        lines.push(`${p}.${field} := S${n};`);
+      }
+    }
+    if (b.direction === 'ha_to_plc' || b.direction === 'both') {
+      const out = b.direction === 'both' ? `S${n}_STATE` : `S${n}`;
+      const src =
+        b.ty === 'BOOL'
+          ? `${p}.OutBVal`
+          : b.ty.toUpperCase().startsWith('STRING')
+            ? `${p}.OutTxt`
+            : `${p}.OutValue`;
+      lines.push(`${out} := ${src};`);
+    }
+  });
+  bindings.forEach((b, i) => lines.push(`sync${i + 1}();`));
+  return { pins, signals, code: lines.join('\n') };
+}
+
+/** kind → HA domain used for the REST entity path when no id is set. */
+export function domainForKind(kind: number): string {
+  switch (kind) {
+    case 0:
+      return 'sensor';
+    case 1:
+      return 'binary_sensor';
+    case 2:
+      return 'switch';
+    case 3:
+      return 'number';
+    case 4:
+      return 'button';
+    case 5:
+      return 'text';
+    case 6:
+      return 'event';
+    default:
+      return 'sensor';
+  }
+}
+
+/** Pick the group generator for the broker's configured transport. */
+export function haTransportGroup(bindings: HaBinding[], broker: HaBroker): HaGroup {
+  return broker.link === 'mqtt' ? haGroup(bindings, broker) : haSyncGroup(bindings, broker);
 }
 
 /** Call the shared `ha_discover` meta-op. */
