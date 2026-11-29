@@ -15,7 +15,10 @@ import {
  * fallback input; UDP mode shows peer/port.
  */
 
-const buslink = (page: import('@playwright/test').Page) => page.locator('.plc-buslink');
+/* the default (root) bus card is the first .plc-buscard — named bus
+   cards and the "+ bus" form render their own .plc-buslink rows */
+const buslink = (page: import('@playwright/test').Page) =>
+  page.locator('.plc-buscard').first().locator('.plc-buslink');
 
 test.describe('discovery card', () => {
   test('transport picker shows contextual fields with smart defaults', async ({
@@ -37,9 +40,12 @@ test.describe('discovery card', () => {
     // serialize through one backend worker, so it can queue behind
     // slower ops) before judging the transport default.
     await page.waitForFunction(
-      () =>
-        ((document.querySelector('tether-plc-ide') as { busLink?: string } | null)
-          ?.busLink ?? '') !== '',
+      () => {
+        const el = document.querySelector('tether-plc-ide') as
+          | { busIfaces?: unknown[]; busIfaceErr?: string }
+          | null;
+        return el != null && (el.busIfaces !== undefined || !!el.busIfaceErr);
+      },
       undefined,
       { timeout: 15_000 },
     );

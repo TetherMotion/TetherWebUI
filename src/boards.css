@@ -3160,6 +3160,46 @@ tile-frame {
   width: 130px;
 }
 
+/* bus manager — one card per EtherCAT segment (default + named
+   buses), each with its own link editor, pump lifecycle and tree */
+.plc-buscard {
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 8px 0;
+}
+.plc-buscard-new {
+  border-style: dashed;
+}
+.plc-buscard-h {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.plc-buscard-h b {
+  font-size: 13px;
+}
+.plc-buscard .plc-buslink {
+  margin: 4px 0;
+}
+.plc-busstat {
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  color: var(--dim, #888);
+}
+.plc-busstat-run {
+  color: var(--ok, #2ea043);
+  border-color: var(--ok, #2ea043);
+}
+.plc-busstat-exit {
+  color: var(--warn, #d29922);
+  border-color: var(--warn, #d29922);
+}
+
 /* bus tree — segmented EtherCAT topology, one card per EK1100 segment */
 .plc-busseg {
   border: 1px solid var(--glass-border);

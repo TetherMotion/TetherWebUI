@@ -258,30 +258,34 @@ describe('plc-ide discovery card', () => {
     stubCtl(el, meta);
     await showDiscovery(el);
 
+    /* the default (root) bus card is the first .plc-buscard — the
+       "+ bus" form renders a second .plc-buslink row */
+    const card = el.querySelector<HTMLElement>('.plc-buscard')!;
+
     // transport picker rendered, raw auto-selected
-    const segs = [...el.querySelectorAll<HTMLButtonElement>('.plc-ops .chip-btn')].map((b) =>
+    const segs = [...card.querySelectorAll<HTMLButtonElement>('.plc-ops .chip-btn')].map((b) =>
       b.textContent?.trim(),
     );
     expect(segs).toContain('EtherCAT/UDP');
     expect(segs).toContain('raw NIC');
-    const active = el.querySelector<HTMLButtonElement>('.plc-ops .chip-btn.active');
+    const active = card.querySelector<HTMLButtonElement>('.plc-ops .chip-btn.active');
     expect(active?.textContent?.trim()).toBe('raw NIC');
 
     // NIC select shows the auto-picked physical NIC, peer field hidden
-    const sel = el.querySelector<HTMLSelectElement>('select.fbd-in');
+    const sel = card.querySelector<HTMLSelectElement>('select.fbd-in');
     expect(sel).toBeTruthy();
     expect(sel!.value).toBe('enp6s0');
     expect([...sel!.querySelectorAll('option')].some((o) => o.textContent?.includes('auto'))).toBe(
       true,
     );
-    const inputs = [...el.querySelectorAll<HTMLInputElement>('input.fbd-in')].map(
+    const inputs = [...card.querySelectorAll<HTMLInputElement>('input.fbd-in')].map(
       (i) => i.placeholder,
     );
     expect(inputs).not.toContain('peer');
 
     // scan sends iface only (no peer/port leakage)
     meta.mockClear();
-    [...el.querySelectorAll<HTMLButtonElement>('.plc-ops .chip-btn')]
+    [...card.querySelectorAll<HTMLButtonElement>('.plc-ops .chip-btn')]
       .find((b) => b.textContent?.trim() === 'scan bus')!
       .click();
     await new Promise((r) => setTimeout(r, 0));
@@ -307,15 +311,16 @@ describe('plc-ide discovery card', () => {
     stubCtl(el, meta);
     await showDiscovery(el);
 
-    const active = el.querySelector<HTMLButtonElement>('.plc-ops .chip-btn.active');
+    const card = el.querySelector<HTMLElement>('.plc-buscard')!;
+    const active = card.querySelector<HTMLButtonElement>('.plc-ops .chip-btn.active');
     expect(active?.textContent?.trim()).toBe('EtherCAT/UDP');
-    const peer = el.querySelector<HTMLInputElement>('input[list="plc-bus-peers"]');
+    const peer = card.querySelector<HTMLInputElement>('input[list="plc-bus-peers"]');
     expect(peer).toBeTruthy();
     expect(peer!.value).toBe('127.0.0.1');
-    expect(el.querySelector('datalist#plc-bus-peers')).toBeTruthy();
+    expect(card.querySelector('datalist#plc-bus-peers')).toBeTruthy();
 
     meta.mockClear();
-    [...el.querySelectorAll<HTMLButtonElement>('.plc-ops .chip-btn')]
+    [...card.querySelectorAll<HTMLButtonElement>('.plc-ops .chip-btn')]
       .find((b) => b.textContent?.trim() === 'scan bus')!
       .click();
     await new Promise((r) => setTimeout(r, 0));
@@ -334,25 +339,26 @@ describe('plc-ide discovery card', () => {
     );
     await showDiscovery(el);
 
+    const card = el.querySelector<HTMLElement>('.plc-buscard')!;
     // raw → select; switch to udp → peer input appears, select gone
-    expect(el.querySelector('select.fbd-in')).toBeTruthy();
-    [...el.querySelectorAll<HTMLButtonElement>('.plc-ops .chip-btn')]
+    expect(card.querySelector('select.fbd-in')).toBeTruthy();
+    [...card.querySelectorAll<HTMLButtonElement>('.plc-ops .chip-btn')]
       .find((b) => b.textContent?.trim() === 'EtherCAT/UDP')!
       .click();
     await el.updateComplete;
-    expect(el.querySelector('select.fbd-in')).toBeFalsy();
-    expect(el.querySelector('input[list="plc-bus-peers"]')).toBeTruthy();
+    expect(card.querySelector('select.fbd-in')).toBeFalsy();
+    expect(card.querySelector('input[list="plc-bus-peers"]')).toBeTruthy();
 
     // back to raw → select again; 'other…' yields the manual fallback
-    [...el.querySelectorAll<HTMLButtonElement>('.plc-ops .chip-btn')]
+    [...card.querySelectorAll<HTMLButtonElement>('.plc-ops .chip-btn')]
       .find((b) => b.textContent?.trim() === 'raw NIC')!
       .click();
     await el.updateComplete;
-    const sel = el.querySelector<HTMLSelectElement>('select.fbd-in')!;
+    const sel = card.querySelector<HTMLSelectElement>('select.fbd-in')!;
     sel.value = '__custom';
     sel.dispatchEvent(new Event('change'));
     await el.updateComplete;
-    const manual = el.querySelector<HTMLInputElement>('input.fbd-in[placeholder="iface"]');
+    const manual = card.querySelector<HTMLInputElement>('input.fbd-in[placeholder="iface"]');
     expect(manual).toBeTruthy();
     el.remove();
   });
@@ -404,16 +410,121 @@ describe('plc-ide discovery card', () => {
       fleet: '',
     }));
     stubCtl(el, meta);
-    // force raw mode with no iface_list data and no iface picked
-    (el as unknown as { busLink: string }).busLink = 'raw';
+    // force raw mode with no iface_list data and no iface picked —
+    // drafts replaced the old busLink field
+    (el as unknown as { busDraft(n: string): { link: string } }).busDraft('').link = 'raw';
     await showDiscovery(el);
 
-    [...el.querySelectorAll<HTMLButtonElement>('.plc-ops .chip-btn')]
+    const card = el.querySelector<HTMLElement>('.plc-buscard')!;
+    [...card.querySelectorAll<HTMLButtonElement>('.plc-ops .chip-btn')]
       .find((b) => b.textContent?.trim() === 'scan bus')!
       .click();
     await el.updateComplete;
     expect(meta.mock.calls.some(([op]) => op === 'bus_scan')).toBe(false);
     expect(el.textContent).toContain('pick an interface first');
+    el.remove();
+  });
+
+  it('adds a named bus via the + bus form and scans into its namespace', async () => {
+    seed();
+    const el = await mount();
+    const meta = vi.fn(async (op: string, _fields: Record<string, unknown> = {}) => {
+      if (op === 'iface_list') return { ifaces: [], auto: '' };
+      if (op === 'bus_save') return { saved: 'cell1' };
+      return { exit: 0, stderr: '', fleet: '' };
+    });
+    stubCtl(el, meta);
+    await showDiscovery(el);
+
+    // name + save → bus_save with the UDP link defaults
+    const nameIn = el.querySelector<HTMLInputElement>('.plc-buscard-new input[placeholder="bus name"]')!;
+    nameIn.value = 'cell1';
+    nameIn.dispatchEvent(new Event('input'));
+    await el.updateComplete;
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-buscard-new .chip-btn')]
+      .find((b) => b.textContent?.trim() === 'add bus')!
+      .click();
+    await new Promise((r) => setTimeout(r, 0));
+    const save = meta.mock.calls.find(([op]) => op === 'bus_save');
+    expect(save?.[1]).toMatchObject({ name: 'cell1', kind: 'udp', peer: '127.0.0.1', port: 34980, hz: 500 });
+    el.remove();
+  });
+
+  it('renders named bus cards with lifecycle ops and bus-qualified scans', async () => {
+    seed();
+    const el = await mount();
+    const meta = vi.fn(async (op: string, _fields: Record<string, unknown> = {}) => {
+      if (op === 'iface_list') return { ifaces: [], auto: '' };
+      return { ok: true };
+    });
+    stubCtl(el, meta);
+    // GET /bus payload with one configured named bus
+    (el as unknown as { ctl: { url: string } }).ctl.url = 'http://bus.test';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        ({
+          ok: true,
+          json: async () => ({
+            simdir: '/s',
+            buses: [
+              {
+                name: 'cell1',
+                configured: true,
+                kind: 'udp',
+                peer: '10.0.0.2',
+                port: 34980,
+                hz: 250,
+                running: true,
+                pid: 4242,
+              },
+            ],
+          }),
+        }) as Response,
+      ),
+    );
+    await showDiscovery(el);
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    const cards = [...el.querySelectorAll<HTMLElement>('.plc-buscard')];
+    const card = cards.find((c) => c.textContent?.includes('cell1'))!;
+    expect(card).toBeTruthy();
+    expect(card.textContent).toContain('running');
+    expect(card.textContent).toContain('cell1/<endpoint>');
+
+    // start is disabled while running; stop/delete fire their ops
+    const stopBtn = [...card.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('stop'),
+    )!;
+    expect(stopBtn.disabled).toBe(false);
+    stopBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(meta.mock.calls.some(([op, f]) => op === 'bus_stop' && (f as { name?: string }).name === 'cell1')).toBe(true);
+
+    // scan on the named bus carries the bus param + saved link
+    meta.mockClear();
+    [...card.querySelectorAll<HTMLButtonElement>('.plc-ops .chip-btn')]
+      .find((b) => b.textContent?.trim() === 'scan bus')!
+      .click();
+    await new Promise((r) => setTimeout(r, 0));
+    const scan = meta.mock.calls.find(([op]) => op === 'bus_scan');
+    expect(scan?.[1]).toMatchObject({ bus: 'cell1', peer: '10.0.0.2', port: 34980 });
+    el.remove();
+  });
+
+  it('qualifies device-block endpoints with the bus name', async () => {
+    seed();
+    const el = await mount();
+    const { addBusDevice } = el as unknown as {
+      addBusDevice: (s: unknown, wire: boolean, pou: unknown, prefix: string) => boolean;
+    };
+    const slave = { i: 0, part: 'EL1004', key: 'el1004.c1', di: 4, tx: 1 };
+    expect(addBusDevice.call(el, slave, false, undefined, 'cell1')).toBe(true);
+    const pou = (el as unknown as { project: { fbd: { pous: { networks: { blocks: { kind: string; endpoint?: string }[] }[] }[] } } })
+      .project.fbd.pous[0]!;
+    const blk = pou.networks.flatMap((n) => n.blocks).find((b) => b.kind === 'device')!;
+    expect(blk.endpoint).toBe('cell1/el1004.c1');
     el.remove();
   });
 });

@@ -245,6 +245,43 @@ interface EditorTab {
 
 export type DockTab = 'problems' | 'watch' | 'events';
 
+/** One entry of GET /bus `buses` — a named EtherCAT segment with its
+    own pump (tplc serve manages <simdir>/<name>/ artifacts) or an
+    unmanaged dir left by an external pump. */
+export interface BusArtifact {
+  name: string;
+  /** false = artifacts exist but no buses.json config (external pump). */
+  configured?: boolean;
+  kind?: string;
+  peer?: string;
+  port?: number;
+  iface?: string;
+  hz?: number;
+  topology?: string | null;
+  fleet?: string | null;
+  bus?: string | null;
+  running?: boolean;
+  pid?: number;
+  exit?: number;
+}
+
+/** Editable link/scan state for one bus ('' = default root bus,
+    '*' = the add-bus form). */
+interface BusDraft {
+  name: string;
+  link: '' | 'udp' | 'raw';
+  peer: string;
+  port: number;
+  iface: string;
+  hz: number;
+  /** 'other…' picked in the NIC select — show the free-text fallback. */
+  ifaceCustom: boolean;
+  scanBusy: boolean;
+  log: string;
+  /** draft was prefilled from the bus's saved config already. */
+  primed: boolean;
+}
+
 /** Summary payload the IDE publishes as `plc-state` for the shell
     status strip — the strip's only live view into PLC land. */
 export interface PlcStatePayload {
@@ -739,19 +776,26 @@ export class TetherPlcIde extends LitElement {
   /** live %I/%Q image bytes for the I/O Image section. */
   private imgIn?: Uint8Array;
   private imgOut?: Uint8Array;
-  /** Discovery: GET /bus artifacts (.topology/.fleet/.bus) + scan state. */
-  private busData?: { simdir: string; topology?: string; fleet?: string; bus?: string };
-  /** link transport — '' until the iface list resolves a smart default. */
-  private busLink: '' | 'udp' | 'raw' = '';
-  private busPeer = '127.0.0.1';
-  private busPort = 34980;
-  private busIface = '';
-  /** iface_list result — host NICs for the raw-NIC select. */
+  /** Discovery: GET /bus artifacts — root fields are the default bus
+      (.topology/.fleet/.bus in simdir); `buses` holds one entry per
+      named bus (<simdir>/<name>/ artifacts + pump status). */
+  private busData?: {
+    simdir: string;
+    topology?: string;
+    fleet?: string;
+    bus?: string;
+    buses?: BusArtifact[];
+  };
+  /** Per-bus scan/link drafts — key '' is the default (root) bus,
+      '*' the "add bus" form. Named buses key by bus name. */
+  private busDrafts = new Map<string, BusDraft>();
+  /** name typed into the "add bus" form. */
+  private busNewName = '';
+  /** iface_list result — host NICs for the raw-NIC select (host-wide,
+      shared by every bus's link editor). */
   private busIfaces?: { name: string; kind: string; state: string; mac: string; mtu: string }[];
   private busIfaceAuto = '';
   private busIfacesFetched = false;
-  /** 'other…' picked in the NIC select — show the free-text fallback. */
-  private busIfaceCustom = false;
   /** why the NIC select fell back to manual entry (iface_list failed). */
   private busIfaceErr = '';
   /** iface_list `raw_capable` — false ⇒ AF_PACKET would EPERM (no
@@ -760,8 +804,6 @@ export class TetherPlcIde extends LitElement {
   private busRawCapable: boolean | null = null;
   /** recent UDP peers — filled after each successful scan request. */
   private busPeerRecent: string[] = [];
-  private busScanBusy = false;
-  private busScanLog = '';
   /** Devices doc — target POU for insertions ('' → auto: last-open POU,
       else first program). */
   private devTargetPou = sessionStorage.getItem('plc.devTarget') ?? '';
@@ -5350,16 +5392,22 @@ export class TetherPlcIde extends LitElement {
               </p>`
         }
         <h4>
-          live bus
-          <span class="plc-dim">ecpump artifacts in ${this.busData?.simdir ?? '…'}</span>
+          live buses
+          <span class="plc-dim">
+            ecpump artifacts in ${this.busData?.simdir ?? '…'} — named buses qualify endpoints
+            as <code>pdo=&lt;bus&gt;/&lt;endpoint&gt;</code>
+          </span>
         </h4>
-        ${this.busLinkRow()}
-        ${this.busScanLog ? html`<pre class="plc-dim plc-simlog">${this.busScanLog}</pre>` : nothing}
-        ${this.busTree()}
+        ${this.busDefaultCard()}
+        ${(this.busData?.buses ?? [])
+          .filter((b) => b.name !== 'default')
+          .map((b) => this.busCard(b))}
+        ${this.busAddRow()}
+        ${this.staleEndpointBlock()}
         ${
-          this.busData?.fleet || this.busData?.bus
+          this.busData?.fleet || this.busData?.bus || (this.busData?.buses ?? []).some((b) => b.fleet || b.bus)
             ? html`<details class="plc-busraw">
-                <summary class="plc-dim">raw artifacts — .fleet (pump --fleet input) · .bus (pdo= endpoint catalog)</summary>
+                <summary class="plc-dim">raw artifacts — .fleet (pump --fleet input) · .bus (pdo= endpoint catalog, bus-qualified)</summary>
                 ${
                   this.busData?.fleet
                     ? html`<pre class="plc-dim plc-simlog">${this.busData.fleet}</pre>`
@@ -5370,9 +5418,9 @@ export class TetherPlcIde extends LitElement {
             : nothing
         }
         ${
-          !this.busData?.topology && !this.busData?.fleet && !this.busData?.bus
+          !this.busData?.topology && !this.busData?.fleet && !this.busData?.bus && !(this.busData?.buses ?? []).length
             ? html`<p class="plc-dim">
-                no artifacts yet — run a scan, or start the EtherCAT pump
+                no artifacts yet — run a scan, or start a bus pump
                 (<code>tplc-ec-pump --simdir ${this.busData?.simdir ?? '…'}</code>).
               </p>`
             : nothing
@@ -5407,29 +5455,345 @@ export class TetherPlcIde extends LitElement {
       this.busIfaces = r.ifaces ?? [];
       this.busIfaceAuto = r.auto ?? '';
       this.busRawCapable = r.raw_capable ?? null;
-      if (!this.busLink) this.busLink = this.busIfaceAuto ? 'raw' : 'udp';
-      if (this.busIfaceAuto && !this.busIface) this.busIface = this.busIfaceAuto;
       this.busIfaceErr = '';
     } catch (e) {
       /* no backend or op missing — UDP stays the default, NIC input
          falls back to free text */
-      if (!this.busLink) this.busLink = 'udp';
       this.busIfaceErr = `NIC list unavailable (${e instanceof Error ? e.message : e}) — enter the interface name`;
     }
     this.requestUpdate();
   }
 
-  /** Link picker — transport first (EtherCAT over UDP vs raw NIC), then
-      only the fields that transport needs. Defaults resolve from the
-      iface_list meta-op exactly like the Tether examples' auto-select. */
-  private busLinkRow(): TemplateResult {
-    const link = this.busLink || 'udp';
+  /* ---------------- multi-bus manager ---------------- */
+
+  /** Draft for one bus's link editor — created lazily. Key '' is the
+      default (root) bus, '*' the "add bus" form, otherwise the bus
+      name. */
+  private busDraft(name: string): BusDraft {
+    let d = this.busDrafts.get(name);
+    if (!d) {
+      d = {
+        name,
+        link: '',
+        peer: '127.0.0.1',
+        port: 34980,
+        iface: '',
+        hz: 500,
+        ifaceCustom: false,
+        scanBusy: false,
+        log: '',
+        primed: false,
+      };
+      this.busDrafts.set(name, d);
+    }
+    return d;
+  }
+
+  /** Draft prefilled once from a GET /bus entry's saved link config. */
+  private busDraftFor(b: BusArtifact): BusDraft {
+    const d = this.busDraft(b.name === 'default' ? '' : b.name);
+    if (!d.primed) {
+      d.primed = true;
+      if (b.kind === 'raw' || b.kind === 'udp') d.link = b.kind;
+      if (b.peer) d.peer = b.peer;
+      if (b.port) d.port = b.port;
+      if (b.iface) d.iface = b.iface;
+      if (b.hz) d.hz = b.hz;
+    }
+    return d;
+  }
+
+  /** Effective transport for a draft — '' resolves like the old
+      single-bus default: raw when the sole-physical-NIC auto-pick
+      exists, else UDP. */
+  private busLinkOf(d: BusDraft): 'udp' | 'raw' {
+    return d.link || (this.busIfaceAuto ? 'raw' : 'udp');
+  }
+
+  /** The default (root) bus card — unqualified endpoints, artifacts
+      in simdir directly. Can be configured + pump-managed like any
+      named bus ('default' in buses.json). */
+  private busDefaultCard(): TemplateResult {
+    const def = (this.busData?.buses ?? []).find((b) => b.name === 'default');
+    const d = def ? this.busDraftFor(def) : this.busDraft('');
+    const managed = def?.configured !== false && !!def;
+    const hasArtifacts = !!(this.busData?.topology || this.busData?.fleet || this.busData?.bus);
+    return html`
+      <div class="plc-buscard">
+        <div class="plc-buscard-h">
+          <b>default</b>
+          <span class="plc-dim">
+            root bus — endpoints unqualified · ${hasArtifacts ? 'artifacts present' : 'no artifacts yet'}
+          </span>
+          ${def ? this.busStatusChip(def) : nothing}
+          <span class="plc-ops" style="margin-left:auto">
+            <button
+              class="chip-btn"
+              title="persist the link fields as the default bus config (buses.json)"
+              @click=${() => void this.onBusSave('default', d)}
+            >
+              save
+            </button>
+            ${managed
+              ? html`
+                  <button
+                    class="chip-btn"
+                    ?disabled=${!!def?.running}
+                    title="start the managed tplc-ec-pump for the default bus"
+                    @click=${() => void this.onBusStartStop('default', true)}
+                  >
+                    ▶ start
+                  </button>
+                  <button
+                    class="chip-btn"
+                    ?disabled=${!def?.running}
+                    title="stop the managed pump"
+                    @click=${() => void this.onBusStartStop('default', false)}
+                  >
+                    ■ stop
+                  </button>
+                  <button
+                    class="chip-btn"
+                    title="remove the default bus config — artifacts stay on disk"
+                    @click=${() => void this.onBusDelete('default')}
+                  >
+                    remove
+                  </button>`
+              : nothing}
+          </span>
+        </div>
+        ${this.busLinkFields(d)}
+        <div class="plc-ops">
+          <button
+            class="chip-btn"
+            title="run tplc-ec-pump --scan against the selected link into the root simdir"
+            ?disabled=${d.scanBusy}
+            @click=${() => void this.onBusScanFor(d)}
+          >
+            ${d.scanBusy ? 'scanning…' : 'scan bus'}
+          </button>
+          <button
+            class="chip-btn"
+            title="reload bus artifacts and the host NIC list"
+            @click=${() => {
+              void this.refreshBus();
+              void this.refreshIfaces();
+            }}
+          >
+            refresh
+          </button>
+        </div>
+        ${d.log ? html`<pre class="plc-dim plc-simlog">${d.log}</pre>` : nothing}
+        ${this.busTree('', this.busData?.topology)}
+      </div>`;
+  }
+
+  /** Running/stopped/exited chip for a managed bus. */
+  private busStatusChip(b: BusArtifact): TemplateResult {
+    if (b.running)
+      return html`<span class="plc-busstat plc-busstat-run" title="pump pid ${b.pid ?? '?'}">
+        ● running${b.pid ? html` <span class="plc-dim">pid ${b.pid}</span>` : nothing}
+      </span>`;
+    if (b.exit !== undefined)
+      return html`<span class="plc-busstat plc-busstat-exit" title="pump exited — see <simdir>/${b.name}/pump.log">exited ${b.exit}</span>`;
+    return html`<span class="plc-busstat">stopped</span>`;
+  }
+
+  /** One named-bus card: link summary + pump status, editable link
+      fields (scan tests them, save persists them as the bus config),
+      lifecycle buttons, and that bus's terminal tree with
+      bus-qualified endpoints. */
+  private busCard(b: BusArtifact): TemplateResult {
+    const d = this.busDraftFor(b);
+    const managed = b.configured !== false;
+    const linkDesc =
+      b.kind === 'raw' ? `raw ${b.iface ?? ''}`
+      : b.kind === 'udp' ? `udp ${b.peer ?? ''}:${b.port ?? ''}`
+      : '';
+    return html`
+      <div class="plc-buscard">
+        <div class="plc-buscard-h">
+          <b>${b.name}</b>
+          <span class="plc-dim">
+            ${linkDesc}${b.hz ? ` · ${b.hz} Hz` : ''} · endpoints
+            <code>${b.name}/&lt;endpoint&gt;</code>
+          </span>
+          ${this.busStatusChip(b)}
+          ${managed
+            ? nothing
+            : html`<span
+                class="plc-warn"
+                title="artifact dir without a buses.json config — save the link fields to adopt it"
+                >unmanaged</span
+              >`}
+          <span class="plc-ops" style="margin-left:auto">
+            <button
+              class="chip-btn"
+              title="persist the link fields as this bus's config (buses.json) — restarts the pump when running"
+              @click=${() => void this.onBusSave(b.name, d)}
+            >
+              save
+            </button>
+            ${managed
+              ? html`
+                  <button
+                    class="chip-btn"
+                    ?disabled=${!!b.running}
+                    title="start the managed tplc-ec-pump for this bus"
+                    @click=${() => void this.onBusStartStop(b.name, true)}
+                  >
+                    ▶ start
+                  </button>
+                  <button
+                    class="chip-btn"
+                    ?disabled=${!b.running}
+                    title="stop the managed pump"
+                    @click=${() => void this.onBusStartStop(b.name, false)}
+                  >
+                    ■ stop
+                  </button>
+                  <button
+                    class="chip-btn"
+                    title="remove the bus config — the pump stops and <simdir>/${b.name}/ artifacts stay"
+                    @click=${() => void this.onBusDelete(b.name)}
+                  >
+                    remove
+                  </button>`
+              : nothing}
+          </span>
+        </div>
+        ${this.busLinkFields(d)}
+        <div class="plc-ops">
+          <button
+            class="chip-btn"
+            title="run tplc-ec-pump --scan on this bus's link — artifacts land in <simdir>/${b.name}/"
+            ?disabled=${d.scanBusy}
+            @click=${() => void this.onBusScanFor(d)}
+          >
+            ${d.scanBusy ? 'scanning…' : 'scan bus'}
+          </button>
+          ${b.running
+            ? html`<span class="plc-dim">pump pid ${b.pid ?? ''} — artifacts refresh live</span>`
+            : nothing}
+        </div>
+        ${d.log ? html`<pre class="plc-dim plc-simlog">${d.log}</pre>` : nothing}
+        ${this.busTree(b.name, b.topology ?? '')}
+        ${
+          b.fleet || b.bus
+            ? html`<details class="plc-busraw">
+                <summary class="plc-dim">raw artifacts — .fleet · .bus</summary>
+                ${b.fleet ? html`<pre class="plc-dim plc-simlog">${b.fleet}</pre>` : nothing}
+                ${b.bus ? this.busCatalogTable(b.bus) : nothing}
+              </details>`
+            : nothing
+        }
+      </div>`;
+  }
+
+  /** "+ bus" row — name + link fields + hz, saved via bus_save. A
+      matching artifact dir is adopted (becomes managed). */
+  private busAddRow(): TemplateResult {
+    const d = this.busDraft('*');
+    const name = this.busNewName.trim();
+    const nameOk = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(name) && name !== 'default';
+    return html`
+      <div class="plc-buscard plc-buscard-new">
+        <div class="plc-buscard-h">
+          <b>+ bus</b>
+          <span class="plc-dim">
+            another NIC or UDP peer — its own pump process and endpoint namespace
+          </span>
+        </div>
+        <div class="plc-ops plc-buslink">
+          <input
+            class="fbd-in"
+            style="width:120px"
+            placeholder="bus name"
+            title="bus name — endpoints become pdo=<name>/<endpoint>; 'default' is the root bus"
+            .value=${this.busNewName}
+            @input=${(e: Event) => {
+              this.busNewName = (e.target as HTMLInputElement).value;
+              this.requestUpdate();
+            }}
+          />
+          ${this.busLinkFields(d)}
+          <button
+            class="chip-btn"
+            ?disabled=${!nameOk}
+            title=${nameOk
+              ? 'save the bus config — tplc serve manages a dedicated pump for it'
+              : "bus name: 1-32 chars of [A-Za-z0-9_.-], not 'default'"}
+            @click=${() => void this.onBusSaveNew()}
+          >
+            add bus
+          </button>
+        </div>
+        ${d.log ? html`<pre class="plc-dim plc-simlog">${d.log}</pre>` : nothing}
+      </div>`;
+  }
+
+  /** Project endpoints claimed by device blocks but present on no
+      bus — the cross-bus version of the old per-tree stale list. */
+  private staleEndpointBlock(): TemplateResult | typeof nothing {
+    const claimed = this.deviceEndpointMap();
+    if (!claimed.size) return nothing;
+    const onBus = this.allBusEndpointKeys();
+    const stale = [...claimed.entries()].filter(([k]) => !onBus.has(k));
+    if (!stale.length) return nothing;
+    return html`<h4 class="plc-warn">${stale.length} project endpoint(s) not on any bus</h4>
+      ${stale.map(
+        ([ep, ref]) => html`<div class="plc-busterm plc-busterm-stale">
+          <span class="plc-warn">⚠</span>
+          <code>${ep}</code>
+          <span class="plc-dim">claimed by ${ref.pouName}</span>
+          <button
+            class="chip-btn"
+            title="open the block claiming this endpoint"
+            @click=${() => this.jumpToDevice(ref)}
+          >
+            open
+          </button>
+        </div>`,
+      )}`;
+  }
+
+  /** Every endpoint key present on any bus — unqualified for the
+      default bus, '<bus>/<key>' for named buses. */
+  private allBusEndpointKeys(): Set<string> {
+    const s = new Set<string>();
+    const add = (topo: string | null | undefined, prefix: string) => {
+      for (const sl of parseBusTopology(topo ?? ''))
+        if (sl.key) s.add(prefix ? `${prefix}/${sl.key}` : sl.key);
+    };
+    add(this.busData?.topology, '');
+    for (const b of this.busData?.buses ?? [])
+      if (b.name !== 'default') add(b.topology, b.name);
+    return s;
+  }
+
+  /** Bus topology entries for tree rendering — the default bus first
+      (unqualified), then each named bus (prefix = bus name). The
+      'default' config's artifacts are the root fields, already
+      covered, so it's skipped here. */
+  private busTopologyEntries(): { name: string; prefix: string; topology?: string | null | undefined }[] {
+    const out: { name: string; prefix: string; topology?: string | null | undefined }[] = [
+      { name: 'default', prefix: '', topology: this.busData?.topology },
+    ];
+    for (const b of this.busData?.buses ?? [])
+      if (b.name !== 'default') out.push({ name: b.name, prefix: b.name, topology: b.topology });
+    return out;
+  }
+
+  /** Link picker fields shared by every bus card — transport seg
+      (EtherCAT/UDP vs raw NIC), transport fields, cycle rate. */
+  private busLinkFields(d: BusDraft): TemplateResult {
+    const link = this.busLinkOf(d);
     const seg = (v: 'udp' | 'raw', label: string, title: string) => html`
       <button
         class="chip-btn ${link === v ? 'active' : ''}"
         title=${title}
         @click=${() => {
-          this.busLink = v;
+          d.link = v;
           this.requestUpdate();
         }}
       >
@@ -5439,40 +5803,34 @@ export class TetherPlcIde extends LitElement {
       <div class="plc-ops plc-buslink">
         ${seg('udp', 'EtherCAT/UDP', 'UDP datagrams carrying Ethernet frames — no raw-socket privileges needed (slave-chain emulator, remote labs)')}
         ${seg('raw', 'raw NIC', 'AF_PACKET master on a physical NIC — the real EtherCAT path (needs CAP_NET_RAW / runec)')}
-        ${link === 'udp' ? this.busUdpFields() : this.busRawFields()}
-        <button
-          class="chip-btn"
-          title="run tplc-ec-pump --scan against the selected link and refresh the bus tree"
-          ?disabled=${this.busScanBusy}
-          @click=${() => void this.onBusScan()}
-        >
-          ${this.busScanBusy ? 'scanning…' : 'scan bus'}
-        </button>
-        <button
-          class="chip-btn"
-          title="reload bus artifacts and the host NIC list"
-          @click=${() => {
-            void this.refreshBus();
-            void this.refreshIfaces();
-          }}
-        >
-          refresh
-        </button>
+        ${link === 'udp' ? this.busUdpFields(d) : this.busRawFields(d)}
+        <input
+          class="fbd-in"
+          style="width:56px"
+          type="number"
+          min="1"
+          title="pump cycle rate (Hz)"
+          .value=${String(d.hz)}
+          @input=${(e: Event) => (d.hz = Math.max(1, parseInt((e.target as HTMLInputElement).value, 10) || 500))}
+        />
+        <span class="plc-dim" style="align-self:center">Hz</span>
       </div>`;
   }
 
-  private busUdpFields(): TemplateResult {
+  private busUdpFields(d: BusDraft): TemplateResult {
+    /* the default bus keeps the historical id — named buses suffix */
+    const dlId = d.name ? `plc-bus-peers-${d.name}` : 'plc-bus-peers';
     return html`
       <input
         class="fbd-in"
         style="width:110px"
-        list="plc-bus-peers"
+        list=${dlId}
         title="UDP peer hosting the slave chain"
         placeholder="peer"
-        .value=${this.busPeer}
-        @input=${(e: Event) => (this.busPeer = (e.target as HTMLInputElement).value)}
+        .value=${d.peer}
+        @input=${(e: Event) => (d.peer = (e.target as HTMLInputElement).value)}
       />
-      <datalist id="plc-bus-peers">
+      <datalist id=${dlId}>
         <option value="127.0.0.1"></option>
         <option value="::1"></option>
         ${this.busPeerRecent.map((p) => html`<option value=${p}></option>`)}
@@ -5482,12 +5840,12 @@ export class TetherPlcIde extends LitElement {
         style="width:70px"
         title="UDP port"
         type="number"
-        .value=${String(this.busPort)}
-        @input=${(e: Event) => (this.busPort = parseInt((e.target as HTMLInputElement).value, 10) || 34980)}
+        .value=${String(d.port)}
+        @input=${(e: Event) => (d.port = parseInt((e.target as HTMLInputElement).value, 10) || 34980)}
       />`;
   }
 
-  private busRawFields(): TemplateResult {
+  private busRawFields(d: BusDraft): TemplateResult {
     const capWarn =
       this.busRawCapable === false
         ? html`<span
@@ -5499,20 +5857,21 @@ export class TetherPlcIde extends LitElement {
           </span>`
         : nothing;
     const ifs = this.busIfaces;
-    if (!ifs?.length || this.busIfaceCustom)
+    const iface = d.iface || this.busIfaceAuto;
+    if (!ifs?.length || d.ifaceCustom)
       return html`${capWarn}<input
           class="fbd-in"
           style="width:110px"
           title="raw NIC name (e.g. enp3s0)"
           placeholder="iface"
-          .value=${this.busIface}
-          @input=${(e: Event) => (this.busIface = (e.target as HTMLInputElement).value)}
+          .value=${iface}
+          @input=${(e: Event) => (d.iface = (e.target as HTMLInputElement).value)}
         />${ifs?.length
           ? html`<button
               class="chip-btn"
               title="back to detected NICs"
               @click=${() => {
-                this.busIfaceCustom = false;
+                d.ifaceCustom = false;
                 this.requestUpdate();
               }}
             >
@@ -5525,7 +5884,7 @@ export class TetherPlcIde extends LitElement {
             : nothing}`;
     const opt = (i: (typeof ifs)[number]) => html`<option
       value=${i.name}
-      ?selected=${i.name === this.busIface}
+      ?selected=${i.name === iface}
     >
       ${i.name} · ${i.kind} · ${i.state}${i.name === this.busIfaceAuto ? ' · auto' : ''} · ${i.mac}
     </option>`;
@@ -5536,48 +5895,114 @@ export class TetherPlcIde extends LitElement {
         title="raw NIC — AF_PACKET EtherCAT master"
         @change=${(e: Event) => {
           const v = (e.target as HTMLSelectElement).value;
-          if (v === '__custom') this.busIfaceCustom = true;
-          else this.busIface = v;
+          if (v === '__custom') d.ifaceCustom = true;
+          else d.iface = v;
           this.requestUpdate();
         }}
       >
-        <option value="" ?selected=${!this.busIface}>pick NIC…</option>
+        <option value="" ?selected=${!iface}>pick NIC…</option>
         ${phys.length ? html`<optgroup label="physical">${phys.map(opt)}</optgroup>` : nothing}
         ${virt.length ? html`<optgroup label="virtual">${virt.map(opt)}</optgroup>` : nothing}
         <option value="__custom">other…</option>
       </select>`;
   }
 
-  private async onBusScan(): Promise<void> {
-    const link = this.busLink || 'udp';
-    if (link === 'raw' && !this.busIface.trim()) {
-      this.busScanLog = 'pick an interface first (or switch to EtherCAT/UDP)';
+  /** bus_scan for one bus's draft — named buses write into
+      <simdir>/<name>/, the default bus into simdir root. */
+  private async onBusScanFor(d: BusDraft): Promise<void> {
+    const link = this.busLinkOf(d);
+    const busName = d.name === '*' ? this.busNewName.trim() : d.name;
+    if (d.name === '*' && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(busName)) {
+      d.log = "scan needs a valid bus name first (or save the bus, then scan from its card)";
       this.requestUpdate();
       return;
     }
-    this.busScanBusy = true;
-    this.busScanLog = '';
+    const busParam = busName && busName !== 'default' ? busName : undefined;
+    if (link === 'raw' && !(d.iface || this.busIfaceAuto).trim()) {
+      d.log = 'pick an interface first (or switch to EtherCAT/UDP)';
+      this.requestUpdate();
+      return;
+    }
+    d.scanBusy = true;
+    d.log = '';
     this.requestUpdate();
     try {
       const r = await this.ctl.meta<{ exit: number; stderr: string; fleet: string }>(
         'bus_scan',
-        link === 'raw'
-          ? { iface: this.busIface.trim() }
-          : { peer: this.busPeer, port: this.busPort },
+        {
+          ...(busParam ? { bus: busParam } : {}),
+          ...(link === 'raw'
+            ? { iface: (d.iface || this.busIfaceAuto).trim() }
+            : { peer: d.peer, port: d.port }),
+        },
       );
-      this.busScanLog = r.stderr?.trim() ?? '';
+      d.log = r.stderr?.trim() ?? '';
       if (r.exit !== 0)
-        this.busScanLog += `${this.busScanLog ? '\n' : ''}(scan exited ${r.exit} — EtherCAT discovery needs a live bus or UDP slave chain)`;
-      if (link === 'udp' && this.busPeer.trim() && !this.busPeerRecent.includes(this.busPeer.trim())) {
-        this.busPeerRecent = [this.busPeer.trim(), ...this.busPeerRecent].slice(0, 6);
+        d.log += `${d.log ? '\n' : ''}(scan exited ${r.exit} — EtherCAT discovery needs a live bus or UDP slave chain)`;
+      if (link === 'udp' && d.peer.trim() && !this.busPeerRecent.includes(d.peer.trim())) {
+        this.busPeerRecent = [d.peer.trim(), ...this.busPeerRecent].slice(0, 6);
       }
       await this.refreshBus();
     } catch (e) {
-      this.busScanLog = `bus scan failed: ${e instanceof Error ? e.message : e}`;
+      d.log = `bus scan failed: ${e instanceof Error ? e.message : e}`;
     } finally {
-      this.busScanBusy = false;
+      d.scanBusy = false;
       this.requestUpdate();
     }
+  }
+
+  /** bus_save — persist a bus config; '' maps to the 'default' root
+      bus. Restarts a running pump automatically when the link changed. */
+  private async onBusSave(name: string, d: BusDraft): Promise<void> {
+    const link = this.busLinkOf(d);
+    const busName = name === '' ? 'default' : name;
+    try {
+      await this.ctl.meta('bus_save', {
+        name: busName,
+        kind: link,
+        ...(link === 'raw'
+          ? { iface: (d.iface || this.busIfaceAuto).trim() }
+          : { peer: d.peer.trim(), port: d.port }),
+        hz: d.hz,
+      });
+      this.flash(`bus '${busName}' saved`);
+      await this.refreshBus();
+    } catch (e) {
+      d.log = `save failed: ${e instanceof Error ? e.message : e}`;
+      this.requestUpdate();
+    }
+  }
+
+  /** Add-bus form submit — validates the name then saves. */
+  private async onBusSaveNew(): Promise<void> {
+    const name = this.busNewName.trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(name) || name === 'default') {
+      this.busDraft('*').log = "bus name: 1-32 chars of [A-Za-z0-9_.-], not 'default'";
+      this.requestUpdate();
+      return;
+    }
+    await this.onBusSave(name, this.busDraft('*'));
+    this.busNewName = '';
+  }
+
+  private async onBusStartStop(name: string, start: boolean): Promise<void> {
+    try {
+      await this.ctl.meta(start ? 'bus_start' : 'bus_stop', { name });
+      this.flash(start ? `bus '${name}' starting` : `bus '${name}' stopping`);
+    } catch (e) {
+      this.flash(`${start ? 'start' : 'stop'} failed: ${e instanceof Error ? e.message : e}`);
+    }
+    await this.refreshBus();
+  }
+
+  private async onBusDelete(name: string): Promise<void> {
+    try {
+      await this.ctl.meta('bus_delete', { name });
+      this.flash(`bus '${name}' removed`);
+    } catch (e) {
+      this.flash(`remove failed: ${e instanceof Error ? e.message : e}`);
+    }
+    await this.refreshBus();
   }
 
   /** Device blocks in the project claiming a bus endpoint — the
@@ -5593,35 +6018,34 @@ export class TetherPlcIde extends LitElement {
     return m;
   }
 
-  /** .topology → segmented bus tree: EK1100 groups = physical
-      locations, terminals show channels/endpoint/coverage and add
-      themselves as device blocks in one click. */
-  private busTree(): TemplateResult | typeof nothing {
-    const text = this.busData?.topology;
+  /** .topology → segmented bus tree for ONE bus: EK1100 groups =
+      physical locations, terminals show channels/endpoint/coverage
+      and add themselves as device blocks in one click. @p prefix is
+      the bus name ('' for the default bus) — device endpoints are
+      stored bus-qualified as '<bus>/<endpoint>'. */
+  private busTree(prefix = '', topology?: string | null): TemplateResult | typeof nothing {
+    const text = topology ?? this.busData?.topology;
     if (!text) return nothing;
     const slaves = parseBusTopology(text);
     if (!slaves.length)
       return html`<pre class="plc-dim plc-simlog">${text}</pre>`;
 
+    const qual = (k: string) => (prefix && k ? `${prefix}/${k}` : k);
     const segs = busSegments(slaves);
     const claimed = this.deviceEndpointMap();
-    const onBus = new Set(slaves.map((s) => s.key).filter(Boolean));
-    /* project device blocks whose endpoint isn't on the bus anymore —
-       stale claims only surface at map validation today; show them
-       where the bus is actually looked at. */
-    const stale = [...claimed.entries()].filter(([k]) => !onBus.has(k));
     const unmapped = segs
       .flatMap((g) => g.terminals)
-      .filter((t) => t.key && !claimed.has(t.key) && t.supported !== false);
+      .filter((t) => t.key && !claimed.has(qual(t.key)) && t.supported !== false);
 
     return html`
       <h4>
-        bus <span class="plc-dim">${slaves.length} slave(s) · ${segs.length} segment(s)</span>
+        bus ${prefix || 'default'}
+        <span class="plc-dim">${slaves.length} slave(s) · ${segs.length} segment(s)</span>
         ${unmapped.length > 1
           ? html`<button
               class="chip-btn"
               title="create device blocks for every unmapped terminal — auto %I/%Q allocation + PDO endpoint"
-              @click=${() => this.addAllBusDevices(unmapped)}
+              @click=${() => this.addAllBusDevices(unmapped, undefined, prefix)}
             >
               + add ${unmapped.length} unmapped
             </button>`
@@ -5637,28 +6061,11 @@ export class TetherPlcIde extends LitElement {
                 : html`◇ no coupler — chain head`}
             </h5>
             ${seg.terminals.length
-              ? seg.terminals.map((t) => this.busTermRow(t, claimed))
+              ? seg.terminals.map((t) => this.busTermRow(t, claimed, undefined, prefix))
               : html`<div class="plc-dim plc-busterm">no terminals</div>`}
           </div>
         `,
       )}
-      ${stale.length
-        ? html`<h4 class="plc-warn">${stale.length} project endpoint(s) not on the bus</h4>
-            ${stale.map(
-              ([ep, ref]) => html`<div class="plc-busterm plc-busterm-stale">
-                <span class="plc-warn">⚠</span>
-                <code>${ep}</code>
-                <span class="plc-dim">claimed by ${ref.pouName}</span>
-                <button
-                  class="chip-btn"
-                  title="open the block claiming this endpoint"
-                  @click=${() => this.jumpToDevice(ref)}
-                >
-                  open
-                </button>
-              </div>`,
-            )}`
-        : nothing}
     `;
   }
 
@@ -5676,11 +6083,6 @@ export class TetherPlcIde extends LitElement {
       this.project.fbd.pous.find((p) => p.id === this.devTargetPou) ??
       this.busDeviceTarget();
     const claimed = this.deviceEndpointMap();
-    const slaves = this.busData?.topology ? parseBusTopology(this.busData.topology) : [];
-    const segs = busSegments(slaves);
-    const unmapped = segs
-      .flatMap((g) => g.terminals)
-      .filter((t) => t.key && !claimed.has(t.key) && t.supported !== false);
     const entities = this.catGroups.filter((g) =>
       g.items.some((i) => i.lib && TetherPlcIde.ENTITY_LIBS.test(i.lib)),
     );
@@ -5714,24 +6116,32 @@ export class TetherPlcIde extends LitElement {
             refresh
           </button>
         </div>
-        ${slaves.length
-          ? html`<div class="plc-dev-sec">
-              <h5 class="plc-busseg-h">
-                EtherCAT bus <span class="plc-dim">${slaves.length} slave(s) · ${segs.length} segment(s)</span>
-                ${unmapped.length > 1
-                  ? html`<button class="chip-btn" title="wired blocks for every unmapped terminal" @click=${() => this.addAllBusDevices(unmapped, pou)}>+ add ${unmapped.length}</button>`
+        ${this.busTopologyEntries().map((be) => {
+          const slaves = be.topology ? parseBusTopology(be.topology) : [];
+          if (!slaves.length) return nothing;
+          const segs = busSegments(slaves);
+          const qual = (k: string) => (be.prefix && k ? `${be.prefix}/${k}` : k);
+          const unmapped = segs
+            .flatMap((g) => g.terminals)
+            .filter((t) => t.key && !claimed.has(qual(t.key)) && t.supported !== false);
+          return html`<div class="plc-dev-sec">
+            <h5 class="plc-busseg-h">
+              EtherCAT bus ${be.name}
+              <span class="plc-dim">${slaves.length} slave(s) · ${segs.length} segment(s)</span>
+              ${unmapped.length > 1
+                ? html`<button class="chip-btn" title="wired blocks for every unmapped terminal" @click=${() => this.addAllBusDevices(unmapped, pou, be.prefix)}>+ add ${unmapped.length}</button>`
+                : nothing}
+            </h5>
+            ${segs.map(
+              (seg) => html`
+                ${seg.coupler
+                  ? html`<div class="plc-dim plc-dev-seg">◆ ${seg.coupler.part || 'EK1100'} — segment ${seg.idx}</div>`
                   : nothing}
-              </h5>
-              ${segs.map(
-                (seg) => html`
-                  ${seg.coupler
-                    ? html`<div class="plc-dim plc-dev-seg">◆ ${seg.coupler.part || 'EK1100'} — segment ${seg.idx}</div>`
-                    : nothing}
-                  ${seg.terminals.map((t) => this.busTermRow(t, claimed, pou))}
-                `,
-              )}
-            </div>`
-          : nothing}
+                ${seg.terminals.map((t) => this.busTermRow(t, claimed, pou, be.prefix))}
+              `,
+            )}
+          </div>`;
+        })}
         ${entities.length
           ? html`<div class="plc-dev-sec">
               <h5 class="plc-busseg-h">entities <span class="plc-dim">homeassistant · mqtt · fieldbus services</span></h5>
@@ -5782,8 +6192,15 @@ export class TetherPlcIde extends LitElement {
     `;
   }
 
-  private busTermRow(s: BusSlave, claimed: ReturnType<typeof this.deviceEndpointMap>, pou?: Pou): TemplateResult {
-    const ref = s.key ? claimed.get(s.key) : undefined;
+  private busTermRow(
+    s: BusSlave,
+    claimed: ReturnType<typeof this.deviceEndpointMap>,
+    pou?: Pou,
+    prefix = '',
+  ): TemplateResult {
+    const qual = (k: string) => (prefix && k ? `${prefix}/${k}` : k);
+    const ep = s.key ? qual(s.key) : '';
+    const ref = ep ? claimed.get(ep) : undefined;
     const uns = s.supported === false;
     const hex = (v?: number) => (v !== undefined ? `0x${v.toString(16).toUpperCase().padStart(8, '0')}` : '?');
     return html`
@@ -5792,7 +6209,7 @@ export class TetherPlcIde extends LitElement {
         <b>${s.part || 'unknown'}</b>
         <span>${channelSummary(s)}</span>
         ${s.name ? html`<span class="plc-dim" title=${s.name}>${s.name}</span>` : nothing}
-        <span class="plc-dim">${s.key || ''}</span>
+        <span class="plc-dim">${ep}</span>
         ${s.tx ? html`<span class="plc-dim" title="tx PDO bytes → %I">tx${s.tx}</span>` : nothing}
         ${s.rx ? html`<span class="plc-dim" title="rx PDO bytes → %Q">rx${s.rx}</span>` : nothing}
         ${uns
@@ -5808,11 +6225,11 @@ export class TetherPlcIde extends LitElement {
             : s.key
               ? html`<button
                   class="chip-btn"
-                  title="create a device block: ${channelSummary(s)} pins, auto %I/%Q base, endpoint ${s.key}"
+                  title="create a device block: ${channelSummary(s)} pins, auto %I/%Q base, endpoint ${ep}"
                   @click=${() => {
-                    if (this.addBusDevice(s, false, pou)) {
+                    if (this.addBusDevice(s, false, pou, prefix)) {
                       this.save();
-                      this.flash(`added ${s.part} as device — ${s.key}`);
+                      this.flash(`added ${s.part} as device — ${ep}`);
                     }
                   }}
                 >
@@ -5822,7 +6239,7 @@ export class TetherPlcIde extends LitElement {
                   class="chip-btn"
                   title="autoconnect: device block + a declared POU var per channel, wired to the pin — usable from ST/FBD by name"
                   @click=${() => {
-                    if (this.addBusDevice(s, true, pou)) {
+                    if (this.addBusDevice(s, true, pou, prefix)) {
                       this.save();
                       this.flash(`added ${s.part} wired — ${(s.di ?? 0) + (s.do ?? 0) + (s.ai ?? 0) + (s.ao ?? 0)} channel(s) linked`);
                     }
@@ -5961,9 +6378,12 @@ export class TetherPlcIde extends LitElement {
     return true;
   }
 
-  private addBusDevice(s: BusSlave, wire = false, pou?: Pou): boolean {
+  private addBusDevice(s: BusSlave, wire = false, pou?: Pou, busPrefix = ''): boolean {
     const spec = mkDiscoveredDevice(this.project, s);
     if (!spec) return false;
+    /* named buses qualify the endpoint: pdo=<bus>/<endpoint> resolves
+       to <simdir>/<bus>/<endpoint>.tx|.rx on the pump side. */
+    if (busPrefix && s.key) spec.endpoint = `${busPrefix}/${s.key}`;
     return this.insertDeviceSpec(spec, wire, pou);
   }
 
@@ -6022,9 +6442,9 @@ export class TetherPlcIde extends LitElement {
     });
   }
 
-  private addAllBusDevices(slaves: BusSlave[], pou?: Pou): void {
+  private addAllBusDevices(slaves: BusSlave[], pou?: Pou, busPrefix = ''): void {
     let n = 0;
-    for (const s of slaves) if (this.addBusDevice(s, true, pou)) n++;
+    for (const s of slaves) if (this.addBusDevice(s, true, pou, busPrefix)) n++;
     if (n) this.save();
     this.flash(n ? `added + wired ${n} terminal(s)` : 'nothing to add');
   }
