@@ -1150,3 +1150,476 @@ describe('fbd-canvas wire-drop block picker', () => {
     cv.remove();
   });
 });
+
+describe('fbd-canvas Home Assistant signal picker', () => {
+  function mountHa(): { cv: FbdCanvas; pou: Pou } {
+    const { cv, pou } = mount();
+    cv.haInstances = [
+      { id: 'default', name: 'Home Assistant' },
+      { id: 'cabin', name: 'Cabin' },
+    ];
+    return { cv, pou };
+  }
+
+  function openCanvasMenu(cv: FbdCanvas): void {
+    cv.querySelector('svg')!.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 30 }),
+    );
+  }
+
+  function menuItem(label: string): HTMLButtonElement | undefined {
+    return [...document.querySelectorAll<HTMLButtonElement>('.ctx-item')].find((b) =>
+      b.textContent?.includes(label),
+    );
+  }
+
+  it('gates the menu entry on preconfigured instances', async () => {
+    const { cv } = mount();
+    await cv.updateComplete;
+    openCanvasMenu(cv);
+    expect(menuItem('Home Assistant signal')).toBeUndefined();
+    hideContextMenu();
+
+    cv.haInstances = [{ id: 'default', name: 'Home Assistant' }];
+    await cv.updateComplete;
+    openCanvasMenu(cv);
+    expect(menuItem('Home Assistant signal')).toBeTruthy();
+    hideContextMenu();
+    cv.remove();
+  });
+
+  it('creates a new signal and dispatches ha-insert with a binding', async () => {
+    const { cv } = mountHa();
+    await cv.updateComplete;
+    const events: CustomEvent[] = [];
+    cv.addEventListener('ha-insert', (e) => events.push(e as CustomEvent));
+
+    openCanvasMenu(cv);
+    menuItem('Home Assistant signal')!.click();
+    hideContextMenu();
+    await cv.updateComplete;
+
+    const dlg = cv.querySelector('.fbd-hadlg-box')!;
+    expect(dlg).toBeTruthy();
+    // no existing signals → new mode; enter a name and confirm
+    const nameIn = dlg.querySelector<HTMLInputElement>('input.fbd-in')!;
+    expect(dlg.textContent).toContain('new signal');
+    nameIn.value = 'Kitchen switch';
+    nameIn.dispatchEvent(new Event('input'));
+    await cv.updateComplete;
+    [...dlg.querySelectorAll<HTMLButtonElement>('.chip-btn')]
+      .find((b) => b.textContent?.trim() === 'Add')!
+      .click();
+    await cv.updateComplete;
+
+    expect(events).toHaveLength(1);
+    const d = events[0]!.detail;
+    expect(d.instance).toBe('default');
+    expect(d.role).toBe('input');
+    expect(d.binding).toMatchObject({ kind: 2, var: 'KitchenSwitch', ty: 'BOOL' });
+    expect(cv.querySelector('.fbd-hadlg-box')).toBeNull();
+    cv.remove();
+  });
+
+  it('offers catalog entries and scanned entities in existing mode', async () => {
+    const { cv } = mountHa();
+    cv.haCatalog = [
+      {
+        instance: 'default',
+        role: 'input',
+        binding: {
+          kind: 3,
+          objId: 'setpoint',
+          name: 'Setpoint',
+          unit: '',
+          deviceClass: '',
+          min: 0,
+          max: 100,
+          step: 1,
+          autoWr: true,
+          topic: '',
+          var: 'Setpoint',
+          ty: 'REAL',
+          direction: 'both',
+          entityId: '',
+          stateClass: '',
+          icon: '',
+          entityCategory: '',
+          precision: -1,
+        },
+      },
+      {
+        instance: 'cabin',
+        role: 'input',
+        binding: {
+          kind: 2,
+          objId: 'cabin_light',
+          name: 'Cabin light',
+          unit: '',
+          deviceClass: '',
+          min: 0,
+          max: 0,
+          step: 0,
+          autoWr: true,
+          topic: '',
+          var: 'CabinLight',
+          ty: 'BOOL',
+          direction: 'both',
+          entityId: '',
+          stateClass: '',
+          icon: '',
+          entityCategory: '',
+          precision: -1,
+        },
+      },
+    ];
+    cv.haScan = {
+      default: {
+        scanning: false,
+        err: '',
+        entities: [
+        {
+          entity_id: 'light.kitchen',
+          domain: 'light',
+          object_id: 'kitchen',
+          name: 'Kitchen',
+          state: 'on',
+          kind: 2,
+          direction: 'both',
+          supported: true,
+          writable: true,
+          import_topic: 'homeassistant/light/kitchen/state',
+          suggested_var: 'Kitchen',
+        },
+        {
+          entity_id: 'sensor.broken',
+          domain: 'sensor',
+          object_id: 'broken',
+          name: 'Broken',
+          state: '0',
+          kind: 0,
+          direction: 'plc_to_ha',
+          supported: false,
+          writable: false,
+          import_topic: '',
+          suggested_var: 'Broken',
+        },
+      ],
+      },
+    };
+    await cv.updateComplete;
+    const events: CustomEvent[] = [];
+    cv.addEventListener('ha-insert', (e) => events.push(e as CustomEvent));
+
+    openCanvasMenu(cv);
+    menuItem('Home Assistant signal')!.click();
+    hideContextMenu();
+    await cv.updateComplete;
+
+    const dlg = cv.querySelector('.fbd-hadlg-box')!;
+    // existing candidates for the default instance: catalog Setpoint +
+    // scanned Kitchen — the unsupported entity is filtered, the cabin
+    // catalog entry belongs to another instance
+    const rows = [...dlg.querySelectorAll<HTMLButtonElement>('.fbd-hadlg-row, div.fbd-hadlg-row')];
+    const labels = rows.map((r) => r.textContent);
+    expect(labels.some((t) => t?.includes('Setpoint'))).toBe(true);
+    expect(labels.some((t) => t?.includes('Kitchen'))).toBe(true);
+    expect(labels.some((t) => t?.includes('Broken'))).toBe(false);
+    expect(labels.some((t) => t?.includes('Cabin light'))).toBe(false);
+
+    // pick the catalog entry and confirm
+    rows.find((r) => r.textContent?.includes('Setpoint'))!.click();
+    await cv.updateComplete;
+    [...dlg.querySelectorAll<HTMLButtonElement>('.chip-btn')]
+      .find((b) => b.textContent?.trim() === 'Add')!
+      .click();
+    await cv.updateComplete;
+    expect(events).toHaveLength(1);
+    expect(events[0]!.detail.catalogEntry?.binding?.objId).toBe('setpoint');
+    cv.remove();
+  });
+
+  it('does not offer scanned entities for the output role', async () => {
+    const { cv } = mountHa();
+    cv.haScan = {
+      default: {
+        scanning: false,
+        err: '',
+        entities: [
+        {
+          entity_id: 'sensor.temp',
+          domain: 'sensor',
+          object_id: 'temp',
+          name: 'Temp',
+          state: '21',
+          kind: 0,
+          direction: 'plc_to_ha',
+          supported: true,
+          writable: false,
+          import_topic: 'homeassistant/sensor/temp/state',
+          suggested_var: 'Temp',
+        },
+      ],
+      },
+    };
+    await cv.updateComplete;
+    openCanvasMenu(cv);
+    menuItem('Home Assistant signal')!.click();
+    hideContextMenu();
+    await cv.updateComplete;
+
+    const dlg = cv.querySelector('.fbd-hadlg-box')!;
+    // input role: the scanned sensor is a candidate
+    expect(dlg.textContent).toContain('Temp');
+    // switch to output role: imports are mirrors into the PLC, so the
+    // scanned entity must disappear and the dialog falls back to new
+    const roleSel = [...dlg.querySelectorAll<HTMLSelectElement>('select.fbd-in')][1]!;
+    roleSel.value = 'output';
+    roleSel.dispatchEvent(new Event('change'));
+    await cv.updateComplete;
+    expect(cv.querySelector('.fbd-hadlg-box')!.textContent).not.toContain('Temp');
+    cv.remove();
+  });
+});
+
+describe('fbd-canvas HA picker — usability fixes', () => {
+  function mountHa2(insts = [{ id: 'default', name: 'Home Assistant' }]): { cv: FbdCanvas; pou: Pou } {
+    const { cv, pou } = mount();
+    cv.haInstances = insts;
+    return { cv, pou };
+  }
+
+  function openDlg(cv: FbdCanvas, x = 40, y = 60): void {
+    cv.querySelector('svg')!.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }),
+    );
+    [...document.querySelectorAll<HTMLButtonElement>('.ctx-item')]
+      .find((b) => b.textContent?.includes('Home Assistant signal'))!
+      .click();
+    hideContextMenu();
+  }
+
+  it('auto-scans once on open and offers manual rescan', async () => {
+    const { cv } = mountHa2();
+    await cv.updateComplete;
+    const scans: CustomEvent[] = [];
+    cv.addEventListener('ha-scan', (e) => scans.push(e as CustomEvent));
+    openDlg(cv);
+    await cv.updateComplete;
+    // auto-scan fired for the instance without data
+    expect(scans).toHaveLength(1);
+    expect(scans[0]!.detail.instance).toBe('default');
+    // manual scan-now button is present while there is no data
+    const dlg = cv.querySelector('.fbd-hadlg-box')!;
+    const btn = [...dlg.querySelectorAll<HTMLButtonElement>('.chip-btn')].find((b) =>
+      b.textContent?.includes('scan now'),
+    );
+    expect(btn).toBeTruthy();
+    btn!.click();
+    expect(scans).toHaveLength(2);
+    cv.remove();
+  });
+
+  it('shows scan progress and errors inline', async () => {
+    const { cv } = mountHa2();
+    cv.haScan = { default: { scanning: true, err: '', entities: undefined } };
+    await cv.updateComplete;
+    openDlg(cv);
+    await cv.updateComplete;
+    expect(cv.querySelector('.fbd-hadlg-box')!.textContent).toContain('scanning');
+    cv.haScan = { default: { scanning: false, err: '401 unauthorized', entities: undefined } };
+    await cv.updateComplete;
+    expect(cv.querySelector('.fbd-hadlg-box')!.textContent).toContain('scan failed');
+    cv.remove();
+  });
+
+  it('hides the instance dropdown for a single instance and shows it for several', async () => {
+    const { cv } = mountHa2();
+    await cv.updateComplete;
+    openDlg(cv);
+    await cv.updateComplete;
+    let dlg = cv.querySelector('.fbd-hadlg-box')!;
+    expect([...dlg.querySelectorAll('select')].some((sel) =>
+      [...sel.options].some((o) => o.value === 'default'),
+    )).toBe(false);
+    expect(dlg.textContent).toContain('Home Assistant');
+    (cv.querySelector('.fbd-hadlg-box .chip-btn:last-of-type') as HTMLButtonElement)!.click?.();
+    cv.haDlg = undefined;
+    cv.remove();
+
+    const two = mountHa2([
+      { id: 'default', name: 'Home Assistant' },
+      { id: 'cabin', name: 'Cabin' },
+    ]);
+    await two.cv.updateComplete;
+    openDlg(two.cv);
+    await two.cv.updateComplete;
+    dlg = two.cv.querySelector('.fbd-hadlg-box')!;
+    expect([...dlg.querySelectorAll<HTMLSelectElement>('select')].some((sel) =>
+      [...sel.options].some((o) => o.value === 'cabin'),
+    )).toBe(true);
+    two.cv.remove();
+  });
+
+  it('exposes min/max/step for number inputs and unit/device class for outputs', async () => {
+    const { cv } = mountHa2();
+    await cv.updateComplete;
+    const events: CustomEvent[] = [];
+    cv.addEventListener('ha-insert', (e) => events.push(e as CustomEvent));
+    openDlg(cv);
+    await cv.updateComplete;
+
+    const dlg = () => cv.querySelector('.fbd-hadlg-box')!;
+    // switch kind to number — min/max/step appear
+    const setInput = (el: HTMLInputElement | HTMLSelectElement, v: string) => {
+      el.value = v;
+      el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input'));
+    };
+    const nameIn = dlg().querySelector<HTMLInputElement>('input.fbd-in')!;
+    setInput(nameIn, 'Target temperature');
+    const kindSel = [...dlg().querySelectorAll<HTMLSelectElement>('select.fbd-in')].find((sel) =>
+      [...sel.options].some((o) => o.textContent?.includes('number')),
+    )!;
+    setInput(kindSel, '3');
+    await cv.updateComplete;
+    expect(dlg().textContent).toContain('min');
+    expect(dlg().textContent).toContain('max');
+    const numInputs = [...dlg().querySelectorAll<HTMLInputElement>('input.num')];
+    expect(numInputs).toHaveLength(3);
+    setInput(numInputs[0]!, '5');
+    setInput(numInputs[1]!, '90');
+    setInput(numInputs[2]!, '0.5');
+    await cv.updateComplete;
+    [...dlg().querySelectorAll<HTMLButtonElement>('.chip-btn')]
+      .find((b) => b.textContent?.trim() === 'Add')!
+      .click();
+    await cv.updateComplete;
+    expect(events).toHaveLength(1);
+    expect(events[0]!.detail.binding).toMatchObject({ kind: 3, min: 5, max: 90, step: 0.5 });
+    cv.remove();
+
+    // output role: unit + device class inputs
+    const r = mountHa2();
+    await r.cv.updateComplete;
+    const ev2: CustomEvent[] = [];
+    r.cv.addEventListener('ha-insert', (e) => ev2.push(e as CustomEvent));
+    openDlg(r.cv);
+    await r.cv.updateComplete;
+    const roleSel = [...r.cv.querySelectorAll<HTMLSelectElement>('.fbd-hadlg-box select.fbd-in')].find(
+      (sel) => [...sel.options].some((o) => o.value === 'output'),
+    )!;
+    roleSel.value = 'output';
+    roleSel.dispatchEvent(new Event('change'));
+    await r.cv.updateComplete;
+    const d2 = () => r.cv.querySelector('.fbd-hadlg-box')!;
+    expect(d2().textContent).toContain('unit');
+    expect(d2().textContent).toContain('device class');
+    const inputs = [...d2().querySelectorAll<HTMLInputElement>('input.fbd-in')];
+    const nm = inputs.find((i) => i.placeholder.includes('Kitchen'))!;
+    nm.value = 'Oven temp';
+    nm.dispatchEvent(new Event('input'));
+    const unit = inputs.find((i) => i.placeholder.includes('°C'))!;
+    unit.value = '°C';
+    unit.dispatchEvent(new Event('input'));
+    const dc = inputs.find((i) => i.placeholder.includes('temperature'))!;
+    dc.value = 'temperature';
+    dc.dispatchEvent(new Event('input'));
+    await r.cv.updateComplete;
+    [...d2().querySelectorAll<HTMLButtonElement>('.chip-btn')]
+      .find((b) => b.textContent?.trim() === 'Add')!
+      .click();
+    await r.cv.updateComplete;
+    expect(ev2).toHaveLength(1);
+    expect(ev2[0]!.detail.binding).toMatchObject({ unit: '°C', deviceClass: 'temperature' });
+    r.cv.remove();
+  });
+
+  it('blocks duplicates of an already-placed objId', async () => {
+    const { cv, pou } = mountHa2();
+    // pre-place an FB_HaEntity for kitchen_switch
+    pou.networks[0]!.blocks.push({
+      id: 99,
+      kind: 'fb',
+      type_ref: 'FB_HaEntity',
+      instance: 'ha1',
+      pos: { x: 5, y: 5 },
+      params: { ObjId: "'kitchen_switch'" },
+      exec_order: 0,
+      negated: [],
+      comment: '',
+    });
+    await cv.updateComplete;
+    const events: CustomEvent[] = [];
+    cv.addEventListener('ha-insert', (e) => events.push(e as CustomEvent));
+    openDlg(cv);
+    await cv.updateComplete;
+    const dlg = () => cv.querySelector('.fbd-hadlg-box')!;
+    const nameIn = dlg().querySelector<HTMLInputElement>('input.fbd-in')!;
+    nameIn.value = 'Kitchen switch';
+    nameIn.dispatchEvent(new Event('input'));
+    await cv.updateComplete;
+    expect(dlg().textContent).toContain('already exists');
+    const add = [...dlg().querySelectorAll<HTMLButtonElement>('.chip-btn')].find(
+      (b) => b.textContent?.trim() === 'Add',
+    )!;
+    expect(add.disabled).toBe(true);
+    // a different name is fine
+    nameIn.value = 'Bedroom switch';
+    nameIn.dispatchEvent(new Event('input'));
+    await cv.updateComplete;
+    expect(dlg().textContent).not.toContain('already exists');
+    expect(add.disabled).toBe(false);
+    cv.remove();
+  });
+
+  it('passes the context-menu click position in ha-insert', async () => {
+    const { cv } = mountHa2();
+    await cv.updateComplete;
+    const events: CustomEvent[] = [];
+    cv.addEventListener('ha-insert', (e) => events.push(e as CustomEvent));
+    openDlg(cv, 120, 140);
+    await cv.updateComplete;
+    const dlg = cv.querySelector('.fbd-hadlg-box')!;
+    const nameIn = dlg.querySelector<HTMLInputElement>('input.fbd-in')!;
+    nameIn.value = 'Test pos';
+    nameIn.dispatchEvent(new Event('input'));
+    await cv.updateComplete;
+    [...dlg.querySelectorAll<HTMLButtonElement>('.chip-btn')]
+      .find((b) => b.textContent?.trim() === 'Add')!
+      .click();
+    await cv.updateComplete;
+    expect(events).toHaveLength(1);
+    expect(events[0]!.detail.pos).toBeDefined();
+    expect(typeof events[0]!.detail.pos.x).toBe('number');
+    cv.remove();
+  });
+
+  it('surfaces an HA tile in the block library when instances exist', async () => {
+    const { cv } = mountHa2();
+    await cv.updateComplete;
+    cv.querySelector<HTMLButtonElement>('.fbd-libbtn')!.click();
+    await cv.updateComplete;
+    const tile = [...cv.querySelectorAll<HTMLButtonElement>('.fbd-lib-item')].find((b) =>
+      b.textContent?.includes('HA signal'),
+    );
+    expect(tile).toBeTruthy();
+    tile!.click();
+    await cv.updateComplete;
+    // library closed, wizard open
+    expect(cv.querySelector('.fbd-lib')).toBeNull();
+    expect(cv.querySelector('.fbd-hadlg-box')).toBeTruthy();
+    cv.remove();
+
+    // no instances → no tile
+    const plain = mount();
+    await plain.cv.updateComplete;
+    plain.cv.querySelector<HTMLButtonElement>('.fbd-libbtn')!.click();
+    await plain.cv.updateComplete;
+    expect(
+      [...plain.cv.querySelectorAll<HTMLButtonElement>('.fbd-lib-item')].some((b) =>
+        b.textContent?.includes('HA signal'),
+      ),
+    ).toBe(false);
+    plain.cv.remove();
+  });
+});

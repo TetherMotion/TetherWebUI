@@ -1600,6 +1600,73 @@ tile-frame {
   max-width: 80px;
 }
 
+.fbd-hadlg-box {
+  min-width: 420px;
+  max-width: 520px;
+}
+
+.fbd-hadlg-mode {
+  display: flex;
+  gap: 16px;
+}
+
+.fbd-hadlg-radio {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fbd-hadlg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  padding: 4px;
+}
+
+.fbd-hadlg-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.fbd-hadlg-row:hover {
+  background: var(--glass-2);
+}
+
+.fbd-hadlg-row.sel {
+  background: var(--accent-dim, rgba(80, 140, 255, 0.25));
+  outline: 1px solid var(--accent, #508cff);
+}
+
+.fbd-hadlg-scanrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fbd-hadlg-numrow {
+  display: flex;
+  gap: 10px;
+}
+
+.fbd-hadlg-numrow label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fbd-hadlg-inst {
+  font-size: 12px;
+}
+
 .fbd-devdlg-btns {
   display: flex;
   gap: 8px;

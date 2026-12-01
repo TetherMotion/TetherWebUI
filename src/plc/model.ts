@@ -97,6 +97,11 @@ export interface Block {
    * empty/absent = file-transport channel.
    */
   endpoint?: string;
+  /** Home Assistant instance id this FB_HaEntity belongs to — IDE
+      bookkeeping only (the compiler ignores unknown block fields);
+      lets the IDE propagate connection-param changes from the central
+      instance configuration instead of editing every block by hand. */
+  hainst?: string;
   /** optional manual block size in canvas px (FBD/LD resize handle). */
   w?: number;
   h?: number;

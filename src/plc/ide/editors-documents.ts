@@ -21,6 +21,12 @@ import { IdeEditorsCore } from './editors-core';
 export abstract class IdeEditorsDocuments extends IdeEditorsCore {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
+  protected abstract haScanByInstance(...args: any[]): any;
+  protected abstract onFbdHaInsert(...args: any[]): any;
+  protected abstract onFbdHaScan(...args: any[]): any;
+
+  /* forward composition contracts — later layers implement these
+     members; the abstract declarations keep cross-layer calls typed. */
   protected abstract addNetwork(...args: any[]): any;
   protected abstract discoveredDeviceSpecs(...args: any[]): any;
   protected abstract ensureBusData(...args: any[]): any;
@@ -187,7 +193,12 @@ export abstract class IdeEditorsDocuments extends IdeEditorsCore {
                 .catalog=${this.catGroups}
                 .ioBindings=${projectIoBindingsEx(this.project)}
                 .discoveredDevices=${this.discoveredDeviceSpecs()}
+                .haInstances=${this.haInstances.map((i) => ({ id: i.id, name: i.name }))}
+                .haCatalog=${this.project.haSignals ?? []}
+                .haScan=${this.haScanByInstance()}
                 @change=${() => this.save()}
+                @ha-insert=${(e: CustomEvent) => this.onFbdHaInsert(e)}
+                @ha-scan=${(e: CustomEvent) => this.onFbdHaScan(e)}
                 @need-libsrc=${(e: CustomEvent<{ lib: string; file: string }>) => this.onNeedLibSrc(e)}
                 @edit-curve=${(e: CustomEvent<{ pou: Pou; netIndex: number; blockId: number }>) =>
                   this.onBlockEditCurve(e)}

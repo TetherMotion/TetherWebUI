@@ -450,10 +450,31 @@ export function signalBinding(
   };
 }
 
-/** `FB_HaEntity` params for one binding. */
-export function haEntityParams(b: HaBinding, broker: HaBroker): Record<string, string> {
+/** Connection-derived `FB_HaEntity` params — everything the central
+    instance configuration owns.  Keys present here only when truthy
+    (TLS fields) must be DELETED when propagating a config that no
+    longer sets them, hence the explicit key list. */
+export const HA_CONNECTION_KEYS = [
+  'CycleTime',
+  'Dev',
+  'Host',
+  'Port',
+  'User',
+  'Pass',
+  'MqttVer',
+  'Transport',
+  'UseTls',
+  'TlsInsecure',
+  'TlsCaFile',
+  'TlsCertFile',
+  'TlsKeyFile',
+] as const;
+
+/** Connection params for one broker — the share the central instance
+    configuration owns, as opposed to the signal-specific pins
+    (Kind/ObjId/Name/Unit/…) that stay per block. */
+export function haConnectionParams(broker: HaBroker): Record<string, string> {
   const p: Record<string, string> = {
-    Execute: 'TRUE',
     CycleTime: fmtNum(broker.cycle),
     Dev: stLit(broker.dev),
     Host: stLit(broker.host),
@@ -462,6 +483,20 @@ export function haEntityParams(b: HaBinding, broker: HaBroker): Record<string, s
     Pass: stLit(broker.pass),
     MqttVer: String(broker.mqttVer),
     Transport: String(broker.transport),
+  };
+  if (broker.useTls) p.UseTls = 'TRUE';
+  if (broker.insecure) p.TlsInsecure = 'TRUE';
+  if (broker.ca) p.TlsCaFile = stLit(broker.ca);
+  if (broker.cert) p.TlsCertFile = stLit(broker.cert);
+  if (broker.key) p.TlsKeyFile = stLit(broker.key);
+  return p;
+}
+
+/** `FB_HaEntity` params for one binding. */
+export function haEntityParams(b: HaBinding, broker: HaBroker): Record<string, string> {
+  const p: Record<string, string> = {
+    Execute: 'TRUE',
+    ...haConnectionParams(broker),
     Clean: 'TRUE',
     En: 'TRUE',
     Kind: String(b.kind),
@@ -477,11 +512,6 @@ export function haEntityParams(b: HaBinding, broker: HaBroker): Record<string, s
   }
   if (b.step) p.StepV = fmtNum(b.step);
   if (b.autoWr) p.AutoWr = 'TRUE';
-  if (broker.useTls) p.UseTls = 'TRUE';
-  if (broker.insecure) p.TlsInsecure = 'TRUE';
-  if (broker.ca) p.TlsCaFile = stLit(broker.ca);
-  if (broker.cert) p.TlsCertFile = stLit(broker.cert);
-  if (broker.key) p.TlsKeyFile = stLit(broker.key);
   return p;
 }
 

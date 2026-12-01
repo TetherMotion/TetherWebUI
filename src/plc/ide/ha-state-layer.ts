@@ -4,9 +4,12 @@ import {
   HA_BROKER_DEFAULT,
   discoverHa,
   formatMqttUrl,
+  HA_CONNECTION_KEYS,
+  haConnectionParams,
   haEntityParams,
   haTransportGroup,
   identFrom,
+  importBinding,
   kindLabel,
   objIdFromVar,
   parseMqttUrl,
@@ -49,6 +52,78 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
        devices-doc code and tests. */
     localStorage.setItem('plc.ha.url', this.haUrl);
     localStorage.setItem('plc.ha.broker', JSON.stringify({ ...this.haBroker, haToken: '' }));
+    this.propagateHaInstance(cur.id);
+  }
+
+  /** Central connection profile: rewrite the connection params of
+      every FB_HaEntity owned by this instance across all POUs, so a
+      broker/credential change is edited once in the instance settings
+      instead of per block.  Signal-specific pins (Kind/ObjId/Name/…)
+      are never touched.  Blocks inserted before the hainst stamp
+      existed are adopted when their host/port match exactly one
+      instance — the common single-instance legacy project upgrades
+      silently. */
+  protected propagateHaInstance(id: string): void {
+    const broker = this.haBrokerForInstance(id);
+    const conn = haConnectionParams(broker);
+    let touched = 0;
+    let mutated = false;
+    for (const pou of this.project.fbd.pous) {
+      let pouMut = false;
+      for (let ni = 0; ni < pou.networks.length; ni++) {
+        const net = pou.networks[ni]!;
+        let netMut = false;
+        const blocks = net.blocks.map((b) => {
+          if (b.type_ref !== 'FB_HaEntity') return b;
+          let inst = b.hainst;
+          if (!inst) {
+            /* adoption of pre-stamp legacy blocks.  A single-instance
+               project is unambiguous — every unstamped FB_HaEntity
+               belongs to it, whatever the params say (the config may
+               have been edited since insertion, so host/port matching
+               is inherently unreliable).  Multi-instance projects fall
+               back to an exact host+port match and stay unowned when
+               ambiguous rather than guessed wrong. */
+            if (this.haInstances.length === 1) {
+              inst = this.haInstances[0]!.id;
+            } else {
+              const matches = this.haInstances.filter((i) => {
+                const c = haConnectionParams(this.haBrokerForInstance(i.id));
+                return c.Host === b.params.Host && c.Port === b.params.Port;
+              });
+              if (matches.length === 1) inst = matches[0]!.id;
+              else return b;
+            }
+          }
+          if (inst !== id) return b;
+          const params = { ...b.params };
+          /* delete TLS keys the new config no longer sets, then overlay */
+          for (const k of HA_CONNECTION_KEYS) if (!(k in conn)) delete params[k];
+          Object.assign(params, conn);
+          if (JSON.stringify(params) === JSON.stringify(b.params) && b.hainst === inst) return b;
+          touched++;
+          netMut = true;
+          return { ...b, params, hainst: inst };
+        });
+        if (netMut) {
+          pou.networks[ni] = { ...net, blocks };
+          pouMut = true;
+        }
+      }
+      if (pouMut) {
+        const pi = this.project.fbd.pous.indexOf(pou);
+        this.project.fbd.pous[pi] = { ...pou, networks: [...pou.networks] };
+        mutated = true;
+      }
+    }
+    if (mutated) {
+      this.save();
+      this.flash(
+        touched
+          ? `Home Assistant: updated connection params on ${touched} block(s)`
+          : 'Home Assistant: instance saved',
+      );
+    }
   }
 
   protected captureHaSnapshot(id = this.haActiveId): void {
@@ -381,9 +456,15 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
 
   /** Auto-choose: one signal → FB_HaEntity; several → one FB_HaBridge
       group (single MQTT connection). */
-  protected addHaBindings(bindings: HaBinding[], pou?: Pou, broker?: HaBroker): void {
+  protected addHaBindings(
+    bindings: HaBinding[],
+    pou?: Pou,
+    broker?: HaBroker,
+    pos?: { x: number; y: number },
+    haInst?: string,
+  ): void {
     if (!bindings.length) return;
-    if (bindings.length === 1) this.addHaEntityBlock(bindings[0]!, pou, broker);
+    if (bindings.length === 1) this.addHaEntityBlock(bindings[0]!, pou, broker, pos, haInst);
     else this.addHaGroupBlock(bindings, pou, broker);
   }
 
@@ -408,7 +489,13 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
   }
 
   /** Insert one FB_HaEntity + variable block(s) for a binding. */
-  protected addHaEntityBlock(b: HaBinding, pou?: Pou, brokerOverride?: HaBroker): boolean {
+  protected addHaEntityBlock(
+    b: HaBinding,
+    pou?: Pou,
+    brokerOverride?: HaBroker,
+    pos?: { x: number; y: number },
+    haInst?: string,
+  ): boolean {
     const p = pou ?? this.busDeviceTarget();
     if (!p) {
       this.flash('add a POU first — HA signals become blocks in a program');
@@ -418,18 +505,24 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
     const net = p.networks[ni]!;
     let nextId = nextNodeId(p);
     const allocId = () => nextId++;
-    const baseY = this.deviceInsertBaseY(net);
+    const baseY = pos?.y ?? this.deviceInsertBaseY(net);
+    const baseX = pos?.x ?? 30;
     const binding: HaBinding = { ...b, var: this.ensurePouVar(p, b.var, b.ty) };
     const blk: Block = {
       id: allocId(),
       kind: 'fb',
       type_ref: 'FB_HaEntity',
       instance: this.uniqueHaInstance(net, 'ha'),
-      pos: { x: 30, y: baseY },
+      pos: { x: baseX, y: baseY },
       params: haEntityParams(binding, brokerOverride ?? this.haBroker),
       exec_order: 0,
       negated: [],
       comment: `Home Assistant ${kindLabel(binding.kind)} — ${binding.name}`,
+      /* instance association: lets propagateHaInstance rewrite the
+         connection params of every block owned by an instance when its
+         central configuration changes — the user edits the instance
+         once, never twenty blocks. */
+      hainst: haInst ?? this.haActiveId ?? undefined,
     };
     const blocks: Block[] = [blk];
     const wires: Wire[] = [];
@@ -479,9 +572,10 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
               : binding.kind === 5
                 ? 'OutTxt'
                 : 'OutValue';
-    if (binding.direction === 'plc_to_ha' || binding.direction === 'both') addVar('in', inField, 2);
+    if (binding.direction === 'plc_to_ha' || binding.direction === 'both')
+      addVar('in', inField, Math.max(0, baseX - 28));
     if (binding.direction === 'ha_to_plc' || binding.direction === 'both')
-      addVar('out', outField, 56);
+      addVar('out', outField, baseX + 26);
     p.networks[ni] = {
       ...net,
       blocks: [...net.blocks, ...blocks],
@@ -673,11 +767,13 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
     binding: HaBinding,
     addToFbd: boolean,
     pou: Pou,
+    instanceId?: string,
+    pos?: { x: number; y: number },
   ): void {
-    const instance = this.haActiveId || 'default';
+    const instance = instanceId || this.haActiveId || 'default';
     this.project.haSignals = [...(this.project.haSignals ?? []), { instance, role, binding }];
     if (addToFbd) {
-      this.addHaBindings([binding], pou, this.haBrokerForInstance(instance));
+      this.addHaBindings([binding], pou, this.haBrokerForInstance(instance), pos, instance);
     } else {
       this.save();
       this.flash(
@@ -732,7 +828,106 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
     this.haOutputName = '';
   }
 
-  protected insertHaCatalogSignal(entry: { instance: string; binding: HaBinding }, pou: Pou): void {
-    this.addHaBindings([entry.binding], pou, this.haBrokerForInstance(entry.instance));
+  protected insertHaCatalogSignal(
+    entry: { instance: string; binding: HaBinding },
+    pou?: Pou,
+    pos?: { x: number; y: number },
+  ): void {
+    this.addHaBindings(
+      [entry.binding],
+      pou,
+      this.haBrokerForInstance(entry.instance),
+      pos,
+      entry.instance,
+    );
+  }
+
+  /** Scan state keyed by instance id — every instance the user has
+      scanned (or is scanning) this session contributes its snapshot.
+      Fed into the FBD canvas so the HA signal picker can offer live
+      entities for import and scan in place without owning scan state. */
+  protected haScanByInstance(): Record<string, { entities?: HaEntity[]; scanning: boolean; err: string }> {
+    const out: Record<string, { entities?: HaEntity[]; scanning: boolean; err: string }> = {};
+    for (const [id, snap] of this.haSnapshots) {
+      if (snap.entities?.length || snap.scanning || snap.err)
+        out[id] = { entities: snap.entities, scanning: snap.scanning, err: snap.err };
+    }
+    return out;
+  }
+
+  /** Scan an arbitrary instance (not necessarily the active tab's)
+      into its snapshot — the FBD canvas signal picker scans in place
+      through this.  Uses the instance's saved URL plus its session
+      token; active-instance scans refresh the live working copy too. */
+  protected async scanHaInstance(id: string): Promise<void> {
+    const inst = this.haInstances.find((i) => i.id === id);
+    if (!inst) return;
+    const broker = this.haBrokerForInstance(id);
+    this.patchHaSnapshot(id, { scanning: true, err: '' });
+    this.requestUpdate();
+    try {
+      const ents = await discoverHa(this.ctl, broker.haUrl, broker.haToken);
+      this.patchHaSnapshot(id, { entities: ents, scanning: false, err: '', sel: new Set() });
+      if (id === this.haActiveId) {
+        this.haEntities = ents;
+        this.haSel = new Set();
+      }
+      this.flash(`Home Assistant: ${ents.length} entities`);
+    } catch (e) {
+      const err = e instanceof Error ? e.message : String(e);
+      this.patchHaSnapshot(id, { entities: undefined, scanning: false, err });
+      if (id === this.haActiveId) {
+        this.haEntities = undefined;
+        this.haErr = err;
+      }
+    }
+    this.requestUpdate();
+  }
+
+  /** FBD canvas `ha-scan`: scan the dialog's instance in place. */
+  protected onFbdHaScan(e: CustomEvent): void {
+    const id = (e.detail as { instance?: string })?.instance;
+    if (id) void this.scanHaInstance(id);
+  }
+
+  /** FBD canvas `ha-insert`: the dialog resolved the user's pick, the
+      IDE owns the actual insertion — broker params per instance, POU
+      variable declaration, catalog bookkeeping, library attachment.
+      No explicit target POU: busDeviceTarget() prefers the open
+      editor's POU, which is exactly the canvas the dialog was opened
+      from. */
+  protected onFbdHaInsert(e: CustomEvent): void {
+    const d = e.detail as {
+      instance?: string;
+      role?: 'input' | 'output';
+      binding?: HaBinding;
+      catalogEntry?: { instance: string; role: 'input' | 'output'; binding: HaBinding };
+      entity?: HaEntity;
+    };
+    if (!d?.instance) return;
+    const broker = this.haBrokerForInstance(d.instance);
+    const pos = (e.detail as { pos?: { x: number; y: number } }).pos;
+    if (d.catalogEntry) {
+      /* no explicit target POU: addHaEntityBlock falls back to
+         busDeviceTarget(), which prefers the open editor's POU —
+         exactly the canvas the dialog was opened from. */
+      this.insertHaCatalogSignal(d.catalogEntry, undefined, pos);
+      return;
+    }
+    if (d.entity) {
+      this.addHaBindings([importBinding(d.entity)], undefined, broker, pos, d.instance);
+      return;
+    }
+    if (d.binding && d.role) {
+      /* create-new catalogs the signal (the project-level definition
+         the HA tab lists) and inserts it in one go — same result as
+         the HA tab's "add to FBD now" checked path. */
+      const pou = this.busDeviceTarget();
+      if (!pou) {
+        this.flash('add a POU first — HA signals become blocks in a program');
+        return;
+      }
+      this.addHaCatalogSignal(d.role, d.binding, true, pou, d.instance, pos);
+    }
   }
 }

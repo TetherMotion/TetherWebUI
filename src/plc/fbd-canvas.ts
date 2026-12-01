@@ -47,6 +47,61 @@ import { showContextMenu, type CtxItem } from '../ctxmenu';
 import { profileGroupAt } from './curve';
 import { TUNER_FB_TYPES, tuneGroupAt } from './tune';
 import { blockDocForBlock, blockDocForItem, hideBlockDoc, showBlockDoc } from './block-doc';
+import {
+  HA_KINDS,
+  identFrom,
+  kindLabel,
+  objIdFromVar,
+  signalBinding,
+  tyForKind,
+  type HaBinding,
+  type HaEntity,
+  type HaProjectSignal,
+} from './ha';
+
+/** Request the host IDE inserts a Home Assistant signal into the open
+    FBD network — exactly one of binding (create-new), catalogEntry
+    (pick a project-cataloged signal) or entity (pick a scanned live
+    entity) is set.  The IDE owns broker params, var declaration,
+    catalog bookkeeping and library attachment. */
+export interface HaInsertRequest {
+  instance: string;
+  role: 'input' | 'output';
+  binding?: HaBinding;
+  catalogEntry?: HaProjectSignal;
+  entity?: HaEntity;
+  /** grid position the user right-clicked — the block lands there
+      instead of at the network bottom when set. */
+  pos?: { x: number; y: number };
+}
+
+/** Scan state the IDE mirrors into the canvas per instance. */
+export interface HaScanState {
+  entities?: HaEntity[];
+  scanning: boolean;
+  err: string;
+}
+
+/** Dialog form state for the HA signal picker. */
+interface HaForm {
+  instance: string;
+  role: 'input' | 'output';
+  mode: 'existing' | 'new';
+  /** selection key in existing mode: `c<ix>` catalog entry, `e<id>` entity. */
+  sel?: string;
+  name: string;
+  kind: number;
+  unit: string;
+  devCls: string;
+  minV: string;
+  maxV: string;
+  stepV: string;
+  /** grid position from the context-menu click. */
+  pos?: { x: number; y: number };
+  /** instance ids auto-scan was already kicked for in this dialog —
+      one automatic shot per dialog lifetime, manual rescan after. */
+  autoScanned: Set<string>;
+}
 
 /** Compact live-value formatting for pin labels. */
 function fmtLive(v: unknown): string {
@@ -172,6 +227,10 @@ export class FbdCanvas extends LitElement {
     ioBindings: { attribute: false },
     catalog: { attribute: false },
     discoveredDevices: { attribute: false },
+    haInstances: { attribute: false },
+    haCatalog: { attribute: false },
+    haScan: { attribute: false },
+    haDlg: { state: true },
     paletteQ: { state: true },
     libOpen: { state: true },
     libCast: { state: true },
@@ -207,6 +266,17 @@ export class FbdCanvas extends LitElement {
   /** installed-library palette groups (from the /ws blocks catalog). */
   declare catalog?: PaletteGroup[];
   declare discoveredDevices?: DiscoveredDeviceSpec[];
+  /** preconfigured Home Assistant instances (id+name) — the HA signal
+      menu entry only appears when at least one exists. */
+  declare haInstances?: { id: string; name: string }[];
+  /** project-cataloged HA signal definitions (instance-scoped). */
+  declare haCatalog?: HaProjectSignal[];
+  /** scan state per instance id — entities once scanned, plus
+      scanning/error progress so the dialog can scan in place instead
+      of sending the user to the HA tab. */
+  declare haScan?: Record<string, HaScanState>;
+  /** HA signal picker dialog state. */
+  declare haDlg?: HaForm;
   /** block-library dialog open. */
   declare libOpen?: boolean;
   /** library dialog showing the conversion picker instead of groups. */
@@ -587,6 +657,22 @@ export class FbdCanvas extends LitElement {
         title: 'wizard for an I/O terminal — generates channel pins bound to %I/%Q addresses',
         action: () => this.openDeviceWizard(),
       },
+      ...((this.haInstances ?? []).length
+        ? [
+            {
+              label: 'Add Home Assistant signal…',
+              title:
+                'picker for a Home Assistant input/output signal — create a new entity definition or insert an existing one',
+              action: () => {
+                const p = this.svgPt(e);
+                this.openHaWizard({
+                  x: Math.max(0, Math.round(p.x / GX)),
+                  y: Math.max(0, Math.round(p.y / GX)),
+                });
+              },
+            } as CtxItem,
+          ]
+        : []),
       { sep: true },
       { label: 'Add comment', title: 'arm comment placement — next canvas click drops it', action: () => this.armPlacing('comment') },
       { label: 'Add label', title: 'arm label placement — next canvas click drops it', action: () => this.armPlacing('label') },
@@ -1093,6 +1179,7 @@ export class FbdCanvas extends LitElement {
       this.placing = undefined;
       this.wirePick = undefined;
       this.editBlockId = undefined;
+      this.haDlg = undefined;
       this.libOpen = false;
       this.libCast = false;
       this.selIds = new Set();
@@ -1666,6 +1753,9 @@ export class FbdCanvas extends LitElement {
                 <text class="fbd-emptyhint-t" x="0" y="0">empty network — double-click or press B to add a block</text>
                 <text class="fbd-emptyhint-t" x="0" y="22">wire by dragging from a round pin to another pin</text>
                 <text class="fbd-emptyhint-t" x="0" y="44">inputs/outputs: Devices &amp; I/O in the library — one click, addresses auto-allocated</text>
+                ${(this.haInstances ?? []).length
+                  ? svg`<text class="fbd-emptyhint-t" x="0" y="66">right-click → Home Assistant signal… for lights, switches, sensors</text>`
+                  : nothing}
               </g>`
             : nothing}
           ${net.wires.map((w) => this.wireSvg(w, net))}
@@ -1711,6 +1801,7 @@ export class FbdCanvas extends LitElement {
         ${this.selProps()}
         ${this.editBlockId !== undefined ? this.blockEditDialog() : nothing}
         ${this.devDlg ? this.deviceWizard() : nothing}
+        ${this.haDlg ? this.haWizard() : nothing}
       </div>
     `;
   }
@@ -2244,6 +2335,27 @@ export class FbdCanvas extends LitElement {
             <button class="chip-btn" title="close (Esc)" @click=${close}>✕</button>
           </div>
           <div class="fbd-lib-body">
+            ${(this.haInstances ?? []).length &&
+            (!this.paletteQ.trim() ||
+              'home assistant signal'.includes(this.paletteQ.trim().toLowerCase()))
+              ? html`<section class="fbd-lib-group">
+                  <header class="fbd-lib-gname">Home Assistant<span>1</span></header>
+                  <div class="fbd-lib-grid">
+                    <button
+                      class="fbd-lib-item"
+                      title="add a Home Assistant input/output signal — pick an existing entity or create a new one, inserted as a wired FB_HaEntity"
+                      @click=${() => {
+                        this.libOpen = false;
+                        this.libCast = false;
+                        this.openHaWizard();
+                      }}
+                    >
+                      <span class="fbd-lib-label">HA signal…</span>
+                      <span class="fbd-lib-kind k-lib">ha</span>
+                    </button>
+                  </div>
+                </section>`
+              : nothing}
             ${
               groups.length
                 ? groups.map(
@@ -2442,6 +2554,409 @@ export class FbdCanvas extends LitElement {
   }
 
   /** Open the "add device" wizard (optionally prefilled by a template). */
+  // ---- Home Assistant signal picker --------------------------------
+
+  /** Open the HA signal dialog.  Only reachable when the host passed
+      at least one preconfigured instance — the menu entry is gated on
+      it, and the guard here keeps stray invocations out too.  `pos` is
+      the grid position of the context-menu click: the inserted block
+      lands where the user pointed, not at the network bottom. */
+  private openHaWizard(pos?: { x: number; y: number }): void {
+    const insts = this.haInstances ?? [];
+    if (!insts.length) return;
+    const instance = insts[0]!.id;
+    this.haDlg = {
+      instance,
+      role: 'input',
+      mode: this.haExistingCandidates(instance, 'input').length ? 'existing' : 'new',
+      sel: undefined,
+      name: '',
+      kind: 2,
+      unit: '',
+      devCls: '',
+      minV: '',
+      maxV: '',
+      stepV: '',
+      pos,
+      autoScanned: new Set(),
+    };
+    this.haAutoScan(instance);
+  }
+
+  /** One automatic scan shot per dialog lifetime when the instance has
+      no entities yet — the user should never have to leave the canvas
+      for the HA tab just to see what exists.  Errors surface inline;
+      the manual rescan button is always there. */
+  private haAutoScan(instance: string): void {
+    const f = this.haDlg;
+    if (!f || f.autoScanned.has(instance)) return;
+    const st = this.haScan?.[instance];
+    if (st?.entities || st?.scanning) return;
+    f.autoScanned.add(instance);
+    this.dispatchEvent(
+      new CustomEvent('ha-scan', { bubbles: true, composed: true, detail: { instance } }),
+    );
+  }
+
+  /** Existing-signal candidates for an instance+role: project-catalog
+      entries first, then scanned live entities.  Scanned entities are
+      only offered for the input role — importing one is always a
+      kind-7 state mirror INTO the PLC, it can never be a PLC output. */
+  private haExistingCandidates(
+    instance: string,
+    role: 'input' | 'output',
+  ): { key: string; label: string; detail: string; entry?: HaProjectSignal; entity?: HaEntity }[] {
+    const out: {
+      key: string;
+      label: string;
+      detail: string;
+      entry?: HaProjectSignal;
+      entity?: HaEntity;
+    }[] = [];
+    (this.haCatalog ?? []).forEach((entry, ix) => {
+      if (entry.instance !== instance || entry.role !== role) return;
+      out.push({
+        key: `c${ix}`,
+        label: entry.binding.name,
+        detail: `${kindLabel(entry.binding.kind)} · ${entry.binding.var} · catalog`,
+        entry,
+      });
+    });
+    if (role === 'input') {
+      for (const e of this.haScan?.[instance]?.entities ?? []) {
+        if (!e.supported) continue;
+        out.push({
+          key: `e${e.entity_id}`,
+          label: e.name || e.entity_id,
+          detail: `${e.entity_id} · in Home Assistant`,
+          entity: e,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Is there already an FB_HaEntity for this objId anywhere in the
+      project?  Inserting a second one would put two blocks in charge
+      of the same HA entity.  Params store the ST-quoted literal. */
+  private haObjIdPlaced(objId: string): boolean {
+    const lit = `'${objId}'`;
+    return (this.pous ?? []).some((p) =>
+      p.networks.some((n) =>
+        n.blocks.some((b) => b.type_ref === 'FB_HaEntity' && b.params.ObjId === lit),
+      ),
+    );
+  }
+
+  /** objId the current form would insert — for the duplicate guard. */
+  private haFormObjId(f: HaForm): string | undefined {
+    if (f.mode === 'new') {
+      const label = f.name.trim();
+      if (!label) return undefined;
+      return objIdFromVar(identFrom(label)).slice(0, 31);
+    }
+    const cand = this.haExistingCandidates(f.instance, f.role).find((c) => c.key === f.sel);
+    if (!cand) return undefined;
+    if (cand.entry) return cand.entry.binding.objId;
+    return cand.entity?.object_id.slice(0, 31);
+  }
+
+  private confirmHaWizard(): void {
+    const f = this.haDlg;
+    if (!f) return;
+    const objId = this.haFormObjId(f);
+    if (objId && this.haObjIdPlaced(objId)) return; // guarded in the UI too
+    const detail: HaInsertRequest = { instance: f.instance, role: f.role, pos: f.pos };
+    if (f.mode === 'existing') {
+      const cand = this.haExistingCandidates(f.instance, f.role).find((c) => c.key === f.sel);
+      if (!cand) return;
+      if (cand.entry) detail.catalogEntry = cand.entry;
+      else detail.entity = cand.entity;
+    } else {
+      const label = f.name.trim();
+      if (!label) return;
+      const num = (v: string): number => {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : 0;
+      };
+      detail.binding = signalBinding(
+        identFrom(label),
+        tyForKind(f.kind),
+        f.kind,
+        label,
+        f.unit.trim() || undefined,
+        f.devCls.trim() || undefined,
+        num(f.minV),
+        num(f.maxV),
+        num(f.stepV),
+      );
+    }
+    this.haDlg = undefined;
+    this.dispatchEvent(
+      new CustomEvent<HaInsertRequest>('ha-insert', {
+        bubbles: true,
+        composed: true,
+        detail,
+      }),
+    );
+  }
+
+  private haWizard(): TemplateResult {
+    const f = this.haDlg!;
+    const insts = this.haInstances ?? [];
+    /* merge onto the CURRENT state, not the render-time capture — two
+       edits inside one render cycle (fast typing, IME composition)
+       must not overwrite each other. */
+    const setF = (patch: Partial<HaForm>) => {
+      this.haDlg = { ...this.haDlg!, ...patch };
+      this.requestUpdate();
+    };
+    const cands = this.haExistingCandidates(f.instance, f.role);
+    const inputKinds = HA_KINDS.filter((k) => [2, 3, 5, 4, 6].includes(k.kind));
+    const outputKinds = HA_KINDS.filter((k) => [0, 1].includes(k.kind));
+    const kinds = f.role === 'input' ? inputKinds : outputKinds;
+    const scan = this.haScan?.[f.instance];
+    const objId = this.haFormObjId(f);
+    const dupe = objId !== undefined && this.haObjIdPlaced(objId);
+    const canConfirm =
+      !dupe &&
+      (f.mode === 'existing' ? cands.some((c) => c.key === f.sel) : f.name.trim().length > 0);
+    const instName = insts.find((i) => i.id === f.instance)?.name ?? f.instance;
+    return html`
+      <div class="fbd-devdlg" @pointerdown=${(e: Event) => e.stopPropagation()}>
+        <div class="fbd-devdlg-box fbd-hadlg-box">
+          <h4>Home Assistant signal</h4>
+          ${insts.length > 1
+            ? html`<label
+                >instance
+                <select
+                  class="fbd-in"
+                  .value=${f.instance}
+                  @change=${(e: Event) => {
+                  const instance = (e.target as HTMLSelectElement).value;
+                  setF({
+                    instance,
+                    sel: undefined,
+                    mode: this.haExistingCandidates(instance, f.role).length ? f.mode : 'new',
+                  });
+                  this.haAutoScan(instance);
+                }}
+                >
+                  ${insts.map((i) => html`<option value=${i.id}>${i.name}</option>`)}
+                </select></label
+              >`
+            : html`<div class="plc-dim fbd-hadlg-inst">instance: <b>${instName}</b></div>`}
+          <label
+            >direction
+            <select
+              class="fbd-in"
+              .value=${f.role}
+              @change=${(e: Event) => {
+                const role = (e.target as HTMLSelectElement).value as 'input' | 'output';
+                setF({
+                  role,
+                  sel: undefined,
+                  kind: role === 'input' ? 2 : 0,
+                  mode: this.haExistingCandidates(f.instance, role).length ? f.mode : 'new',
+                });
+              }}
+            >
+              <option value="input">input — Home Assistant commands the PLC</option>
+              <option value="output">output — the PLC publishes into Home Assistant</option>
+            </select></label
+          >
+          <div class="fbd-hadlg-mode">
+            <label class="fbd-hadlg-radio">
+              <input
+                type="radio"
+                name="fbd-hamode"
+                .checked=${f.mode === 'existing'}
+                ?disabled=${!cands.length}
+                @change=${() => setF({ mode: 'existing' })}
+              />
+              existing signal
+            </label>
+            <label class="fbd-hadlg-radio">
+              <input
+                type="radio"
+                name="fbd-hamode"
+                .checked=${f.mode === 'new'}
+                @change=${() => setF({ mode: 'new' })}
+              />
+              new signal
+            </label>
+          </div>
+          ${f.role === 'input'
+            ? html`<div class="fbd-hadlg-scanrow">
+                ${scan?.scanning
+                  ? html`<span class="plc-dim">scanning…</span>`
+                  : html`<button
+                      class="chip-btn"
+                      title="fetch /api/states from this instance without leaving the canvas"
+                      @click=${() =>
+                        this.dispatchEvent(
+                          new CustomEvent('ha-scan', {
+                            bubbles: true,
+                            composed: true,
+                            detail: { instance: f.instance },
+                          }),
+                        )}
+                    >
+                      ${scan?.entities ? 'rescan' : 'scan now'}
+                    </button>`}
+                ${scan?.err
+                  ? html`<span class="fbd-warn" title=${scan.err}
+                      >scan failed — check the instance's REST URL and long-lived token in the
+                      Home Assistant tab</span
+                    >`
+                  : nothing}
+              </div>`
+            : nothing}
+          ${f.mode === 'existing' ? this.haWizardExisting(f, cands, scan, setF) : this.haWizardNew(f, kinds, canConfirm, setF)}
+          ${dupe
+            ? html`<p class="fbd-warn">
+                an FB_HaEntity for <b>${objId}</b> already exists in the project — two blocks
+                cannot own the same Home Assistant entity
+              </p>`
+            : nothing}
+          <div class="fbd-devdlg-btns">
+            <button
+              class="chip-btn primary"
+              ?disabled=${!canConfirm}
+              title="insert the signal into this FBD network"
+              @click=${() => this.confirmHaWizard()}
+            >
+              Add
+            </button>
+            <button
+              class="chip-btn"
+              title="close the dialog without adding"
+              @click=${() => {
+                this.haDlg = undefined;
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private haWizardExisting(
+    f: HaForm,
+    cands: ReturnType<FbdCanvas['haExistingCandidates']>,
+    scan: HaScanState | undefined,
+    setF: (patch: Partial<HaForm>) => void,
+  ): TemplateResult {
+    return html`<div class="fbd-hadlg-list">
+      ${cands.length
+        ? cands.map(
+            (c) => html`<div
+              class="fbd-hadlg-row ${f.sel === c.key ? 'sel' : ''}"
+              @click=${() => setF({ sel: c.key })}
+              @dblclick=${() => {
+                setF({ sel: c.key });
+                this.confirmHaWizard();
+              }}
+            >
+              <span>${c.label}</span>
+              <span class="plc-dim">${c.detail}</span>
+            </div>`,
+          )
+        : html`<p class="plc-dim">
+            no existing ${f.role}s for this instance yet — create a new one below
+            ${f.role === 'input' ? ', or scan the live entities' : ''}
+          </p>`}
+    </div>
+    ${f.role === 'output'
+      ? html`<p class="plc-dim">
+          outputs publish PLC state as new Home Assistant entities — entities already in Home
+          Assistant belong to other devices and can only be mirrored as PLC inputs
+        </p>`
+      : nothing}`;
+  }
+
+  private haWizardNew(
+    f: HaForm,
+    kinds: typeof HA_KINDS,
+    canConfirm: boolean,
+    setF: (patch: Partial<HaForm>) => void,
+  ): TemplateResult {
+    const num = (label: string, key: 'minV' | 'maxV' | 'stepV', ph: string) => html`
+      <label
+        >${label}
+        <input
+          class="fbd-in num"
+          type="number"
+          .value=${f[key]}
+          placeholder=${ph}
+          @input=${(e: Event) => setF({ [key]: (e.target as HTMLInputElement).value })}
+        />
+      </label>`;
+    return html`
+      <label
+        >name
+        <input
+          class="fbd-in"
+          .value=${f.name}
+          placeholder="e.g. Kitchen switch"
+          @input=${(e: Event) => setF({ name: (e.target as HTMLInputElement).value })}
+          @keydown=${(e: KeyboardEvent) => {
+            if (e.key === 'Enter' && canConfirm) this.confirmHaWizard();
+          }}
+        />
+      </label>
+      <label
+        >kind
+        <select
+          class="fbd-in"
+          .value=${String(f.kind)}
+          @change=${(e: Event) => setF({ kind: Number((e.target as HTMLSelectElement).value) })}
+        >
+          ${kinds.map(
+            (k) =>
+              html`<option value=${k.kind} ?selected=${k.kind === f.kind}>
+                ${k.label} — ${k.hint}
+              </option>`,
+          )}
+        </select></label
+      >
+      ${f.kind === 3
+        ? html`<div class="fbd-hadlg-numrow">
+            ${num('min', 'minV', '0')} ${num('max', 'maxV', '100')} ${num('step', 'stepV', '1')}
+          </div>
+            <p class="plc-dim">
+              number inputs need bounds — without min/max Home Assistant renders a broken slider
+            </p>`
+        : nothing}
+      ${f.role === 'output'
+        ? html`<label
+              >unit
+              <input
+                class="fbd-in"
+                .value=${f.unit}
+                placeholder="°C, W, % — optional"
+                @input=${(e: Event) => setF({ unit: (e.target as HTMLInputElement).value })}
+              />
+            </label>
+            <label
+              >device class
+              <input
+                class="fbd-in"
+                .value=${f.devCls}
+                placeholder="temperature, power, … — optional"
+                @input=${(e: Event) => setF({ devCls: (e.target as HTMLInputElement).value })}
+              />
+            </label>`
+        : nothing}
+      <p class="plc-dim">
+        the signal is cataloged for this instance and inserted as a wired FB_HaEntity — it
+        appears in Home Assistant once the logic is deployed
+      </p>
+    `;
+  }
+
   private openDeviceWizard(tpl?: DeviceTemplate): void {
     const digital = tpl?.channel === 'DI' || tpl?.channel === 'DO';
     const usedEndpoints = new Set(

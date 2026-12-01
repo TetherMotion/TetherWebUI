@@ -1363,6 +1363,322 @@ describe('plc-ide Home Assistant panel', () => {
     el.remove();
   });
 
+  it('passes preconfigured instances into the FBD canvas and inserts a dialog-created signal', async () => {
+    seedHa();
+    const el = await mount();
+    el.activity = 'program';
+    el.requestUpdate();
+    await el.updateComplete;
+    el.querySelector<HTMLElement>('.plc-tree-pou')!.click();
+    await el.updateComplete;
+
+    const cv = el.querySelector('fbd-canvas') as unknown as HTMLElement & {
+      haInstances?: { id: string; name: string }[];
+      haCatalog?: unknown[];
+    };
+    expect(cv).toBeTruthy();
+    // the legacy bus flag migrates to a preconfigured default instance
+    expect(cv.haInstances?.length).toBeGreaterThanOrEqual(1);
+
+    cv.dispatchEvent(
+      new CustomEvent('ha-insert', {
+        bubbles: true,
+        composed: true,
+        detail: {
+          instance: 'default',
+          role: 'input',
+          binding: {
+            kind: 2,
+            objId: 'kitchen_switch',
+            name: 'Kitchen switch',
+            unit: '',
+            deviceClass: '',
+            min: 0,
+            max: 0,
+            step: 0,
+            autoWr: true,
+            topic: '',
+            var: 'KitchenSwitch',
+            ty: 'BOOL',
+            direction: 'both',
+            entityId: '',
+            stateClass: '',
+            icon: '',
+            entityCategory: '',
+            precision: -1,
+          },
+        },
+      }),
+    );
+    await el.updateComplete;
+
+    const net = pou().networks[0];
+    const ha = net.blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
+    expect(ha).toBeTruthy();
+    expect(ha.params.Kind).toBe('2');
+    expect(ha.params.ObjId).toBe("'kitchen_switch'");
+    // wired variable + declared interface var
+    expect(
+      net.blocks.some(
+        (b: { kind: string; name: string }) => b.kind === 'variable' && b.name === 'KitchenSwitch',
+      ),
+    ).toBe(true);
+    // create-new also catalogs the signal for the instance
+    const saved = JSON.parse(localStorage.getItem(KEY)!);
+    expect(saved.haSignals).toHaveLength(1);
+    expect(saved.haSignals[0]).toMatchObject({ instance: 'default', role: 'input' });
+    el.remove();
+  });
+
+  it('inserts a picked catalog entry without re-cataloging it', async () => {
+    const proj = seedHa();
+    proj.haSignals = [
+      {
+        instance: 'default',
+        role: 'output',
+        binding: {
+          kind: 0,
+          objId: 'oven_temp',
+          name: 'Oven temp',
+          unit: '°C',
+          deviceClass: 'temperature',
+          min: 0,
+          max: 0,
+          step: 0,
+          autoWr: false,
+          topic: '',
+          var: 'OvenTemp',
+          ty: 'REAL',
+          direction: 'plc_to_ha',
+          entityId: '',
+          stateClass: '',
+          icon: '',
+          entityCategory: '',
+          precision: -1,
+        },
+      },
+    ];
+    localStorage.setItem(KEY, JSON.stringify(proj));
+    const el = await mount();
+    el.activity = 'program';
+    el.requestUpdate();
+    await el.updateComplete;
+    el.querySelector<HTMLElement>('.plc-tree-pou')!.click();
+    await el.updateComplete;
+
+    const cv = el.querySelector('fbd-canvas')!;
+    const entry = (loadProject().haSignals ?? [])[0];
+    cv.dispatchEvent(
+      new CustomEvent('ha-insert', {
+        bubbles: true,
+        composed: true,
+        detail: { instance: 'default', role: 'output', catalogEntry: entry },
+      }),
+    );
+    await el.updateComplete;
+
+    const net = pou().networks[0];
+    const ha = net.blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
+    expect(ha).toBeTruthy();
+    expect(ha.params.Kind).toBe('0');
+    // exactly one catalog entry — insertion must not duplicate it
+    expect(JSON.parse(localStorage.getItem(KEY)!).haSignals).toHaveLength(1);
+    el.remove();
+  });
+
+  it('imports a picked scanned entity as a kind-7 mirror', async () => {
+    seedHa();
+    const el = await mount();
+    el.activity = 'program';
+    el.requestUpdate();
+    await el.updateComplete;
+    el.querySelector<HTMLElement>('.plc-tree-pou')!.click();
+    await el.updateComplete;
+
+    const cv = el.querySelector('fbd-canvas')!;
+    cv.dispatchEvent(
+      new CustomEvent('ha-insert', {
+        bubbles: true,
+        composed: true,
+        detail: { instance: 'default', role: 'input', entity: sensor('living_room_temp') },
+      }),
+    );
+    await el.updateComplete;
+
+    const net = pou().networks[0];
+    const ha = net.blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
+    expect(ha).toBeTruthy();
+    expect(ha.params.Kind).toBe('7');
+    expect(ha.params.Topic).toBe("'homeassistant/sensor/living_room_temp/state'");
+    el.remove();
+  });
+
+  it('inserts at the click position when the dialog supplies one', async () => {
+    seedHa();
+    const el = await mount();
+    el.activity = 'program';
+    el.requestUpdate();
+    await el.updateComplete;
+    el.querySelector<HTMLElement>('.plc-tree-pou')!.click();
+    await el.updateComplete;
+    const cv = el.querySelector('fbd-canvas')!;
+    cv.dispatchEvent(
+      new CustomEvent('ha-insert', {
+        bubbles: true,
+        composed: true,
+        detail: {
+          instance: 'default',
+          role: 'input',
+          pos: { x: 12, y: 7 },
+          binding: {
+            kind: 2, objId: 'pos_test', name: 'Pos test', unit: '', deviceClass: '',
+            min: 0, max: 0, step: 0, autoWr: true, topic: '', var: 'PosTest', ty: 'BOOL',
+            direction: 'both', entityId: '', stateClass: '', icon: '', entityCategory: '',
+            precision: -1,
+          },
+        },
+      }),
+    );
+    await el.updateComplete;
+    const ha = pou().networks[0].blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
+    expect(ha.pos).toEqual({ x: 12, y: 7 });
+    // the variable blocks are placed relative to the click, not the network bottom
+    const vb = pou().networks[0].blocks.find((b: { kind: string }) => b.kind === 'variable');
+    expect(vb.pos.y).toBe(7 + 4);
+    el.remove();
+  });
+
+  it('stamps hainst on insertion and propagates connection changes from the instance settings', async () => {
+    seedHa();
+    const el = await mount();
+    el.activity = 'program';
+    el.requestUpdate();
+    await el.updateComplete;
+    el.querySelector<HTMLElement>('.plc-tree-pou')!.click();
+    await el.updateComplete;
+    const cv = el.querySelector('fbd-canvas')!;
+    cv.dispatchEvent(
+      new CustomEvent('ha-insert', {
+        bubbles: true,
+        composed: true,
+        detail: {
+          instance: 'default',
+          role: 'input',
+          binding: {
+            kind: 2, objId: 'prop_test', name: 'Prop test', unit: '', deviceClass: '',
+            min: 0, max: 0, step: 0, autoWr: true, topic: '', var: 'PropTest', ty: 'BOOL',
+            direction: 'both', entityId: '', stateClass: '', icon: '', entityCategory: '',
+            precision: -1,
+          },
+        },
+      }),
+    );
+    await el.updateComplete;
+    let ha = pou().networks[0].blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
+    expect(ha.hainst).toBe('default');
+    const origHost = ha.params.Host;
+    expect(ha.params.Port).toBe('1883');
+
+    // change the broker host+port centrally on the instance
+    (el as unknown as { haBroker: { host: string; port: number } }).haBroker = {
+      ...(el as unknown as { haBroker: object }).haBroker,
+      host: 'broker.lan',
+      port: 8883,
+    };
+    (el as unknown as { propagateHaInstance: (id: string) => void }).propagateHaInstance('default');
+    await el.updateComplete;
+
+    ha = pou().networks[0].blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
+    expect(ha.params.Host).toBe("'broker.lan'");
+    expect(ha.params.Port).toBe('8883');
+    expect(ha.params.Host).not.toBe(origHost);
+    // signal-specific pins untouched
+    expect(ha.params.ObjId).toBe("'prop_test'");
+    expect(ha.params.Kind).toBe('2');
+    el.remove();
+  });
+
+  it('adopts legacy unstamped blocks by host/port match during propagation', async () => {
+    const proj = seedHa();
+    // legacy block: no hainst, params matching the default broker
+    proj.fbd.pous[0]!.networks[0]!.blocks.push({
+      id: 50,
+      kind: 'fb',
+      type_ref: 'FB_HaEntity',
+      instance: 'ha1',
+      pos: { x: 5, y: 5 },
+      params: {
+        Host: "'homeassistant.local'",
+        Port: '1883',
+        User: "''",
+        Pass: "''",
+        ObjId: "'legacy_lamp'",
+        Kind: '2',
+      },
+      exec_order: 0,
+      negated: [],
+      comment: '',
+    });
+    localStorage.setItem(KEY, JSON.stringify(proj));
+    const el = await mount();
+    el.activity = 'program';
+    el.requestUpdate();
+    await el.updateComplete;
+
+    (el as unknown as { haBroker: object }).haBroker = {
+      ...(el as unknown as { haBroker: object }).haBroker,
+      host: 'newbox.lan',
+    };
+    (el as unknown as { propagateHaInstance: (id: string) => void }).propagateHaInstance('default');
+    await el.updateComplete;
+
+    const ha = pou().networks[0].blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
+    expect(ha.hainst).toBe('default');
+    expect(ha.params.Host).toBe("'newbox.lan'");
+    el.remove();
+  });
+
+  it('scans a non-active instance into its snapshot on ha-scan', async () => {
+    seedHa();
+    localStorage.setItem(
+      'plc.ha.instances',
+      JSON.stringify([
+        { id: 'default', name: 'Home Assistant', url: 'http://ha1:8123', broker: {} },
+        { id: 'cabin', name: 'Cabin', url: 'http://ha2:8123', broker: {} },
+      ]),
+    );
+    const el = await mount();
+    el.activity = 'program';
+    el.requestUpdate();
+    await el.updateComplete;
+    el.querySelector<HTMLElement>('.plc-tree-pou')!.click();
+    await el.updateComplete;
+
+    // stub the meta channel: ha_discover returns two entities for the cabin
+    const scannedUrls: string[] = [];
+    (el as unknown as { ctl: unknown }).ctl = {
+      meta: async (op: string, fields: { url: string }) => {
+        expect(op).toBe('ha_discover');
+        scannedUrls.push(fields.url);
+        return { entities: [sensor('cabin_temp')] };
+      },
+    };
+    const cv = el.querySelector('fbd-canvas')!;
+    cv.dispatchEvent(
+      new CustomEvent('ha-scan', { bubbles: true, composed: true, detail: { instance: 'cabin' } }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    await el.updateComplete;
+
+    expect(scannedUrls).toHaveLength(1);
+    const scan = (el as unknown as {
+      haScanByInstance: () => Record<string, { entities?: unknown[]; scanning: boolean }>;
+    }).haScanByInstance();
+    expect(scan.cabin?.entities).toHaveLength(1);
+    expect(scan.cabin?.scanning).toBe(false);
+    el.remove();
+  });
+
   it('creates the two PLC output kinds as instance-scoped catalog entries', async () => {
     seedHa();
     const el = await openHaTab();
