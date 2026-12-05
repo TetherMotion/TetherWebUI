@@ -103,6 +103,13 @@ type HaProbeState =
   | { state: 'idle' }
   | { state: 'testing' }
   | { state: 'ok'; detail: string; transport: string; ms: number }
+  | { state: 'fail'; detail: string; transport?: string };
+
+/** live REST API probe state (ha_probe meta-op). */
+type HaApiProbeState =
+  | { state: 'idle' }
+  | { state: 'testing' }
+  | { state: 'ok'; detail: string; ms: number }
   | { state: 'fail'; detail: string };
 
-export type { HaSubtab, HaProbeState };
+export type { HaSubtab, HaProbeState, HaApiProbeState };

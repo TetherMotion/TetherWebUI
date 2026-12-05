@@ -53,6 +53,7 @@ import type {
   BusDraft,
   HaSubtab,
   HaProbeState,
+  HaApiProbeState,
 } from './types';
 import { sparkline } from './utils';
 import { loadHaBroker, haTokenKey, loadHaInstances } from './ha-state';
@@ -110,6 +111,7 @@ export abstract class IdeCoreState extends LitElement {
     haBusAdded: { state: true },
     haBroker: { state: true },
     haProbe: { state: true },
+    haApiProbe: { state: true },
     haInstances: { state: true },
     haActiveId: { state: true },
     haSubtab: { state: true },
@@ -241,6 +243,10 @@ export abstract class IdeCoreState extends LitElement {
   declare haProbe: HaProbeState;
   protected haProbeTimer?: number;
   protected haProbeSeq = 0;
+  /** last ha_probe result for the active instance's REST API. */
+  declare haApiProbe: HaApiProbeState;
+  protected haApiProbeTimer?: number;
+  protected haApiProbeSeq = 0;
   /** named HA instances; the scalar haUrl/haBroker/scan fields above
       are the active instance's working copy. */
   declare haInstances: HaInstanceConfig[];
@@ -445,6 +451,7 @@ export abstract class IdeCoreState extends LitElement {
     this.haBusAdded = this.haInstances.length > 0;
     this.haBroker = ha0 ? { ...ha0.broker } : loadHaBroker();
     this.haProbe = { state: 'idle' };
+    this.haApiProbe = { state: 'idle' };
     this.haSubtab = 'inputs';
     this.haInstName = '';
     this.haInputName = '';

@@ -15,6 +15,7 @@ import {
   linkCode,
   mqttEndpointLabel,
   parseMqttUrl,
+  probeHaApi,
   probeMqttBroker,
   signalBinding,
   stLit,
@@ -236,6 +237,27 @@ describe('MQTT broker URLs', () => {
         mqtt_ver: 5,
       }),
     );
+  });
+
+  it('probes the REST API through the ha_probe meta-op', async () => {
+    const meta = {
+      meta: vi.fn(async () => ({
+        connected: true,
+        detail: 'Home · HTTP 200',
+        http: 200,
+        elapsed_ms: 17,
+      })),
+    } as unknown as MetaChannel;
+    await expect(probeHaApi(meta, 'http://ha.local:8123', 'tok')).resolves.toEqual({
+      connected: true,
+      detail: 'Home · HTTP 200',
+      http: 200,
+      elapsedMs: 17,
+    });
+    expect(meta.meta).toHaveBeenCalledWith('ha_probe', {
+      url: 'http://ha.local:8123',
+      token: 'tok',
+    });
   });
 });
 

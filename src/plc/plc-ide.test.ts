@@ -1314,9 +1314,44 @@ describe('plc-ide Home Assistant panel', () => {
     const subtabs = [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-subtab')].map((b) =>
       b.textContent?.trim(),
     );
-    expect(subtabs).toEqual(['inputs', 'outputs', 'connection']);
+    expect(subtabs).toEqual(['connection', 'inputs', 'outputs']);
     expect(el.textContent).toContain('new input from Home Assistant');
     expect(el.textContent).toContain('existing inputs from Home Assistant');
+    el.remove();
+  });
+
+  it('keeps connection visible when REST scan or MQTT probe fails', async () => {
+    seedHa();
+    const el = await openHaTab();
+    const meta = vi.fn(async (op: string) => {
+      if (op === 'ha_discover') throw new Error('REST unreachable');
+      if (op === 'mqtt_probe')
+        return {
+          connected: false,
+          detail: 'wss upgrade refused',
+          transport: 'wss',
+          tls: true,
+          mqttVersion: 5,
+          elapsedMs: 3,
+        };
+      return {};
+    });
+    (el as unknown as { ctl: { meta: typeof meta } }).ctl = { meta };
+
+    await (el as unknown as { haScan(): Promise<void> }).haScan();
+    await el.updateComplete;
+    expect((el as unknown as { haSubtab: string }).haSubtab).toBe('connection');
+    expect(el.querySelector('.plc-ha-connwarn')?.textContent).toContain('API scan failed');
+
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-subtab')]
+      .find((b) => b.textContent?.trim() === 'inputs')!
+      .click();
+    await el.updateComplete;
+    await (el as unknown as { runHaProbe(): Promise<void> }).runHaProbe();
+    await el.updateComplete;
+    expect((el as unknown as { haSubtab: string }).haSubtab).toBe('connection');
+    expect(el.querySelector('.plc-ha-connwarn')?.textContent).toContain('WSS probe failed');
+    expect(el.querySelector('.plc-ha-connwarn')?.textContent).toContain('wss upgrade refused');
     el.remove();
   });
 

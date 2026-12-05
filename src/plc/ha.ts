@@ -793,6 +793,35 @@ export async function discoverHa(
   return data?.entities ?? [];
 }
 
+/** `ha_probe` meta-op result — `GET /api/config` validates both
+    reachability and the bearer token without a full entity scan. */
+export interface HaApiProbeResult {
+  connected: boolean;
+  detail: string;
+  http?: number;
+  elapsedMs: number;
+}
+
+/** Live REST API check for the scan connection (URL + token). */
+export async function probeHaApi(
+  meta: MetaChannel,
+  url: string,
+  token: string,
+): Promise<HaApiProbeResult> {
+  const r = await meta.meta<{
+    connected: boolean;
+    detail: string;
+    http?: number;
+    elapsed_ms?: number;
+  }>('ha_probe', { url, token });
+  return {
+    connected: !!r?.connected,
+    detail: r?.detail ?? '',
+    http: r?.http,
+    elapsedMs: r?.elapsed_ms ?? 0,
+  };
+}
+
 /** `mqtt_probe` meta-op result — a real CONNECT → CONNACK exchange,
     so `connected:false` covers both transport failures and broker
     refusals (bad credentials, ACLs); `detail` says which. */

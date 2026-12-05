@@ -289,11 +289,45 @@ export abstract class IdeHaRender extends IdeHaStateLayer {
     `;
   }
 
+  protected haConnectionNotice(): TemplateResult | typeof nothing {
+    const apiErr = this.haErr;
+    const probe = this.haProbe;
+    const apiProbe = this.haApiProbe;
+    const probeErr = probe.state === 'fail' ? probe.detail : '';
+    const apiProbeErr = apiProbe.state === 'fail' ? apiProbe.detail : '';
+    const probeLabel =
+      probe.state === 'fail' && probe.transport === 'wss'
+        ? 'WSS probe failed'
+        : probe.state === 'fail' && probe.transport === 'ws'
+          ? 'WS probe failed'
+          : 'MQTT probe failed';
+    if (!apiErr && !probeErr && !apiProbeErr) return nothing;
+    return html`
+      <div class="plc-offbanner plc-ha-connwarn" role="alert">
+        <span class="fbd-warn">connection needs attention</span>
+        ${apiErr ? html`<span>API scan failed — ${apiErr}</span>` : nothing}
+        ${apiProbeErr ? html`<span>API probe failed — ${apiProbeErr}</span>` : nothing}
+        ${probeErr ? html`<span>${probeLabel} — ${probeErr}</span>` : nothing}
+        <button
+          class="chip-btn"
+          title="open the connection settings and diagnostics"
+          @click=${() => {
+            this.haSubtab = 'connection';
+          }}
+        >
+          open connection
+        </button>
+      </div>
+    `;
+  }
+
   /** HA tab → Connection: per-instance identity, REST credentials, and
       the MQTT/WebSocket endpoint copied into generated blocks. */
   protected haConnectionPane(): TemplateResult {
     const inst = this.activeHaInstance();
     if (!inst) return html`<p class="plc-dim">no instance selected</p>`;
+    const apiProbe = this.haApiProbe;
+    const apiUrlOk = /^https?:\/\//i.test(this.haUrl.trim());
     return html`
       <section class="plc-ha-pane">
         <h4>instance</h4>
@@ -344,6 +378,31 @@ export abstract class IdeHaRender extends IdeHaStateLayer {
           >
             ${this.haScanning ? 'scanning…' : 'scan'}
           </button>
+        </div>
+        <div class="plc-ha-probe" role="status">
+          <button
+            class="chip-btn"
+            ?disabled=${apiProbe.state === 'testing' || !apiUrlOk}
+            title="GET /api/config — verifies the URL is reachable and the token is accepted"
+            @click=${() => void this.runHaApiProbe()}
+          >
+            ${apiProbe.state === 'testing' ? 'testing…' : 'test API'}
+          </button>
+          ${
+            apiProbe.state === 'testing'
+              ? html`<span class="plc-dim">checking…</span>`
+              : apiProbe.state === 'ok'
+                ? html`<span class="plc-ok"
+                    >API connected · ${apiProbe.detail} (${apiProbe.ms} ms)</span
+                  >`
+                : apiProbe.state === 'fail'
+                  ? html`<span class="plc-ha-probefail" title=${apiProbe.detail}
+                      >API failed — ${apiProbe.detail}</span
+                    >`
+                  : !apiUrlOk
+                    ? html`<span class="plc-dim">enter an http(s):// URL to test</span>`
+                    : html`<span class="plc-dim">not tested yet</span>`
+          }
         </div>
         ${this.haErr ? html`<p class="fbd-warn">${this.haErr}</p>` : nothing}
         <details class="plc-ha-broker" open>
@@ -436,9 +495,9 @@ export abstract class IdeHaRender extends IdeHaStateLayer {
         <div class="plc-ha-subtabs" role="tablist" aria-label="Home Assistant workflows">
           ${(
             [
+              ['connection', 'connection'],
               ['inputs', 'inputs'],
               ['outputs', 'outputs'],
-              ['connection', 'connection'],
             ] as [HaSubtab, string][]
           ).map(
             ([id, label]) =>
@@ -457,6 +516,7 @@ export abstract class IdeHaRender extends IdeHaStateLayer {
           <span class="spacer"></span>
           ${pou ? this.haTargetPicker(pou) : nothing}
         </div>
+        ${this.haConnectionNotice()}
         ${
           this.haSubtab === 'connection'
             ? this.haConnectionPane()

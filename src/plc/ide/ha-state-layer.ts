@@ -13,6 +13,7 @@ import {
   kindLabel,
   objIdFromVar,
   parseMqttUrl,
+  probeHaApi,
   probeMqttBroker,
   signalBinding,
   tyForKind,
@@ -176,12 +177,23 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
     this.haDomain = snap?.domain ?? '';
     this.haSel = new Set(snap?.sel ?? []);
     this.haSigSel = new Set(snap?.sigSel ?? []);
+    if (this.haErr) this.haSubtab = 'connection';
   }
 
   protected selectHaInstance(id: string): void {
     if (!id || id === this.haActiveId) return;
     this.captureHaSnapshot();
     this.syncHaInstance();
+    if (this.haProbeTimer !== undefined) {
+      window.clearTimeout(this.haProbeTimer);
+      this.haProbeTimer = undefined;
+    }
+    if (this.haApiProbeTimer !== undefined) {
+      window.clearTimeout(this.haApiProbeTimer);
+      this.haApiProbeTimer = undefined;
+    }
+    this.haProbeSeq++;
+    this.haApiProbeSeq++;
     const inst = this.haInstances.find((i) => i.id === id);
     if (!inst) return;
     this.haActiveId = id;
@@ -190,7 +202,9 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
     this.haBroker = { ...inst.broker };
     this.restoreHaSnapshot(id);
     this.haProbe = { state: 'idle' };
+    this.haApiProbe = { state: 'idle' };
     this.scheduleHaProbe();
+    this.scheduleHaApiProbe();
     this.requestUpdate();
   }
 
@@ -235,6 +249,16 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
       ))
     )
       return;
+    if (this.haProbeTimer !== undefined) {
+      window.clearTimeout(this.haProbeTimer);
+      this.haProbeTimer = undefined;
+    }
+    if (this.haApiProbeTimer !== undefined) {
+      window.clearTimeout(this.haApiProbeTimer);
+      this.haApiProbeTimer = undefined;
+    }
+    this.haProbeSeq++;
+    this.haApiProbeSeq++;
     this.haInstances = this.haInstances.filter((i) => i.id !== inst.id);
     saveHaInstances(this.haInstances);
     this.haSnapshots.delete(inst.id);
@@ -246,6 +270,10 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
       this.haUrl = next.url;
       this.haBroker = { ...next.broker };
       this.restoreHaSnapshot(next.id);
+      this.haProbe = { state: 'idle' };
+      this.haApiProbe = { state: 'idle' };
+      this.scheduleHaProbe();
+      this.scheduleHaApiProbe();
     } else {
       this.haUrl = HA_BROKER_DEFAULT.haUrl;
       this.haBroker = { ...HA_BROKER_DEFAULT };
@@ -255,6 +283,7 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
       this.haSel = new Set();
       this.haSigSel = new Set();
       this.haProbe = { state: 'idle' };
+      this.haApiProbe = { state: 'idle' };
     }
     this.haBusAdded = this.haInstances.length > 0;
     localStorage.setItem('plc.ha.bus', this.haBusAdded ? '1' : '0');
@@ -275,11 +304,13 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
   protected setHaUrl(v: string): void {
     this.haUrl = v.trim();
     this.syncHaInstance();
+    this.scheduleHaApiProbe();
   }
 
   protected setHaToken(v: string): void {
     this.haToken = v.trim();
     if (this.haActiveId) sessionStorage.setItem(haTokenKey(this.haActiveId), this.haToken);
+    this.scheduleHaApiProbe();
   }
 
   protected setHaBroker(patch: Partial<HaBroker>): void {
@@ -338,17 +369,59 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
     try {
       const r: MqttProbeResult = await probeMqttBroker(this.ctl, broker);
       if (seq !== this.haProbeSeq) return; // a newer probe superseded this one
-      this.haProbe = r.connected
-        ? {
-            state: 'ok',
-            detail: r.detail,
-            transport: `${r.transport}${r.tls ? ' + TLS' : ''} · mqtt v${r.mqttVersion}`,
-            ms: r.elapsedMs,
-          }
-        : { state: 'fail', detail: r.detail };
+      if (r.connected) {
+        this.haProbe = {
+          state: 'ok',
+          detail: r.detail,
+          transport: `${r.transport}${r.tls ? ' + TLS' : ''} · mqtt v${r.mqttVersion}`,
+          ms: r.elapsedMs,
+        };
+      } else {
+        this.haProbe = { state: 'fail', detail: r.detail, transport: r.transport };
+        this.haSubtab = 'connection';
+      }
     } catch (e) {
       if (seq !== this.haProbeSeq) return;
       this.haProbe = {
+        state: 'fail',
+        detail: e instanceof Error ? e.message : String(e),
+      };
+      this.haSubtab = 'connection';
+    }
+  }
+
+  /* ---- live REST API probe (ha_probe meta-op) ---------------------- */
+
+  /** Same debounced auto-probe as the broker check, for the REST
+      scan connection — fires on URL/token edits. */
+  protected scheduleHaApiProbe(): void {
+    if (this.haApiProbeTimer !== undefined) window.clearTimeout(this.haApiProbeTimer);
+    const url = this.haUrl.trim();
+    if (!/^https?:\/\//i.test(url)) {
+      this.haApiProbe = { state: 'idle' };
+      return;
+    }
+    this.haApiProbeTimer = window.setTimeout(() => void this.runHaApiProbe(), 700);
+  }
+
+  protected async runHaApiProbe(): Promise<void> {
+    const seq = ++this.haApiProbeSeq;
+    const url = this.haUrl.trim();
+    const token = this.haToken;
+    if (!/^https?:\/\//i.test(url)) {
+      this.haApiProbe = { state: 'idle' };
+      return;
+    }
+    this.haApiProbe = { state: 'testing' };
+    try {
+      const r = await probeHaApi(this.ctl, url, token);
+      if (seq !== this.haApiProbeSeq) return; // a newer probe superseded this one
+      this.haApiProbe = r.connected
+        ? { state: 'ok', detail: r.detail, ms: r.elapsedMs }
+        : { state: 'fail', detail: r.detail };
+    } catch (e) {
+      if (seq !== this.haApiProbeSeq) return;
+      this.haApiProbe = {
         state: 'fail',
         detail: e instanceof Error ? e.message : String(e),
       };
@@ -417,6 +490,7 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
       } else {
         this.haEntities = undefined;
         this.haErr = err;
+        this.haSubtab = 'connection';
       }
     } finally {
       if (!id || id === this.haActiveId) this.haScanning = false;

@@ -508,6 +508,11 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
       this.haProbeTimer = undefined;
     }
     this.haProbeSeq++; // invalidate any in-flight probe result
+    if (this.haApiProbeTimer !== undefined) {
+      clearTimeout(this.haApiProbeTimer);
+      this.haApiProbeTimer = undefined;
+    }
+    this.haApiProbeSeq++; // invalidate any in-flight probe result
     if (this.imageTimer !== undefined) {
       clearInterval(this.imageTimer);
       this.imageTimer = undefined;
