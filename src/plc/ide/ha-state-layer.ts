@@ -28,6 +28,7 @@ import {
 import { Block, IfaceVar, Network, Pou, Wire, nextNodeId } from '../model';
 import { haTokenKey, saveHaInstances } from './ha-state';
 import { IdeDevicesInsert } from './devices-insert';
+import { ctlErrText } from '../ctl';
 
 export abstract class IdeHaStateLayer extends IdeDevicesInsert {
   /* forward composition contracts — later layers implement these
@@ -386,7 +387,7 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
       if (seq !== this.haProbeSeq) return;
       this.haProbe = {
         state: 'fail',
-        detail: e instanceof Error ? e.message : String(e),
+        detail: ctlErrText(e),
       };
       this.haSubtab = 'connection';
     }
@@ -425,7 +426,7 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
       if (seq !== this.haApiProbeSeq) return;
       this.haApiProbe = {
         state: 'fail',
-        detail: e instanceof Error ? e.message : String(e),
+        detail: ctlErrText(e),
       };
     }
   }
@@ -486,7 +487,7 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
       }
       this.flash(`Home Assistant: ${ents.length} entities`);
     } catch (e) {
-      const err = e instanceof Error ? e.message : String(e);
+      const err = ctlErrText(e);
       if (id && id !== this.haActiveId) {
         this.patchHaSnapshot(id, { entities: undefined, scanning: false, err });
       } else {
@@ -987,7 +988,7 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
       }
       this.flash(`Home Assistant: ${ents.length} entities`);
     } catch (e) {
-      const err = e instanceof Error ? e.message : String(e);
+      const err = ctlErrText(e);
       this.patchHaSnapshot(id, { entities: undefined, scanning: false, err });
       if (id === this.haActiveId) {
         this.haEntities = undefined;

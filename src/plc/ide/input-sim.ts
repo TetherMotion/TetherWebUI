@@ -1,6 +1,6 @@
 /** composition layer: input forcing simulation and deterministic sim runner. */
 import { html, nothing, TemplateResult } from 'lit';
-import { DbgSym } from '../ctl';
+import {ctlErrText, DbgSym } from '../ctl';
 import { projectSources } from '../build';
 import { parseAt, projectIoBindingsEx, typeSize, type ProjectBinding } from '../deploymap';
 import { defaultCodec, IEC_SCALARS, hex } from '../typedval';
@@ -48,14 +48,14 @@ export abstract class IdeInputSim extends IdeEventsCore {
     try {
       bytes = codec.encode(text);
     } catch (e) {
-      this.flash(`${b.name}: ${e instanceof Error ? e.message : e}`);
+      this.flash(`${b.name}: ${ctlErrText(e)}`);
       return;
     }
     try {
       await this.ctl.dbgForce(sym.offset, bytes);
       this.flash(`${b.name} := ${text} — input forced (clear to release)`);
     } catch (e) {
-      this.flash(`cannot force ${b.name}: ${e instanceof Error ? e.message : e}`);
+      this.flash(`cannot force ${b.name}: ${ctlErrText(e)}`);
     }
     this.forces = await this.ctl.dbgForceList().catch(() => this.forces);
     this.requestUpdate();
@@ -299,7 +299,7 @@ export abstract class IdeInputSim extends IdeEventsCore {
       this.simOut = (r.output ?? '(no output)').trimEnd();
       if (r.exit !== 0 && !this.simOut) this.simOut = `sim exited ${r.exit}`;
     } catch (e) {
-      this.simOut = `sim_run failed: ${e instanceof Error ? e.message : e}`;
+      this.simOut = `sim_run failed: ${ctlErrText(e)}`;
     } finally {
       this.simBusy = false;
       this.requestUpdate();

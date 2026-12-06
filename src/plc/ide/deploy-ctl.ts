@@ -1,5 +1,5 @@
 /** composition layer: build/deploy workflow, ctl event subscription and ctl operation helpers. */
-import { CtlError, EV, PlcCtl } from '../ctl';
+import {CtlError, ctlErrText, EV, PlcCtl } from '../ctl';
 import { compileProject, injectDeployMap } from '../build';
 import { generateDeployMap } from '../deploymap';
 import { loadRemoteProject, remoteProjectInfo, saveProject } from '../store';
@@ -70,15 +70,15 @@ export abstract class IdeDeployCtl extends IdeIomapCard {
       );
       await this.refreshCtl();
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const raw = e instanceof Error ? e.message : String(e);
       /* the transport-level "ctl backend down" is meaningless to users —
          the chain (compile → package → deploy request) worked; only the
          runtime boundary is missing. Say what to do about it. */
-      this.ctlErr = /ctl backend down/.test(msg)
+      this.ctlErr = /ctl backend down/.test(raw)
         ? 'no runtime connected — the project compiled fine, but there is no PLC ' +
           'runtime to deploy to. Start tether-plc / tplc run (or connect a ' +
           'target), then deploy again.'
-        : msg;
+        : ctlErrText(e);
     } finally {
       this.compiling = false;
       this.deployFrac = undefined;
@@ -307,7 +307,7 @@ export abstract class IdeDeployCtl extends IdeIomapCard {
           });
         }
       } catch (e) {
-        this.ctlErr = e instanceof Error ? e.message : String(e);
+        this.ctlErr = ctlErrText(e);
       }
     }
     this.requestUpdate();
@@ -319,7 +319,7 @@ export abstract class IdeDeployCtl extends IdeIomapCard {
       this.ctlErr = '';
       await this.refreshCtl();
     } catch (e) {
-      this.ctlErr = `${name}: ${e instanceof CtlError ? e.message : e}`;
+      this.ctlErr = `${name}: ${ctlErrText(e)}`;
       this.requestUpdate();
     }
   };
@@ -344,7 +344,7 @@ export abstract class IdeDeployCtl extends IdeIomapCard {
       this.flash(`deployed ${file.name} → ${uuid.slice(0, 8)}`);
       await this.refreshCtl();
     } catch (e2) {
-      this.ctlErr = `deploy: ${e2 instanceof Error ? e2.message : e2}`;
+      this.ctlErr = `deploy: ${ctlErrText(e2)}`;
     } finally {
       this.deployFrac = undefined;
       this.requestUpdate();

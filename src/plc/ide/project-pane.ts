@@ -1,6 +1,6 @@
 /** composition layer: project workspace, git, file sync and program table. */
 import { html, nothing, TemplateResult } from 'lit';
-import { ProgStatus } from '../ctl';
+import {ctlErrText, ProgStatus } from '../ctl';
 import { plcProjectFromJson, remoteProjectInfo, saveProject } from '../store';
 import * as pa from '../projectapi';
 import { fmtDur } from './utils';
@@ -136,7 +136,7 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
       const info = await pa.projectOpen(this.ctl, path);
       this.adoptProjectInfo(info, 'project opened');
     } catch (e) {
-      this.flash(`open failed: ${e instanceof Error ? e.message : e}`);
+      this.flash(`open failed: ${ctlErrText(e)}`);
     } finally {
       this.projBusy = false;
       this.requestUpdate();
@@ -151,7 +151,7 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
       const info = await pa.projectNew(this.ctl, path, this.projPickerName.trim() || undefined);
       this.adoptProjectInfo(info, 'project created');
     } catch (e) {
-      this.flash(`create failed: ${e instanceof Error ? e.message : e}`);
+      this.flash(`create failed: ${ctlErrText(e)}`);
     } finally {
       this.projBusy = false;
       this.requestUpdate();
@@ -293,7 +293,7 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
       await pa.projectSave(this.ctl, manifest);
       this.flash('project manifest saved');
     } catch (err) {
-      this.flash(`save failed: ${err instanceof Error ? err.message : err}`);
+      this.flash(`save failed: ${ctlErrText(err)}`);
     }
   }
 
@@ -306,7 +306,7 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
       this.flash(short ? `committed ${short}` : 'commit failed');
       await this.refreshProjectPane();
     } catch (e) {
-      this.flash(`commit failed: ${e instanceof Error ? e.message : e}`);
+      this.flash(`commit failed: ${ctlErrText(e)}`);
     }
   }
 

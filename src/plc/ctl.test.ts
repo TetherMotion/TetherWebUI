@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { PlcCtl } from './ctl';
+import { PlcCtl, ctlErrText, CtlError } from './ctl';
 
 /* fake /ws socket: binary sends get a canned ctl-frame reply with the
    request's req_id echoed; text sends get a JSON meta reply. */
@@ -408,5 +408,25 @@ describe('PlcCtl imageRead', () => {
     expect(p.getUint8(0)).toBe(1);
     expect(p.getBigUint64(1, true)).toBe(8n);
     expect(p.getUint32(9, true)).toBe(32);
+  });
+});
+
+describe('ctlErrText', () => {
+  it('maps the raw ctl-backend-down transport error to actionable text', () => {
+    const raw = new CtlError(-1, 0, 'ctl backend down — no runtime is running');
+    const msg = ctlErrText(raw);
+    expect(msg).toContain('no runtime connected');
+    expect(msg).not.toContain('ctl -1');
+    expect(msg).not.toContain('ctl backend down');
+  });
+
+  it('matches the backend-down text even without the ctl -1 prefix', () => {
+    expect(ctlErrText(new Error('ctl backend down'))).toContain('no runtime connected');
+  });
+
+  it('passes ordinary errors through unchanged', () => {
+    expect(ctlErrText(new Error('symbol 0x10 not found'))).toBe('symbol 0x10 not found');
+    expect(ctlErrText('plain string')).toBe('plain string');
+    expect(ctlErrText(new CtlError(3, 0, 'program not running'))).toBe('ctl 3: program not running');
   });
 });

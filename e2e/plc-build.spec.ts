@@ -29,4 +29,20 @@ test.describe('build & deploy pipeline', () => {
     const proj = await projectJson(page);
     expect(proj.fbd.pous.length).toBeGreaterThan(0);
   });
+
+  /* every ctl surface must map the transport error — not just the
+     build button. The run-header ops go through ctlOp → ctlErr. */
+  test('run-header ops report actionable errors, not transport codes', async ({
+    page,
+  }) => {
+    await openFreshIde(page);
+    await act(page, 'Debug');
+
+    await page.getByRole('button', { name: 'start', exact: true }).click();
+
+    const warn = page.locator('.fbd-warn');
+    await expect(warn).toContainText('no runtime connected', { timeout: 15_000 });
+    await expect(warn).not.toContainText('ctl -1');
+    await expect(warn).not.toContainText('ctl backend down');
+  });
 });

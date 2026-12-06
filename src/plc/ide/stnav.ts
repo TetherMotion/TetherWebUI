@@ -1,5 +1,5 @@
 /** composition layer: ST navigation, source breakpoints, usages and rename. */
-import { DbgSym } from '../ctl';
+import {ctlErrText, DbgSym } from '../ctl';
 import type { StEditor, StNavEvent } from '../st-editor';
 import {
   declaredPous as declaredPousIn,
@@ -163,7 +163,7 @@ export abstract class IdeStnav extends IdePersistence {
       );
       this.refreshCtl();
     } catch (e) {
-      this.flash(`breakpoint arm failed: ${e instanceof Error ? e.message : e}`);
+      this.flash(`breakpoint arm failed: ${ctlErrText(e)}`);
       this.requestUpdate();
     }
   }
@@ -481,7 +481,7 @@ export abstract class IdeStnav extends IdePersistence {
     try {
       sym = await this.ctl.dbgResolve(name);
     } catch (e) {
-      this.flash(`cannot force ${name}: ${e instanceof Error ? e.message : e}`);
+      this.flash(`cannot force ${name}: ${ctlErrText(e)}`);
       return;
     }
     /* SMAP kind 10 = the image-channel entry itself — its "offset" is
@@ -495,7 +495,7 @@ export abstract class IdeStnav extends IdePersistence {
     try {
       bytes = codec.encode(text);
     } catch (e) {
-      this.flash(`cannot force ${name}: ${e instanceof Error ? e.message : e}`);
+      this.flash(`cannot force ${name}: ${ctlErrText(e)}`);
       return;
     }
     if (bytes.length !== sym.size) {
@@ -509,7 +509,7 @@ export abstract class IdeStnav extends IdePersistence {
       input.value = '';
       this.flash(`${name} := ${text} — input forced until cleared`);
     } catch (e) {
-      this.flash(`cannot force ${name}: ${e instanceof Error ? e.message : e}`);
+      this.flash(`cannot force ${name}: ${ctlErrText(e)}`);
     }
   }
 
@@ -535,7 +535,7 @@ export abstract class IdeStnav extends IdePersistence {
       input.value = '';
       this.flash(`${entry.name} := ${v}`);
     } catch (e) {
-      this.flash(`write failed: ${e instanceof Error ? e.message : e}`);
+      this.flash(`write failed: ${ctlErrText(e)}`);
     }
   }
 

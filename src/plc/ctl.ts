@@ -6,7 +6,7 @@
  * Text messages carry JSON meta-ops (compile/blocks/libsrc/pkgmap).
  */
 import { CtlError, PlcWs } from './ws';
-export { CtlError, WsError } from './ws';
+export { CtlError, WsError, ctlErrText } from './ws';
 
 export const CTL = {
   HELLO: 0x0101,

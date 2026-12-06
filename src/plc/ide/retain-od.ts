@@ -1,6 +1,6 @@
 /** composition layer: retain store and object-dictionary cards/actions. */
 import { html, nothing, TemplateResult } from 'lit';
-import { OdEntry, RetainStatus } from '../ctl';
+import {ctlErrText, OdEntry, RetainStatus } from '../ctl';
 import { defaultCodec, hex, odDecode, odEncode, odTypeName, parseHex } from '../typedval';
 import { IdeDebugControl } from './debug-control';
 
@@ -60,7 +60,7 @@ export abstract class IdeRetainOd extends IdeDebugControl {
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
-      this.ctlErr = e instanceof Error ? e.message : String(e);
+      this.ctlErr = ctlErrText(e);
     }
   }
 
@@ -165,7 +165,7 @@ export abstract class IdeRetainOd extends IdeDebugControl {
       this.odVals = {};
       this.ctlErr = '';
     } catch (e) {
-      this.ctlErr = `object dictionary: ${e instanceof Error ? e.message : e}`;
+      this.ctlErr = `object dictionary: ${ctlErrText(e)}`;
     }
     this.requestUpdate();
   }
@@ -178,7 +178,7 @@ export abstract class IdeRetainOd extends IdeDebugControl {
       this.odTypes = { ...(this.odTypes ?? {}), [`${e.index}.${e.sub}`]: v.type };
       this.ctlErr = '';
     } catch (err) {
-      this.ctlErr = `object dictionary read: ${err instanceof Error ? err.message : err}`;
+      this.ctlErr = `object dictionary read: ${ctlErrText(err)}`;
     }
     this.requestUpdate();
   }
@@ -228,7 +228,7 @@ export abstract class IdeRetainOd extends IdeDebugControl {
         else bytes = parseHex(text);
       }
     } catch (err) {
-      this.ctlErr = `object dictionary write: ${err instanceof Error ? err.message : err}`;
+      this.ctlErr = `object dictionary write: ${ctlErrText(err)}`;
       return;
     }
     /* length check applies to fixed-width types only — for STR/BYTES
@@ -246,7 +246,7 @@ export abstract class IdeRetainOd extends IdeDebugControl {
       delete this.odWriteHex[key];
       await this.onOdRead(e);
     } catch (err) {
-      this.ctlErr = `object dictionary write: ${err instanceof Error ? err.message : err}`;
+      this.ctlErr = `object dictionary write: ${ctlErrText(err)}`;
     }
     this.requestUpdate();
   }

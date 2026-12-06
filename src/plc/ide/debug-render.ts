@@ -1,6 +1,6 @@
 /** composition layer: shadow, debug and diagnostic cards. */
 import { html, nothing, TemplateResult } from 'lit';
-import { DBG_CMP, DbgState } from '../ctl';
+import {ctlErrText, DBG_CMP, DbgState } from '../ctl';
 import { hex } from '../typedval';
 import { DBG_DIFF_KIND } from './config';
 import { IdeProjectPane } from './project-pane';
@@ -136,7 +136,7 @@ export abstract class IdeDebugRender extends IdeProjectPane {
       );
       await this.refreshCtl();
     } catch (e2) {
-      this.ctlErr = `online change: ${e2 instanceof Error ? e2.message : e2}`;
+      this.ctlErr = `online change: ${ctlErrText(e2)}`;
     } finally {
       this.deployFrac = undefined;
       this.requestUpdate();

@@ -7,6 +7,7 @@ import { pushSnapshot } from '../history';
 import type { Activity, Pane } from './types';
 import { SECTIONS } from './config';
 import { IdeCoreLifecycle } from './core-lifecycle';
+import { ctlErrText } from '../ctl';
 
 export abstract class IdePersistence extends IdeCoreLifecycle {
   /* forward composition contracts — later layers implement these
@@ -143,7 +144,7 @@ export abstract class IdePersistence extends IdeCoreLifecycle {
         this.save();
         this.flash(`imported ${file.name}${notes.length ? ` (${notes.length} notes)` : ''}`);
       } catch (e) {
-        this.flash(`import failed: ${e instanceof Error ? e.message : e}`);
+        this.flash(`import failed: ${ctlErrText(e)}`);
       }
     };
     input.click();

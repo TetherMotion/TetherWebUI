@@ -1,5 +1,5 @@
 /** composition layer: event/alarm formatting, historian trends and process-image polling. */
-import { CtlError, HistChannel } from '../ctl';
+import {CtlError, ctlErrText, HistChannel } from '../ctl';
 import { codecsForSize, defaultCodec, type ScalarCodec } from '../typedval';
 import { IdeWatch } from './watch';
 
@@ -52,7 +52,7 @@ export abstract class IdeEventsCore extends IdeWatch {
       await this.refreshCtl();
       this.flash(`historian recording ${names.length} channel(s) — ${total} B per frame`);
     } catch (e) {
-      this.ctlErr = `historian: ${e instanceof CtlError ? e.message : e}`;
+      this.ctlErr = `historian: ${ctlErrText(e)}`;
       this.requestUpdate();
     }
   };

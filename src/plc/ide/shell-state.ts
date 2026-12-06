@@ -7,6 +7,7 @@ import type { StEditor } from '../st-editor';
 import type { Activity, Pane, EditorTab, DockTab, PlcStatePayload } from './types';
 import { SECTION_TILES } from './config';
 import { IdeShellRender } from './shell-render';
+import { ctlErrText } from '../ctl';
 
 export abstract class IdeShellState extends IdeShellRender {
   /* forward composition contracts — later layers implement these
@@ -274,7 +275,7 @@ export abstract class IdeShellState extends IdeShellRender {
       this.compileStatus = { ok: r.ok, errors: r.errors, at: Date.now() };
       this.flash(r.ok ? 'check ok' : `${r.errors} error(s)`);
     } catch (e) {
-      this.flash(`check failed: ${e instanceof Error ? e.message : e}`);
+      this.flash(`check failed: ${ctlErrText(e)}`);
     } finally {
       this.compiling = false;
     }

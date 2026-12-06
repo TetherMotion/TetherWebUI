@@ -13,6 +13,7 @@ import {
   type DeployMapChannel,
 } from '../deploymap';
 import { IdeIomapEditor } from './iomap-editor';
+import { ctlErrText } from '../ctl';
 
 export abstract class IdeIomapCard extends IdeIomapEditor {
   protected ioMapCard(): TemplateResult {
@@ -249,7 +250,7 @@ export abstract class IdeIomapCard extends IdeIomapEditor {
       this.mapEdit = r.text;
       this.mapViolations = validateDeployMapText(r.text, this.busEndpoints());
     } catch (e) {
-      this.ctlErr = `map generation: ${e instanceof Error ? e.message : e}`;
+      this.ctlErr = `map generation: ${ctlErrText(e)}`;
     }
     this.requestUpdate();
   }
@@ -275,7 +276,7 @@ export abstract class IdeIomapCard extends IdeIomapEditor {
       this.ctlErr = '';
     } catch (e) {
       this.ioMap = undefined;
-      this.ctlErr = `i/o map: ${e instanceof Error ? e.message : e}`;
+      this.ctlErr = `i/o map: ${ctlErrText(e)}`;
     }
     this.requestUpdate();
   }
@@ -332,7 +333,7 @@ export abstract class IdeIomapCard extends IdeIomapEditor {
       this.journal = await this.ctl.journalTail(n);
       this.ctlErr = '';
     } catch (e) {
-      this.ctlErr = `audit journal: ${e instanceof Error ? e.message : e}`;
+      this.ctlErr = `audit journal: ${ctlErrText(e)}`;
     }
     this.requestUpdate();
   }

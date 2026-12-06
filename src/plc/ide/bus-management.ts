@@ -10,6 +10,7 @@ import {
 } from '../deploymap';
 import type { BusArtifact, BusDraft } from './types';
 import { IdeTargetDiscovery } from './target-discovery';
+import { ctlErrText } from '../ctl';
 
 export abstract class IdeBusManagement extends IdeTargetDiscovery {
   /* forward composition contracts — later layers implement these
@@ -48,7 +49,7 @@ export abstract class IdeBusManagement extends IdeTargetDiscovery {
     } catch (e) {
       /* no backend or op missing — UDP stays the default, NIC input
          falls back to free text */
-      this.busIfaceErr = `NIC list unavailable (${e instanceof Error ? e.message : e}) — enter the interface name`;
+      this.busIfaceErr = `NIC list unavailable (${ctlErrText(e)}) — enter the interface name`;
     }
     this.requestUpdate();
   }
@@ -587,7 +588,7 @@ export abstract class IdeBusManagement extends IdeTargetDiscovery {
       }
       await this.refreshBus();
     } catch (e) {
-      d.log = `bus scan failed: ${e instanceof Error ? e.message : e}`;
+      d.log = `bus scan failed: ${ctlErrText(e)}`;
     } finally {
       d.scanBusy = false;
       this.requestUpdate();
@@ -611,7 +612,7 @@ export abstract class IdeBusManagement extends IdeTargetDiscovery {
       this.flash(`bus '${busName}' saved`);
       await this.refreshBus();
     } catch (e) {
-      d.log = `save failed: ${e instanceof Error ? e.message : e}`;
+      d.log = `save failed: ${ctlErrText(e)}`;
       this.requestUpdate();
     }
   }
@@ -633,7 +634,7 @@ export abstract class IdeBusManagement extends IdeTargetDiscovery {
       await this.ctl.meta(start ? 'bus_start' : 'bus_stop', { name });
       this.flash(start ? `bus '${name}' starting` : `bus '${name}' stopping`);
     } catch (e) {
-      this.flash(`${start ? 'start' : 'stop'} failed: ${e instanceof Error ? e.message : e}`);
+      this.flash(`${start ? 'start' : 'stop'} failed: ${ctlErrText(e)}`);
     }
     await this.refreshBus();
   }
@@ -643,7 +644,7 @@ export abstract class IdeBusManagement extends IdeTargetDiscovery {
       await this.ctl.meta('bus_delete', { name });
       this.flash(`bus '${name}' removed`);
     } catch (e) {
-      this.flash(`remove failed: ${e instanceof Error ? e.message : e}`);
+      this.flash(`remove failed: ${ctlErrText(e)}`);
     }
     await this.refreshBus();
   }

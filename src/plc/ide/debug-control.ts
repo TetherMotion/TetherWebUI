@@ -1,6 +1,6 @@
 /** composition layer: debug resolve/read/write/force/break/trace actions. */
 import { html, nothing, TemplateResult } from 'lit';
-import { CtlError, DbgSym, DbgTraceFrame } from '../ctl';
+import {CtlError, ctlErrText, DbgSym, DbgTraceFrame } from '../ctl';
 import { codecsForSize, defaultCodec, hex } from '../typedval';
 import { codecForSym, safeDecode } from './utils';
 import { IdeDebugRender } from './debug-render';
@@ -16,7 +16,7 @@ export abstract class IdeDebugControl extends IdeDebugRender {
       this.ctlErr = '';
     } catch (e) {
       this.stateDiff = undefined;
-      this.ctlErr = `state diff: ${e instanceof CtlError ? e.message : e}`;
+      this.ctlErr = `state diff: ${ctlErrText(e)}`;
     }
     this.requestUpdate();
   }
@@ -66,7 +66,7 @@ export abstract class IdeDebugControl extends IdeDebugRender {
       } else {
         this.dbgSym = undefined;
         this.dbgSymShadow = false;
-        this.ctlErr = `symbol lookup: ${e instanceof CtlError ? e.message : e}`;
+        this.ctlErr = `symbol lookup: ${ctlErrText(e)}`;
       }
     }
     this.requestUpdate();
@@ -84,7 +84,7 @@ export abstract class IdeDebugControl extends IdeDebugRender {
       this.dbgTypedDirty = false;
       this.ctlErr = '';
     } catch (e) {
-      this.ctlErr = `read failed: ${e instanceof CtlError ? e.message : e}`;
+      this.ctlErr = `read failed: ${ctlErrText(e)}`;
     }
     this.requestUpdate();
   }
@@ -140,7 +140,7 @@ export abstract class IdeDebugControl extends IdeDebugRender {
         this.requestUpdate();
         return undefined;
       } catch (e) {
-        this.ctlErr = e instanceof Error ? e.message : String(e);
+        this.ctlErr = ctlErrText(e);
         this.requestUpdate();
         return undefined;
       }
@@ -210,7 +210,7 @@ export abstract class IdeDebugControl extends IdeDebugRender {
         for (let i = b.length - 1; i >= 0; i--) v = (v << 8n) | BigInt(b[i]!);
         value = v;
       } catch (e2) {
-        this.ctlErr = `trigger: ${e2 instanceof Error ? e2.message : e2}`;
+        this.ctlErr = `trigger: ${ctlErrText(e2)}`;
         this.requestUpdate();
         return;
       }

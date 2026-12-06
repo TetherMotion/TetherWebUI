@@ -20,6 +20,20 @@ function cstr(b: Uint8Array): string {
   return new TextDecoder().decode(n < 0 ? b : b.subarray(0, n));
 }
 
+/** Human-readable text for any ctl/ws failure. Transport-level
+    "ctl backend down" (no runtime connected) is meaningless as a raw
+    code — every UI surface gets the actionable version instead. */
+export function ctlErrText(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/ctl backend down/.test(msg)) {
+    return (
+      'no runtime connected — there is no PLC runtime to talk to. ' +
+      'Start tether-plc / tplc run (or connect a target), then retry.'
+    );
+  }
+  return msg;
+}
+
 export class CtlError extends Error {
   constructor(
     public code: number,
