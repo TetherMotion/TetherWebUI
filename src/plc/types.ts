@@ -65,7 +65,7 @@ export function parseTy(expr: string | undefined, pous: Pou[]): Ty {
     if (!m) return UNKNOWN;
     return { k: 'array', lo: Number(m[1]), hi: Number(m[2]), elem: parseTy(m[3], pous) };
   }
-  const s = /^(W?STRING)(?:\s*\(\s*(\d+)\s*\))?$/i.exec(t);
+  const s = /^(W?STRING)(?:\s*[(\[]\s*(\d+)\s*[)\]])?$/i.exec(t);
   if (s) return { k: 'str', cap: Number(s[2] ?? 80), w: s[1]!.toUpperCase().startsWith('W') };
   if (SCALARS[up]) return SCALARS[up]!;
   // user-declared POU → FB type; otherwise nominal (struct/enum) unknown

@@ -102,6 +102,15 @@ export interface Block {
       lets the IDE propagate connection-param changes from the central
       instance configuration instead of editing every block by hand. */
   hainst?: string;
+  /** opt out of compact pin rendering: draw every interface pin
+      instead of only the wired/enabled ones.  Canvas-only — the
+      compiler never sees it (pin semantics are unchanged: unconnected
+      input pins read `params` either way). */
+  fullpins?: boolean;
+  /** pin names force-visible in compact mode even when unwired —
+      the user's explicit "I want to wire this one next" picks, made
+      in the block editor or the canvas pin menu. */
+  pins_show?: string[];
   /** optional manual block size in canvas px (FBD/LD resize handle). */
   w?: number;
   h?: number;

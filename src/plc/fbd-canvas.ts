@@ -46,7 +46,13 @@ import {
 import { showContextMenu, type CtxItem } from '../ctxmenu';
 import { profileGroupAt } from './curve';
 import { TUNER_FB_TYPES, tuneGroupAt } from './tune';
-import { blockDocForBlock, blockDocForItem, hideBlockDoc, showBlockDoc } from './block-doc';
+import {
+  blockDocForBlock,
+  blockDocForItem,
+  hideBlockDoc,
+  pinDescription,
+  showBlockDoc,
+} from './block-doc';
 import {
   HA_KINDS,
   identFrom,
@@ -120,6 +126,15 @@ interface Drag {
   dx: number;
   dy: number;
   moved: boolean;
+}
+
+/** Visual pin rows for one direction of a block — compact rendering
+    maps full signature indexes onto the rows actually drawn. */
+interface PinRows {
+  /** visible pins in signature order: full index + pin name. */
+  pins: { full: number; name: string }[];
+  /** full index → row within `pins` (absent when hidden). */
+  rowOf: Map<number, number>;
 }
 
 interface ResizeDrag {
@@ -246,6 +261,7 @@ export class FbdCanvas extends LitElement {
     wirePick: { state: true },
     marquee: { state: true },
     vb: { state: true },
+    compactPins: { state: true },
   };
 
   /** polled catalog values for live overlays (key = catalog name). */
@@ -310,6 +326,10 @@ export class FbdCanvas extends LitElement {
   };
   declare marquee?: Marquee;
   declare vb: { x: number; y: number; s: number };
+  /** canvas-wide compact pin rendering: unwired, non-enabled pins of
+      fb/function blocks are hidden (their params still apply — this is
+      purely visual).  Per-block `fullpins` opts out. */
+  declare compactPins: boolean;
 
   private drag?: Drag;
   private resize?: ResizeDrag;
@@ -326,6 +346,7 @@ export class FbdCanvas extends LitElement {
     this.selIds = new Set();
     this.vb = { x: -20, y: -20, s: 1 };
     this.paletteQ = '';
+    this.compactPins = localStorage.getItem('plc.fbd.compactpins') !== '0';
   }
 
   createRenderRoot(): this {
@@ -769,6 +790,37 @@ export class FbdCanvas extends LitElement {
         action: () => this.openBlockEditor(b),
       },
     ];
+    if ((b.kind === 'fb' || b.kind === 'function') && this.compactPins) {
+      items.push(
+        b.fullpins
+          ? {
+              label: 'Use compact pins',
+              title:
+                'hide this block\'s unwired pins again — hidden inputs still read their params; enable individual pins in the block editor',
+              action: () =>
+                this.mutate((net) => {
+                  const blk = net.blocks.find((x) => x.id === b.id);
+                  if (blk) blk.fullpins = undefined;
+                }),
+            }
+          : {
+              label: 'Show all pins',
+              title:
+                'draw every interface pin of this block, wired or not — compact rendering hides unwired pins by default',
+              action: () =>
+                this.mutate((net) => {
+                  const blk = net.blocks.find((x) => x.id === b.id);
+                  if (blk) blk.fullpins = true;
+                }),
+            },
+        {
+          label: 'Enable pins…',
+          title:
+            'pick which unwired pins stay visible in compact mode — checkbox list in the block editor',
+          action: () => this.openBlockEditor(b),
+        },
+      );
+    }
     const ek = this.editKindFor(b);
     if (ek === 'curve')
       items.push(
@@ -995,8 +1047,12 @@ export class FbdCanvas extends LitElement {
   // ---- geometry --------------------------------------------------------
 
   private blockSize(b: Block): { w: number; h: number } {
+    const net = this.net;
+    const lay = net ? this.pinLayout(b, net) : undefined;
     const sig = blockSig(b, this.pous);
-    const pins = Math.max(sig.ins.length, sig.outs.length);
+    const pins = lay
+      ? Math.max(lay.ins.pins.length, lay.outs.pins.length)
+      : Math.max(sig.ins.length, sig.outs.length);
     const uw = b.kind === 'variable' ? 7 : 8;
     const minW = 4 * GX;
     const minH = Math.max(2 * ROW, (pins + 1) * ROW);
@@ -1006,13 +1062,102 @@ export class FbdCanvas extends LitElement {
     };
   }
 
+  /* ---- compact pin rendering ------------------------------------------
+   * fb/function blocks draw only the pins that matter: wired pins,
+   * pins the user explicitly enabled (`pins_show`), and — as long as
+   * nothing is wired yet, or the block is small anyway — everything.
+   * Hidden pins lose no meaning: unwired inputs still read `params`
+   * at compile time, the block editor exposes every pin, and the
+   * per-block `fullpins` flag plus the canvas-wide toggle bring them
+   * back.  Pin *indexes* everywhere else in the model stay signature
+   * positions — only the visual rows compact. */
+
+  /** Blocks at or below this pin count never compact — hiding one or
+      two rows saves nothing and costs discoverability. */
+  private static COMPACT_MIN_PINS = 5;
+
+  /** Is compact filtering active for this block right now? */
+  private compactActive(b: Block): boolean {
+    if (!this.compactPins) return false;
+    if (b.kind !== 'fb' && b.kind !== 'function') return false;
+    return !b.fullpins;
+  }
+
+  /** Input/output pins a block renders, in visual row order. */
+  private pinLayout(b: Block, net: Network): { ins: PinRows; outs: PinRows } {
+    const sig = blockSig(b, this.pous);
+    const identity = (names: string[]): PinRows => {
+      const pins = names.map((name, full) => ({ name, full }));
+      return { pins, rowOf: new Map(pins.map((p) => [p.full, p.full])) };
+    };
+    /* operators: variadic growth decides visibility — never compact */
+    const insNames = b.kind === 'operator' ? this.visibleIns(b, net) : sig.ins;
+    if (!this.compactActive(b)) return { ins: identity(insNames), outs: identity(sig.outs) };
+    const longer = Math.max(sig.ins.length, sig.outs.length);
+    if (longer <= FbdCanvas.COMPACT_MIN_PINS)
+      return { ins: identity(insNames), outs: identity(sig.outs) };
+    const wiredIn = new Set<number>();
+    const wiredOut = new Set<number>();
+    for (const w of net.wires) {
+      if (w.src.block === b.id) {
+        const oi = outIndex(b, w.src.port, this.pous);
+        if (oi >= 0) wiredOut.add(oi);
+      }
+      for (const d of w.dsts)
+        if (d.block === b.id) {
+          const di = inIndex(b, d.port, this.pous);
+          if (di >= 0) wiredIn.add(di);
+        }
+    }
+    for (const a of net.assocs)
+      if (a.dst.block === b.id) {
+        const di = inIndex(b, a.dst.port, this.pous);
+        if (di >= 0) wiredIn.add(di);
+      }
+    /* fresh block exception: nothing wired yet — draw everything so
+       the first wire has a pin to land on */
+    if (!wiredIn.size && !wiredOut.size)
+      return { ins: identity(insNames), outs: identity(sig.outs) };
+    const shown = new Set((b.pins_show ?? []).map((n) => n.toUpperCase()));
+    const filter = (names: string[], wired: Set<number>): PinRows => {
+      const pins: { full: number; name: string }[] = [];
+      names.forEach((name, full) => {
+        if (wired.has(full) || shown.has(name.toUpperCase())) pins.push({ full, name });
+      });
+      return { pins, rowOf: new Map(pins.map((p, row) => [p.full, row])) };
+    };
+    return { ins: filter(insNames, wiredIn), outs: filter(sig.outs, wiredOut) };
+  }
+
+  /** Visual row of pin `full` on block `b` — falls back to the raw
+      index when the pin is hidden (cannot happen for a wired pin:
+      wired pins are always visible). */
+  private pinRow(
+    lay: { pins: { full: number; name: string }[]; rowOf: Map<number, number> },
+    full: number,
+  ): number {
+    return lay.rowOf.get(full) ?? full;
+  }
+
+  /** pins compact rendering hides on this block right now (in + out). */
+  private hiddenPinCount(b: Block, net: Network): number {
+    if (!this.compactActive(b)) return 0;
+    const sig = blockSig(b, this.pous);
+    const lay = this.pinLayout(b, net);
+    return sig.ins.length - lay.ins.pins.length + (sig.outs.length - lay.outs.pins.length);
+  }
+
   private inPinPos(b: Block, i: number): { x: number; y: number } {
-    return { x: b.pos.x * GX, y: b.pos.y * GX + ROW + i * ROW + ROW / 2 };
+    const net = this.net;
+    const row = net ? this.pinRow(this.pinLayout(b, net).ins, i) : i;
+    return { x: b.pos.x * GX, y: b.pos.y * GX + ROW + row * ROW + ROW / 2 };
   }
 
   private outPinPos(b: Block, i: number): { x: number; y: number } {
+    const net = this.net;
+    const row = net ? this.pinRow(this.pinLayout(b, net).outs, i) : i;
     const { w } = this.blockSize(b);
-    return { x: b.pos.x * GX + w, y: b.pos.y * GX + ROW + i * ROW + ROW / 2 };
+    return { x: b.pos.x * GX + w, y: b.pos.y * GX + ROW + row * ROW + ROW / 2 };
   }
 
   /** Visible input pin count — variadic ops grow past their base arity. */
@@ -2061,6 +2206,11 @@ export class FbdCanvas extends LitElement {
         >ret</button>
         <span class="spacer"></span>
         <button
+          class="chip-btn ${this.compactPins ? 'active' : ''}"
+          title="compact pin rendering — large FB blocks hide unwired pins (params still apply); right-click a block for per-pin control"
+          @click=${() => this.toggleCompactPins()}
+        >pins</button>
+        <button
           class="chip-btn ${this.selWire !== undefined && this.net?.wires.find((w) => w.id === this.selWire)?.probe ? 'active' : ''}"
           title="toggle live probe on the selected wire (P)"
           @click=${() => this.toggleProbe()}
@@ -2199,6 +2349,13 @@ export class FbdCanvas extends LitElement {
       this.libCast = false;
       hideBlockDoc();
     }
+  }
+
+  /** Canvas-wide compact pin rendering on/off — persisted, since it
+      is a working-style preference rather than project data. */
+  private toggleCompactPins(): void {
+    this.compactPins = !this.compactPins;
+    localStorage.setItem('plc.fbd.compactpins', this.compactPins ? '1' : '0');
   }
 
   /** Pick a library item — the single dispatch point for toolbar,
@@ -3119,12 +3276,14 @@ export class FbdCanvas extends LitElement {
   }
 
   /**
-   * Typed parameter editors for unconnected input pins — one row per
-   * pin: BOOL → checkbox, numeric/TIME/STRING → literal input,
-   * enum → dropdown when the catalog knows the values. Wired pins show
-   * a dim "wired" marker instead.
+   * Unified pin table — one row per input and output pin: the compact-
+   * mode visibility checkbox, name, direction, type, the typed param
+   * widget for unconnected inputs, and the pin's source description.
+   * Wired pins are always visible (checkbox locked); `pins_show`
+   * force-enables unwired ones.  Visibility is purely cosmetic:
+   * unconnected inputs read their param either way, outputs compute.
    */
-  private pinParamEditor(
+  private pinEditor(
     b: Block,
     net: Network,
     set: (f: (blk: Block) => void) => void,
@@ -3132,22 +3291,47 @@ export class FbdCanvas extends LitElement {
     if (b.kind !== 'fb' && b.kind !== 'function' && b.kind !== 'st' && b.kind !== 'device')
       return nothing;
     const sig = blockSig(b, this.pous);
-    if (!sig.ins.length) return nothing;
-    const wired = new Set<number>();
-    for (const w of net.wires)
+    if (!sig.ins.length && !sig.outs.length) return nothing;
+    /* visibility column only when the block is big enough to compact —
+       small blocks always draw every pin, so the picks would be noise */
+    const canCompact =
+      (b.kind === 'fb' || b.kind === 'function') &&
+      Math.max(sig.ins.length, sig.outs.length) > FbdCanvas.COMPACT_MIN_PINS;
+    const wiredIn = new Set<number>();
+    const wiredOut = new Set<number>();
+    for (const w of net.wires) {
+      if (w.src.block === b.id) {
+        const oi = outIndex(b, w.src.port, this.pous);
+        if (oi >= 0) wiredOut.add(oi);
+      }
       for (const d of w.dsts)
         if (d.block === b.id) {
-          const i = inIndex(b, d.port, this.pous);
-          if (i >= 0) wired.add(i);
+          const di = inIndex(b, d.port, this.pous);
+          if (di >= 0) wiredIn.add(di);
         }
+    }
     for (const a of net.assocs)
       if (a.dst.block === b.id) {
-        const i = inIndex(b, a.dst.port, this.pous);
-        if (i >= 0) wired.add(i);
+        const di = inIndex(b, a.dst.port, this.pous);
+        if (di >= 0) wiredIn.add(di);
       }
-    const rows = sig.ins.map((pn, i) => {
-      const ty = this.inf?.pin.get(`${b.id}:in:${i}`);
+    const shown = new Set((b.pins_show ?? []).map((n) => n.toUpperCase()));
+    const togglePin = (pn: string, on: boolean) =>
+      set((x) => {
+        const cur = (x.pins_show ?? []).filter((n) => n.toUpperCase() !== pn.toUpperCase());
+        if (on) cur.push(pn);
+        x.pins_show = cur.length ? cur : undefined;
+      });
+    const visCell = (pn: string, isWired: boolean) =>
+      html`<input type="checkbox" class="fbd-pinvis-cb"
+        title=${isWired ? 'wired pins are always visible' : 'keep this pin visible in compact mode'}
+        .checked=${isWired || shown.has(pn.toUpperCase())} ?disabled=${isWired}
+        @change=${(e: Event) => togglePin(pn, (e.target as HTMLInputElement).checked)} />`;
+    const inRow = (pn: string, i: number): TemplateResult => {
       const key = pn || `IN${i}`;
+      const ty = this.inf?.pin.get(`${b.id}:in:${i}`);
+      const tname = ty ? tyName(ty) : '';
+      const desc = pinDescription(b.type_ref, key, this.pous ?? [], 'in', i) ?? '';
       const cur = Object.entries(b.params).find(([k]) => k.toUpperCase() === key.toUpperCase())?.[1];
       const setParam = (v: string) =>
         set((x) => {
@@ -3157,9 +3341,8 @@ export class FbdCanvas extends LitElement {
           if (x.kind === 'st' && x.params.CODE !== undefined) p.CODE = x.params.CODE;
           x.params = p;
         });
-      const tname = ty ? tyName(ty) : '';
       let widget: TemplateResult;
-      if (wired.has(i)) {
+      if (wiredIn.has(i)) {
         widget = html`<span class="plc-dim">wired</span>`;
       } else if (ty?.k === 'bool') {
         widget = html`<input type="checkbox" .checked=${cur === 'TRUE' || cur === 'true' || cur === '1'}
@@ -3170,14 +3353,47 @@ export class FbdCanvas extends LitElement {
           @change=${(e: Event) => setParam((e.target as HTMLInputElement).value)} />`;
       }
       return html`<tr>
-        <td class="fbd-pname" title=${tname}>${key}</td>
-        <td>${widget}</td>
+        ${canCompact ? html`<td class="fbd-viscell">${visCell(key, wiredIn.has(i))}</td>` : nothing}
+        <td class="fbd-pname" title=${[tname, desc].filter(Boolean).join(' — ') || key}>${key}</td>
+        <td class="fbd-pdir">in</td>
+        <td class="fbd-pty">${tname}</td>
+        <td class="fbd-pval">${widget}</td>
+        <td class="fbd-pdesc" title=${desc}>${desc}</td>
       </tr>`;
-    });
+    };
+    const outRow = (pn: string, i: number): TemplateResult => {
+      const key = pn || `OUT${i}`;
+      const ty = this.inf?.pin.get(`${b.id}:out:${i}`);
+      const tname = ty ? tyName(ty) : '';
+      const desc = pinDescription(b.type_ref, key, this.pous ?? [], 'out', i) ?? '';
+      return html`<tr>
+        ${canCompact ? html`<td class="fbd-viscell">${visCell(key, wiredOut.has(i))}</td>` : nothing}
+        <td class="fbd-pname" title=${[tname, desc].filter(Boolean).join(' — ') || key}>${key}</td>
+        <td class="fbd-pdir">out</td>
+        <td class="fbd-pty">${tname}</td>
+        <td class="fbd-pval"></td>
+        <td class="fbd-pdesc" title=${desc}>${desc}</td>
+      </tr>`;
+    };
     return html`
-      <div class="fbd-pinparams">
-        <b>pin params</b>
-        <table class="fbd-devtbl">${rows}</table>
+      <div class="fbd-pinparams fbd-pinvisbox">
+        <div class="fbd-pinhead">
+          <b>pins</b>
+          ${canCompact
+            ? html`<label class="fbd-pinvisall" title="opt out of compact rendering — draw every pin of this block">
+                <input type="checkbox" .checked=${!!b.fullpins}
+                  @change=${(e: Event) =>
+                    set((x) => (x.fullpins = (e.target as HTMLInputElement).checked ? true : undefined))} />
+                <span>show all pins</span>
+              </label>`
+            : nothing}
+        </div>
+        <table class="fbd-devtbl fbd-pintbl">
+          <colgroup>
+            ${canCompact ? html`<col class="c-vis" />` : nothing}<col class="c-name" /><col class="c-dir" /><col class="c-ty" /><col class="c-val" /><col />
+          </colgroup>
+          ${sig.ins.map((pn, i) => inRow(pn, i))}${sig.outs.map((pn, i) => outRow(pn, i))}
+        </table>
       </div>
     `;
   }
@@ -3449,7 +3665,7 @@ export class FbdCanvas extends LitElement {
         <button class="chip-btn" title="delete this block" @click=${() => this.deleteSel()}>Delete</button>
       </div>
       ${b.kind === 'device' ? this.deviceEditor(b, set) : nothing}
-      ${this.pinParamEditor(b, net, set)}
+      ${this.pinEditor(b, net, set)}
       ${b.kind === 'st' ? this.stBlockEditor(b, set) : nothing}
       ${
         ek
@@ -3549,10 +3765,10 @@ export class FbdCanvas extends LitElement {
     const { w, h } = this.blockSize(b);
     const x = b.pos.x * GX;
     const y = b.pos.y * GX;
-    const ins = this.visibleIns(b, net);
-    const outs = blockSig(b, this.pous).outs;
+    const lay = this.pinLayout(b, net);
     const sel = this.selIds.has(b.id);
     const neg = new Set(b.negated);
+    const hidden = this.hiddenPinCount(b, net);
     const title =
       b.kind === 'variable'
         ? b.name || b.at || 'var'
@@ -3574,8 +3790,14 @@ export class FbdCanvas extends LitElement {
       );
     const liveOf = (pn: string) =>
       this.pou ? livePin(this.pou, b, pn, this.values) : undefined;
-    const pinCls = (pn: string, dir: 'in' | 'out') =>
-      `${bad(pn) ? 'err' : warn(pn) ? 'warn' : ''}${dir === 'in' && neg.has(ins.indexOf(pn)) ? ' negated' : ''}`;
+    const pinTip = (blk: Block, pn: string, t: string, dir: 'in' | 'out', full: number): string => {
+      if (!pn && !t) return '';
+      const head = `${pn}${pn && t ? ' : ' : ''}${t}`;
+      const desc = pn ? pinDescription(blk.type_ref, pn, this.pous ?? [], dir, full) : undefined;
+      return desc ? `${head}\n${desc}` : head;
+    };
+    const pinCls = (pn: string, dir: 'in' | 'out', full: number) =>
+      `${bad(pn) ? 'err' : warn(pn) ? 'warn' : ''}${dir === 'in' && neg.has(full) ? ' negated' : ''}`;
     return svg`
       <g class="fbd-block ${sel ? 'sel' : ''} ${flagged || bad() ? 'diag' : ''}" data-block="${b.id}"
          transform="translate(${x} ${y})"
@@ -3587,35 +3809,48 @@ export class FbdCanvas extends LitElement {
         <rect class="fbd-rect" width="${w}" height="${h}" rx="3"></rect>
         <text class="fbd-title" x="${w / 2}" y="13">${title}</text>
         ${b.at ? svg`<text class="fbd-at" x="${w / 2}" y="${h - 4}">${b.at}</text>` : nothing}
-        ${ins.map((pn, i) => {
+        ${
+          hidden > 0
+            ? svg`<text class="fbd-pinmore" x="${w / 2}" y="${h - 4}" data-pinmore="${b.id}"
+                @pointerdown=${(e: PointerEvent) => e.stopPropagation()}
+                @click=${(e: MouseEvent) => {
+                  e.stopPropagation();
+                  this.openBlockEditor(b);
+                }}
+              ><title>${hidden} unwired pins hidden by compact rendering — click to open the block editor and enable pins</title>+${hidden} pins</text>`
+            : nothing
+        }
+        ${lay.ins.pins.map(({ full: i, name: pn }, row) => {
           const t = pinTy('in', i);
           const v = pn ? liveOf(pn) : undefined;
+          const tip = pinTip(b, pn, t, 'in', i);
           return svg`
-            <circle class="fbd-pin in ${pinCls(pn, 'in')}" cx="0" cy="${ROW + i * ROW + ROW / 2}" r="${PIN_R}"
+            <circle class="fbd-pin in ${pinCls(pn, 'in', i)}" cx="0" cy="${ROW + row * ROW + ROW / 2}" r="${PIN_R}"
               data-node="${b.id}" data-pin="${i}"
               @pointerdown=${(e: PointerEvent) => e.stopPropagation()}
               @pointerup=${(e: PointerEvent) => this.onInPinUp(e, b, i)}
               @click=${(e: MouseEvent) => this.onPinClick(e, b, i)}
               @contextmenu=${(e: MouseEvent) => this.onPinMenu(e, b, i, 'in')}>
-              ${pn || t ? svg`<title>${pn}${pn && t ? ' : ' : ''}${t}</title>` : nothing}
+              ${tip ? svg`<title>${tip}</title>` : nothing}
             </circle>
-            ${neg.has(i) ? svg`<circle class="fbd-neg" cx="0" cy="${ROW + i * ROW + ROW / 2}" r="${PIN_R + 2.5}"></circle>` : nothing}
-            ${pn ? svg`<text class="fbd-pin-name" x="6" y="${ROW + i * ROW + ROW / 2 + 3}">${pn}</text>` : nothing}
-            ${v !== undefined ? svg`<text class="fbd-pin-live" x="6" y="${ROW + i * ROW + ROW / 2 + 14}">${fmtLive(v)}</text>` : nothing}
+            ${neg.has(i) ? svg`<circle class="fbd-neg" cx="0" cy="${ROW + row * ROW + ROW / 2}" r="${PIN_R + 2.5}"></circle>` : nothing}
+            ${pn ? svg`<text class="fbd-pin-name" x="6" y="${ROW + row * ROW + ROW / 2 + 3}">${tip ? svg`<title>${tip}</title>` : nothing}${pn}</text>` : nothing}
+            ${v !== undefined ? svg`<text class="fbd-pin-live" x="6" y="${ROW + row * ROW + ROW / 2 + 14}">${fmtLive(v)}</text>` : nothing}
           `;
         })}
-        ${outs.map((pn, i) => {
+        ${lay.outs.pins.map(({ full: i, name: pn }, row) => {
           const t = pinTy('out', i);
           const v = pn ? liveOf(pn) : undefined;
+          const tip = pinTip(b, pn, t, 'out', i);
           return svg`
-            <circle class="fbd-pin out ${pinCls(pn, 'out')}" cx="${w}" cy="${ROW + i * ROW + ROW / 2}" r="${PIN_R}"
+            <circle class="fbd-pin out ${pinCls(pn, 'out', i)}" cx="${w}" cy="${ROW + row * ROW + ROW / 2}" r="${PIN_R}"
               data-node="${b.id}" data-pin="${i}"
               @pointerdown=${(e: PointerEvent) => this.onOutPinDown(e, b, i)}
               @contextmenu=${(e: MouseEvent) => this.onPinMenu(e, b, i, 'out')}>
-              ${pn || t ? svg`<title>${pn}${pn && t ? ' : ' : ''}${t}</title>` : nothing}
+              ${tip ? svg`<title>${tip}</title>` : nothing}
             </circle>
-            ${pn ? svg`<text class="fbd-pin-name" x="${w - 6}" y="${ROW + i * ROW + ROW / 2 + 3}" text-anchor="end">${pn}</text>` : nothing}
-            ${v !== undefined ? svg`<text class="fbd-pin-live" x="${w - 6}" y="${ROW + i * ROW + ROW / 2 + 14}" text-anchor="end">${fmtLive(v)}</text>` : nothing}
+            ${pn ? svg`<text class="fbd-pin-name" x="${w - 6}" y="${ROW + row * ROW + ROW / 2 + 3}" text-anchor="end">${tip ? svg`<title>${tip}</title>` : nothing}${pn}</text>` : nothing}
+            ${v !== undefined ? svg`<text class="fbd-pin-live" x="${w - 6}" y="${ROW + row * ROW + ROW / 2 + 14}" text-anchor="end">${fmtLive(v)}</text>` : nothing}
           `;
         })}
       </g>

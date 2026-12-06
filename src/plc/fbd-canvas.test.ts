@@ -917,13 +917,18 @@ describe('fbd-canvas', () => {
     await cv.updateComplete;
     const pp = cv.querySelector('.fbd-pinparams')!;
     expect(pp).toBeTruthy();
-    // two pin rows: IN (BOOL → checkbox) + PT (TIME → literal input)
+    // four pin rows: IN/PT inputs + Q/ET outputs; no visibility column —
+    // a TON is too small to compact
     const rows = pp.querySelectorAll('tr');
-    expect(rows).toHaveLength(2);
-    const cb = pp.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(rows).toHaveLength(4);
+    expect(pp.querySelector('.fbd-pinvis-cb')).toBeNull();
+    const inRow = [...rows].find((r) => r.querySelector('.fbd-pname')?.textContent === 'IN')!;
+    const cb = inRow.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     expect(cb).toBeTruthy();
     const pt = pp.querySelector<HTMLInputElement>('input.fbd-in')!;
     expect(pt.value).toBe('T#200ms');
+    // pin rows carry the builtin description
+    expect(inRow.querySelector('.fbd-pdesc')?.textContent).toContain('rising edge');
     // editing writes params[PT]
     pt.value = 'T#500ms';
     pt.dispatchEvent(new Event('change'));
@@ -1621,5 +1626,263 @@ describe('fbd-canvas HA picker — usability fixes', () => {
       ),
     ).toBe(false);
     plain.cv.remove();
+  });
+});
+
+describe('fbd-canvas compact pin rendering', () => {
+  /** program pou with one wired FB_BIG instance + the FB_BIG type pou
+      (8 inputs / 8 outputs — comfortably past the compact threshold). */
+  function mountBig(): { cv: FbdCanvas; pou: Pou } {
+    const fbBig: Pou = {
+      id: 'FB_BIG',
+      name: 'FB_BIG',
+      kind: 'function_block',
+      en_eno: 'inherit',
+      interface: [
+        { name: 'En', kind: 'var_input', type: 'BOOL' },
+        { name: 'Value', kind: 'var_input', type: 'LREAL' },
+        { name: 'Host', kind: 'var_input', type: 'STRING' },
+        { name: 'Port', kind: 'var_input', type: 'UDINT' },
+        { name: 'Kind', kind: 'var_input', type: 'UDINT' },
+        { name: 'ObjId', kind: 'var_input', type: 'STRING' },
+        { name: 'Unit', kind: 'var_input', type: 'STRING' },
+        { name: 'DevCls', kind: 'var_input', type: 'STRING' },
+        { name: 'Connected', kind: 'var_output', type: 'BOOL' },
+        { name: 'Err', kind: 'var_output', type: 'BOOL' },
+        { name: 'OutValue', kind: 'var_output', type: 'LREAL' },
+        { name: 'OutBVal', kind: 'var_output', type: 'BOOL' },
+        { name: 'State', kind: 'var_output', type: 'DINT' },
+        { name: 'TxCnt', kind: 'var_output', type: 'UDINT' },
+        { name: 'RxCnt', kind: 'var_output', type: 'UDINT' },
+        { name: 'Event', kind: 'var_output', type: 'BOOL' },
+      ],
+      networks: [],
+    };
+    const pou = makePou();
+    const net = pou.networks[0]!;
+    net.blocks.push(
+      {
+        id: 10, kind: 'fb', type_ref: 'FB_BIG', instance: 'big1',
+        pos: { x: 8, y: 2 }, params: {}, exec_order: 0, negated: [], comment: '',
+      },
+      {
+        id: 3, kind: 'variable', type_ref: '',
+        pos: { x: 20, y: 2 }, params: {}, exec_order: 0, negated: [], comment: '',
+        role: 'out', name: 'outv',
+      },
+    );
+    /* temp var (block 1) → FB_BIG.Value (full in-index 1);
+       FB_BIG.OutValue (full out-index 2) → outv (block 3) */
+    net.wires.push(
+      { id: 70, src: { block: 1, port: 0 }, dsts: [{ block: 10, port: 1 }] },
+      { id: 71, src: { block: 10, port: 'OutValue' }, dsts: [{ block: 3, port: 0 }] },
+    );
+    const cv = document.createElement('fbd-canvas') as FbdCanvas;
+    cv.pou = pou;
+    cv.pous = [pou, fbBig];
+    document.body.appendChild(cv);
+    return { cv, pou };
+  }
+
+  const pinsOf = (cv: FbdCanvas, id: number, dir: 'in' | 'out') =>
+    [...cv.querySelectorAll(`g[data-block="${id}"] .fbd-pin.${dir}`)];
+
+  it('collapses a large wired FB to its wired pins only', async () => {
+    const { cv } = mountBig();
+    await cv.updateComplete;
+    expect(pinsOf(cv, 10, 'in')).toHaveLength(1);
+    expect(pinsOf(cv, 10, 'out')).toHaveLength(1);
+    // the visible pins are Value (data-pin = full in-index 1) + OutValue (2)
+    expect(pinsOf(cv, 10, 'in')[0]!.getAttribute('data-pin')).toBe('1');
+    expect(pinsOf(cv, 10, 'out')[0]!.getAttribute('data-pin')).toBe('2');
+    // hidden-pin indicator: 7 inputs + 7 outputs dropped
+    const more = cv.querySelector('g[data-block="10"] .fbd-pinmore');
+    expect(more?.textContent).toContain('+14 pins');
+    cv.remove();
+  });
+
+  it('maps wire endpoints to the compacted rows, not signature indexes', async () => {
+    const { cv } = mountBig();
+    await cv.updateComplete;
+    // Value (full in-index 1) is the only visible in-pin → row 0:
+    // abs y = pos.y*GX + ROW + 0*ROW + ROW/2 = 28 + 24 + 12 = 64
+    const pin = pinsOf(cv, 10, 'in')[0]!;
+    expect(pin.getAttribute('cy')).toBe('36');
+    const lines = [...cv.querySelectorAll('.fbd-wire .fbd-line')];
+    const pts = lines.map((l) => l.getAttribute('points') ?? '');
+    // wire temp→Value ends at y=64, wire OutValue→outv starts at y=64
+    expect(pts.some((p) => p.trimEnd().endsWith(',64'))).toBe(true);
+    expect(pts.some((p) => p.startsWith(`${8 * 14 + 112},64`) || p.includes(' 64'))).toBe(true);
+    cv.remove();
+  });
+
+  it('draws a fresh (unwired) large FB with all pins so the first wire can land', async () => {
+    const { cv, pou } = mountBig();
+    pou.networks[0]!.wires.length = 0;
+    cv.requestUpdate();
+    await cv.updateComplete;
+    expect(pinsOf(cv, 10, 'in')).toHaveLength(8);
+    expect(pinsOf(cv, 10, 'out')).toHaveLength(8);
+    expect(cv.querySelector('g[data-block="10"] .fbd-pinmore')).toBeNull();
+    cv.remove();
+  });
+
+  it('shows pins_show-enabled unwired pins ahead of their signature position', async () => {
+    const { cv, pou } = mountBig();
+    const blk = pou.networks[0]!.blocks.find((b) => b.id === 10)!;
+    blk.pins_show = ['En'];
+    cv.requestUpdate();
+    await cv.updateComplete;
+    // visible inputs: En (full 0) + Value (full 1) — in signature order
+    const ins = pinsOf(cv, 10, 'in');
+    expect(ins).toHaveLength(2);
+    expect(ins[0]!.getAttribute('data-pin')).toBe('0'); // En
+    expect(ins[1]!.getAttribute('data-pin')).toBe('1'); // Value
+    // Value drops to visual row 1: cy = 24 + 24 + 12 = 60
+    expect(ins[1]!.getAttribute('cy')).toBe('60');
+    // …and the wire to Value follows it to the new row: abs y = 28 + 60 = 88
+    const pts = [...cv.querySelectorAll('.fbd-wire .fbd-line')].map((l) =>
+      l.getAttribute('points') ?? '',
+    );
+    expect(pts.some((p) => p.trimEnd().endsWith(',88'))).toBe(true);
+    cv.remove();
+  });
+
+  it('fullpins opts a block out of compacting', async () => {
+    const { cv, pou } = mountBig();
+    const blk = pou.networks[0]!.blocks.find((b) => b.id === 10)!;
+    blk.fullpins = true;
+    cv.requestUpdate();
+    await cv.updateComplete;
+    expect(pinsOf(cv, 10, 'in')).toHaveLength(8);
+    expect(pinsOf(cv, 10, 'out')).toHaveLength(8);
+    expect(cv.querySelector('g[data-block="10"] .fbd-pinmore')).toBeNull();
+    cv.remove();
+  });
+
+  it('never compacts small blocks even when wired', async () => {
+    const { cv, pou } = mount();
+    const net = pou.networks[0]!;
+    net.blocks.push({
+      id: 20, kind: 'fb', type_ref: 'CTUD',
+      pos: { x: 14, y: 6 }, params: {}, exec_order: 0, negated: [], comment: '',
+    });
+    net.wires.push({ id: 80, src: { block: 1, port: 0 }, dsts: [{ block: 20, port: 0 }] });
+    cv.requestUpdate();
+    await cv.updateComplete;
+    // CTUD: 5 ins / 3 outs — at the exemption threshold, everything stays
+    expect(pinsOf(cv, 20, 'in')).toHaveLength(5);
+    expect(pinsOf(cv, 20, 'out')).toHaveLength(3);
+    cv.remove();
+  });
+
+  it('the canvas-wide toggle restores full rendering', async () => {
+    const { cv } = mountBig();
+    await cv.updateComplete;
+    expect(pinsOf(cv, 10, 'in')).toHaveLength(1);
+    const btn = [...cv.querySelectorAll<HTMLButtonElement>('.chip-btn')].find(
+      (b) => b.textContent?.trim() === 'pins',
+    )!;
+    btn.click();
+    await cv.updateComplete;
+    expect(pinsOf(cv, 10, 'in')).toHaveLength(8);
+    // …and persists the opt-out
+    expect(localStorage.getItem('plc.fbd.compactpins')).toBe('0');
+    btn.click();
+    await cv.updateComplete;
+    expect(pinsOf(cv, 10, 'in')).toHaveLength(1);
+    localStorage.removeItem('plc.fbd.compactpins');
+    cv.remove();
+  });
+
+  it('offers Show all pins / Use compact pins in the block context menu', async () => {
+    const { cv, pou } = mountBig();
+    await cv.updateComplete;
+    const grp = cv.querySelector('g[data-block="10"]')!;
+    grp.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const showAll = [...document.querySelectorAll<HTMLButtonElement>('.ctx-item')].find((b) =>
+      b.textContent?.includes('Show all pins'),
+    );
+    expect(showAll).toBeTruthy();
+    showAll!.click();
+    hideContextMenu();
+    await cv.updateComplete;
+    const blk = pou.networks[0]!.blocks.find((b) => b.id === 10)!;
+    expect(blk.fullpins).toBe(true);
+    expect(pinsOf(cv, 10, 'in')).toHaveLength(8);
+    // menu now offers the way back
+    grp.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const compact = [...document.querySelectorAll<HTMLButtonElement>('.ctx-item')].find((b) =>
+      b.textContent?.includes('Use compact pins'),
+    );
+    expect(compact).toBeTruthy();
+    compact!.click();
+    hideContextMenu();
+    await cv.updateComplete;
+    expect(blk.fullpins).toBeUndefined();
+    expect(pinsOf(cv, 10, 'in')).toHaveLength(1);
+    cv.remove();
+  });
+
+  it('pin visibility editor checks wired pins and edits pins_show', async () => {
+    const { cv, pou } = mountBig();
+    await cv.updateComplete;
+    cv.selIds = new Set([10]);
+    cv.requestUpdate();
+    await cv.updateComplete;
+    const box = cv.querySelector('.fbd-pinvisbox')!;
+    expect(box).toBeTruthy();
+    const rows = [...box.querySelectorAll<HTMLTableRowElement>('tr')];
+    const rowOf = (pin: string) =>
+      rows.find((r) => r.querySelector('.fbd-pname')?.textContent === pin)!;
+    // Value is wired → checked + disabled
+    const valueCb = rowOf('Value').querySelector<HTMLInputElement>('.fbd-pinvis-cb')!;
+    expect(valueCb.checked).toBe(true);
+    expect(valueCb.disabled).toBe(true);
+    // Host is unwired + not enabled → its checkbox toggles pins_show
+    const hostCb = rowOf('Host').querySelector<HTMLInputElement>('.fbd-pinvis-cb')!;
+    expect(hostCb.checked).toBe(false);
+    expect(hostCb.disabled).toBe(false);
+    hostCb.checked = true;
+    hostCb.dispatchEvent(new Event('change'));
+    await cv.updateComplete;
+    const blk = pou.networks[0]!.blocks.find((b) => b.id === 10)!;
+    expect(blk.pins_show).toEqual(['Host']);
+    // …and Host is now drawn
+    expect(pinsOf(cv, 10, 'in')).toHaveLength(2);
+    // unchecking removes the entry (and the array when empty)
+    const hostCb2 = rowOf('Host').querySelector<HTMLInputElement>('.fbd-pinvis-cb')!;
+    hostCb2.checked = false;
+    hostCb2.dispatchEvent(new Event('change'));
+    await cv.updateComplete;
+    expect(blk.pins_show).toBeUndefined();
+    // the show-all-pins checkbox sets fullpins
+    const allCb = box.querySelector<HTMLInputElement>('.fbd-pinvisall input[type="checkbox"]')!;
+    allCb.checked = true;
+    allCb.dispatchEvent(new Event('change'));
+    await cv.updateComplete;
+    expect(blk.fullpins).toBe(true);
+    expect(pinsOf(cv, 10, 'in')).toHaveLength(8);
+    cv.remove();
+  });
+
+  it('keeps compact blocks correct across undo and redo', async () => {
+    const { cv, pou } = mountBig();
+    await cv.updateComplete;
+    const c = cv as unknown as { mutate(fn: (n: never) => void): void; undo(): void; redo(): void };
+    c.mutate((n) => {
+      const blk = (n as Pou['networks'][0]).blocks.find((x) => x.id === 10)!;
+      blk.pins_show = ['Host'];
+    });
+    await cv.updateComplete;
+    expect(pinsOf(cv, 10, 'in')).toHaveLength(2);
+    c.undo();
+    await cv.updateComplete;
+    expect(pinsOf(cv, 10, 'in')).toHaveLength(1);
+    c.redo();
+    await cv.updateComplete;
+    expect(pinsOf(cv, 10, 'in')).toHaveLength(2);
+    void pou;
+    cv.remove();
   });
 });
