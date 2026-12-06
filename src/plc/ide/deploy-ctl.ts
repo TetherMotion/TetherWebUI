@@ -70,7 +70,15 @@ export abstract class IdeDeployCtl extends IdeIomapCard {
       );
       await this.refreshCtl();
     } catch (e) {
-      this.ctlErr = e instanceof Error ? e.message : String(e);
+      const msg = e instanceof Error ? e.message : String(e);
+      /* the transport-level "ctl backend down" is meaningless to users —
+         the chain (compile → package → deploy request) worked; only the
+         runtime boundary is missing. Say what to do about it. */
+      this.ctlErr = /ctl backend down/.test(msg)
+        ? 'no runtime connected — the project compiled fine, but there is no PLC ' +
+          'runtime to deploy to. Start tether-plc / tplc run (or connect a ' +
+          'target), then deploy again.'
+        : msg;
     } finally {
       this.compiling = false;
       this.deployFrac = undefined;

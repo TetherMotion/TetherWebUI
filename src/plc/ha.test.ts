@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { MetaChannel } from './build';
-import {
+import { effectiveDirection,
   HA_BROKER_DEFAULT,
   discoverHa,
   exportBinding,
@@ -309,5 +309,25 @@ describe('transport selection + readout metadata', () => {
     const api = haTransportGroup([b], { ...HA_BROKER_DEFAULT, link: 'api' });
     expect(api.pins.some((p) => p.type === 'FB_HaSync')).toBe(true);
     expect(api.code).toContain('Link := 2;');
+  });
+});
+
+describe('effectiveDirection — legacy catalog normalization', () => {
+  const b = (direction: 'plc_to_ha' | 'ha_to_plc' | 'both', bidirectional?: boolean) =>
+    ({ ...signalBinding('KitchenSwitch', 'BOOL', 2), direction, bidirectional }) as never;
+
+  it('an input-role entry is read-only even when direction says both', () => {
+    expect(effectiveDirection('input', b('both'))).toBe('ha_to_plc');
+  });
+  it('the explicit bidirectional flag is honored for inputs', () => {
+    expect(effectiveDirection('input', b('both', true))).toBe('both');
+  });
+  it('an output-role entry publishes PLC→HA', () => {
+    expect(effectiveDirection('output', b('both'))).toBe('plc_to_ha');
+  });
+  it('role-less fragments keep an unambiguous direction, else read-only', () => {
+    expect(effectiveDirection(undefined, b('plc_to_ha'))).toBe('plc_to_ha');
+    expect(effectiveDirection(undefined, b('ha_to_plc'))).toBe('ha_to_plc');
+    expect(effectiveDirection(undefined, b('both'))).toBe('ha_to_plc');
   });
 });

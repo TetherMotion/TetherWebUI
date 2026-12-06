@@ -132,6 +132,23 @@ interface Drag {
   moved: boolean;
 }
 
+/** Display title for a block — HA entity blocks show the entity's
+    own name (stored as the ST-quoted `Name` param) instead of the
+    generic FB_HaEntity type name. */
+function blockDisplayTitle(b: Block): string {
+  if (b.type_ref.startsWith('FB_Ha')) {
+    const raw = b.params?.Name;
+    if (raw) {
+      const q = raw.trim();
+      if (q.length >= 2 && (q[0] === "'" || q[0] === '"') && q[q.length - 1] === q[0]) {
+        const name = q.slice(1, -1).replace(/''/g, "'").replace(/""/g, '"');
+        if (name) return `${name}${b.instance ? ` (${b.instance})` : ''}`;
+      }
+    }
+  }
+  return `${b.type_ref}${b.instance ? ` (${b.instance})` : ''}`;
+}
+
 /** Visual pin rows for one direction of a block — compact rendering
     maps full signature indexes onto the rows actually drawn. */
 interface PinRows {
@@ -1423,6 +1440,10 @@ export class FbdCanvas extends LitElement {
   }
 
   private onOutPinDown(e: PointerEvent, b: Block, i: number): void {
+    /* the drag captures the pointer, so the block's pointerleave never
+       fires — without this the doc card of the source block stays open
+       for the whole drag, covering exactly the pins the user aims at */
+    hideBlockDoc();
     const p = this.svgPt(e);
     this.pending = { block: b.id, port: i, x: p.x, y: p.y };
     try {
@@ -1474,6 +1495,7 @@ export class FbdCanvas extends LitElement {
   /** Begin dragging a wire endpoint (src out-pin or one dst in-pin). */
   private onWireEndDown(e: PointerEvent, w: Wire, end: 'src' | 'dst', di: number): void {
     e.stopPropagation();
+    hideBlockDoc();
     const p = this.svgPt(e);
     this.pendingRec = { wire: w.id, end, di, x: p.x, y: p.y };
     try {
@@ -2341,11 +2363,15 @@ export class FbdCanvas extends LitElement {
   }
 
   private onItemDocEnter(e: Event, i: PaletteItem): void {
+    if (this.pending || this.pendingRec || this.drag) return;
     const el = e.currentTarget as Element | null;
     if (el) showBlockDoc(el, this.itemDoc(i));
   }
 
   private onBlockDocEnter(e: Event, b: Block): void {
+    /* no doc cards while dragging — a wire drag must never pop a card
+       over the drop target it is headed for */
+    if (this.pending || this.pendingRec || this.drag) return;
     const el = e.currentTarget as Element | null;
     if (el) showBlockDoc(el, this.blockDoc(b));
   }
@@ -2855,7 +2881,10 @@ export class FbdCanvas extends LitElement {
         num(f.maxV),
         num(f.stepV),
       );
-      if (f.role === 'input') detail.binding.direction = inputDirection(f.kind, f.bidir);
+      if (f.role === 'input') {
+        detail.binding.direction = inputDirection(f.kind, f.bidir);
+        if (f.bidir) detail.binding.bidirectional = true;
+      }
     }
     this.haDlg = undefined;
     this.dispatchEvent(
@@ -3792,9 +3821,14 @@ export class FbdCanvas extends LitElement {
     const neg = new Set(b.negated);
     const hidden = this.hiddenPinCount(b, net);
     const title =
-      b.kind === 'variable'
-        ? b.name || b.at || 'var'
-        : `${b.type_ref}${b.instance ? ` (${b.instance})` : ''}`;
+      b.kind === 'variable' ? b.name || b.at || 'var' : blockDisplayTitle(b);
+    /* second header line: the block type, shown whenever the title is a
+       distinct label (HA entity name) rather than the type itself —
+       never duplicated under a plain type title */
+    const typeLine =
+      b.type_ref && b.kind !== 'variable' && !title.startsWith(b.type_ref)
+        ? b.type_ref
+        : '';
     const flagged = this.diags?.some(
       (d) => d.fbd && d.fbd.node === b.id && d.fbd.sheet === this.netIndex,
     );
@@ -3822,6 +3856,7 @@ export class FbdCanvas extends LitElement {
       `${bad(pn) ? 'err' : warn(pn) ? 'warn' : ''}${dir === 'in' && neg.has(full) ? ' negated' : ''}`;
     return svg`
       <g class="fbd-block ${sel ? 'sel' : ''} ${flagged || bad() ? 'diag' : ''}" data-block="${b.id}"
+         data-type="${b.type_ref}" data-instance="${b.instance ?? ''}"
          transform="translate(${x} ${y})"
          @pointerenter=${(e: Event) => this.onBlockDocEnter(e, b)}
          @pointerleave=${hideBlockDoc}
@@ -3829,7 +3864,8 @@ export class FbdCanvas extends LitElement {
          @dblclick=${(e: MouseEvent) => this.onBlockDblClick(e, b)}
          @contextmenu=${(e: MouseEvent) => this.onBlockMenu(e, b)}>
         <rect class="fbd-rect" width="${w}" height="${h}" rx="3"></rect>
-        <text class="fbd-title" x="${w / 2}" y="13">${title}</text>
+        <text class="fbd-title" x="${w / 2}" y="${typeLine ? 10 : 13}">${title}</text>
+        ${typeLine ? svg`<text class="fbd-subtitle" x="${w / 2}" y="20">${typeLine}</text>` : nothing}
         ${b.at ? svg`<text class="fbd-at" x="${w / 2}" y="${h - 4}">${b.at}</text>` : nothing}
         ${
           hidden > 0

@@ -187,6 +187,46 @@ test.describe('FBD interaction regressions', () => {
     expect(net.wires[0].src.block).toBe(src2Id);
   });
 
+  test('the doc card closes the moment a wire drag starts and stays closed mid-drag', async ({
+    page,
+  }) => {
+    await openFreshIde(page);
+    await newPou(page, 'program');
+    await edKind(page, 'FBD');
+    await page.waitForSelector('fbd-canvas svg');
+    await page.locator('fbd-canvas .fbd-palette button[title*="variable input"]').click();
+    await page.locator('fbd-canvas .fbd-palette button[title*="variable output"]').click();
+    await expect(page.locator('fbd-canvas .fbd-block')).toHaveCount(2);
+
+    const src = exactBlock(page, 'v0');
+    const dst = exactBlock(page, 'v1');
+    // hover the source block — its documentation card opens
+    const srcBox = await src.locator('.fbd-rect').boundingBox();
+    await page.mouse.move(srcBox!.x + srcBox!.width / 2, srcBox!.y + 8, { steps: 4 });
+    await expect(page.locator('.block-doc-tip')).toBeVisible();
+
+    // press the out pin and start dragging — the card must close at once:
+    // pointer capture retargets events, so without an explicit close the
+    // card would float over the very pins the user is aiming at
+    const out = await pin(src, 'out').boundingBox();
+    await page.mouse.move(out!.x + out!.width / 2, out!.y + out!.height / 2, { steps: 3 });
+    await page.mouse.down();
+    await page.mouse.move(out!.x + out!.width / 2 + 30, out!.y + 40, { steps: 3 });
+    await expect(page.locator('.block-doc-tip')).toHaveCount(0);
+
+    // hovering the drop target mid-drag must not pop a new card either
+    const inBox = await pin(dst, 'in').boundingBox();
+    await page.mouse.move(inBox!.x + inBox!.width / 2, inBox!.y + inBox!.height / 2, { steps: 5 });
+    await expect(page.locator('.block-doc-tip')).toHaveCount(0);
+    await page.mouse.up();
+    await expect(page.locator('fbd-canvas .fbd-wire')).toHaveCount(1);
+
+    // and ordinary hover documentation still works afterwards
+    const dstBox = await dst.locator('.fbd-rect').boundingBox();
+    await page.mouse.move(dstBox!.x + dstBox!.width / 2, dstBox!.y + 8, { steps: 4 });
+    await expect(page.locator('.block-doc-tip')).toBeVisible();
+  });
+
   test('loading a duplicate-id project repairs ids, wire endpoints and overlapping vars', async ({
     page,
   }) => {

@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   act,
   block,
+  blockByType,
   dismissTplPicker,
   dragWire,
   edKind,
@@ -58,7 +59,7 @@ function varBlock(page: Page): Locator {
     exactly like a user would — ending with a wired FB_HaEntity. */
 async function addWiredHaInput(page: Page): Promise<void> {
   await insertHaInput(page);
-  const fb = block(page, 'FB_HaEntity');
+  const fb = blockByType(page, 'FB_HaEntity');
   await expect(fb.locator('.fbd-pin.out')).toHaveCount(1, { timeout: 15_000 });
   await page.locator('fbd-canvas .fbd-palette button[title*="variable output"]').click();
   await expect(varBlock(page).locator('.fbd-pin.in')).toHaveCount(1);
@@ -74,7 +75,7 @@ async function box(loc: Locator): Promise<{ x: number; y: number; width: number;
 /** Open the block settings dialog for the FB_HaEntity and wait until the
     library interface has resolved (the pins table lists every pin). */
 async function openHaEditor(page: Page): Promise<Locator> {
-  const fb = block(page, 'FB_HaEntity');
+  const fb = blockByType(page, 'FB_HaEntity');
   await fb.locator('.fbd-rect').dblclick();
   const dlg = page.locator('fbd-canvas .fbd-settingsbox');
   await expect(dlg).toBeVisible();
@@ -100,8 +101,11 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
     page,
   }) => {
     await insertHaInput(page);
-    const fb = block(page, 'FB_HaEntity');
+    const fb = blockByType(page, 'FB_HaEntity');
     await expect(fb).toBeVisible();
+    /* the block names the entity on line 1, the block type on line 2 */
+    await expect(fb.locator('.fbd-title')).toHaveText(/Kitchen switch/);
+    await expect(fb.locator('.fbd-subtitle')).toHaveText('FB_HaEntity');
     /* the user-facing shape of an HA input: one output pin, nothing else
        — no input pin, no pre-connected variable blocks, no wires */
     await expect(fb.locator('.fbd-pin.out')).toHaveCount(1, { timeout: 15_000 });
@@ -123,7 +127,7 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
     page,
   }) => {
     await addWiredHaInput(page);
-    const fb = block(page, 'FB_HaEntity');
+    const fb = blockByType(page, 'FB_HaEntity');
     await expect(fb).toBeVisible();
 
     /* compact rendering kicks in once ha_entity.st attaches — a
@@ -148,9 +152,7 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
        wired, so every pin circle must have a wire endpoint at it. */
     const geom = await page.evaluate(() => {
       const cv = document.querySelector('fbd-canvas')!;
-      const grp = [...cv.querySelectorAll('g.fbd-block')].find((g) =>
-        g.querySelector('.fbd-title')?.textContent?.includes('FB_HaEntity'),
-      )!;
+      const grp = cv.querySelector('g.fbd-block[data-type="FB_HaEntity"]')!;
       const tx = /translate\(([-\d.]+)[ ,]+([-\d.]+)\)/.exec(grp.getAttribute('transform')!)!;
       const ox = parseFloat(tx[1]!);
       const oy = parseFloat(tx[2]!);
@@ -255,7 +257,7 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
 
   test('canvas pin tooltips carry the pin type and description', async ({ page }) => {
     await addWiredHaInput(page);
-    const fb = block(page, 'FB_HaEntity');
+    const fb = blockByType(page, 'FB_HaEntity');
     await expect(fb.locator('.fbd-pin.out')).toHaveCount(1, { timeout: 15_000 });
     const tip = await page.evaluate(() => {
       const el = [...document.querySelectorAll('fbd-canvas .fbd-pin-name')].find((t) =>
@@ -270,7 +272,7 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
 
   test('enabling pins in the editor unhides them on the canvas', async ({ page }) => {
     await addWiredHaInput(page);
-    const fb = block(page, 'FB_HaEntity');
+    const fb = blockByType(page, 'FB_HaEntity');
     await expect(fb.locator('.fbd-pin.out')).toHaveCount(1, { timeout: 15_000 });
 
     const dlg = await openHaEditor(page);
@@ -293,7 +295,7 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
 
   test('show-all-pins opt-out renders every interface pin', async ({ page }) => {
     await addWiredHaInput(page);
-    const fb = block(page, 'FB_HaEntity');
+    const fb = blockByType(page, 'FB_HaEntity');
     await expect(fb.locator('.fbd-pin.out')).toHaveCount(1, { timeout: 15_000 });
 
     const dlg = await openHaEditor(page);
@@ -317,7 +319,7 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
     page,
   }) => {
     await addWiredHaInput(page);
-    const fb = block(page, 'FB_HaEntity');
+    const fb = blockByType(page, 'FB_HaEntity');
     await expect(fb.locator('.fbd-pin.out')).toHaveCount(1, { timeout: 15_000 });
 
     const toggle = page.locator('fbd-canvas .chip-btn', { hasText: /^pins$/ });
@@ -337,7 +339,7 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
 
   test('the block context menu toggles per-block compact rendering', async ({ page }) => {
     await addWiredHaInput(page);
-    const fb = block(page, 'FB_HaEntity');
+    const fb = blockByType(page, 'FB_HaEntity');
     await expect(fb.locator('.fbd-pin.out')).toHaveCount(1, { timeout: 15_000 });
 
     await fb.locator('.fbd-rect').click({ button: 'right' });
@@ -356,7 +358,7 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
 
   test('the badge click opens the pins editor', async ({ page }) => {
     await addWiredHaInput(page);
-    const fb = block(page, 'FB_HaEntity');
+    const fb = blockByType(page, 'FB_HaEntity');
     await expect(fb.locator('.fbd-pinmore')).toBeVisible({ timeout: 15_000 });
     /* SVG text elements need a real mouse click at their position —
        locator.click() works but the +N text is tiny; click its center */

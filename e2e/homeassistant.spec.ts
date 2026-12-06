@@ -1,11 +1,15 @@
 import { expect, test } from '@playwright/test';
 import {
   act,
+  block,
+  blockByType,
   connectDashboard,
   dismissTplPicker,
-  freshPlcProject,
+  edKind,
   newPou,
+  openFreshIde,
   openPlcIde,
+  openPou,
   pane,
   projectJson,
 } from './plc-helpers';
@@ -16,7 +20,7 @@ test.describe('Home Assistant workspace', () => {
   test('creates a switch input catalog entry and inserts it into FBD on demand', async ({
     page,
   }, testInfo) => {
-    await freshPlcProject(page);
+    await openFreshIde(page);
     await connectDashboard(page);
     await openPlcIde(page);
     await newPou(page, 'program');
@@ -66,7 +70,7 @@ test.describe('Home Assistant workspace', () => {
   test('inputs wire read-only by default; the bidirectional opt-in wires both sides', async ({
     page,
   }) => {
-    await freshPlcProject(page);
+    await openFreshIde(page);
     await connectDashboard(page);
     await openPlcIde(page);
     await newPou(page, 'program');
@@ -111,8 +115,82 @@ test.describe('Home Assistant workspace', () => {
     expect(proj.haSignals[0].binding.direction).toBe('ha_to_plc');
   });
 
+  test('legacy catalog entries (stale direction both, no opt-in flag) insert output-pin-only', async ({
+    page,
+  }) => {
+    /* reproduce the upgrade path: an entry created before read-only
+       inputs carries direction 'both' with no explicit bidirectional
+       flag — the user declared an INPUT, so insertion must still present
+       exactly the state output pin */
+    await openFreshIde(page);
+    await newPou(page, 'program');
+    await act(page, 'Configure');
+    await dismissTplPicker(page);
+    await pane(page, 'Home Assistant');
+    await page.locator('.plc-ha-add input').fill('Home');
+    await page.locator('.plc-ha-add button', { hasText: '+ add instance' }).click();
+    await page.locator('input[placeholder*="Kitchen switch"]').fill('Kitchen switch');
+    await page.locator('.plc-ha-pane input[type="checkbox"]').first().uncheck();
+    await page.locator('button', { hasText: '+ create input' }).click();
+    await expect(page.locator('.plc-ha-table').first()).toContainText('kitchen_switch');
+
+    // mutate the stored entry into its legacy shape: direction 'both',
+    // no explicit opt-in flag — what pre-upgrade projects carry
+    await page.evaluate(() => {
+      const d = JSON.parse(localStorage.getItem('tether.plc.project.v1')!);
+      d.haSignals[0].binding.direction = 'both';
+      delete d.haSignals[0].binding.bidirectional;
+      localStorage.setItem('tether.plc.project.v1', JSON.stringify(d));
+    });
+    await page.reload();
+    await openPlcIde(page);
+    await act(page, 'Configure');
+    await pane(page, 'Home Assistant');
+    await expect(page.locator('.plc-ha-table').first()).toContainText('kitchen_switch');
+    await page.locator('button', { hasText: '+ FBD' }).first().click();
+
+    await act(page, 'Program');
+    await openPlcIde(page);
+    await openPou(page, 'POU1');
+    await edKind(page, 'FBD');
+    const fb = blockByType(page, 'FB_HaEntity');
+    await expect(fb.locator('.fbd-pin.out')).toHaveCount(1, { timeout: 15_000 });
+    await expect(fb.locator('.fbd-pin.in')).toHaveCount(0);
+    const proj = await projectJson(page);
+    expect(proj.fbd.pous[0].networks[0].blocks[0].pins_show).toEqual(['OutBVal']);
+  });
+
+  test('an entry created with the bidirectional opt-in keeps both primary pins', async ({
+    page,
+  }) => {
+    await openFreshIde(page);
+    await newPou(page, 'program');
+    await act(page, 'Configure');
+    await dismissTplPicker(page);
+    await pane(page, 'Home Assistant');
+    await page.locator('.plc-ha-add input').fill('Home');
+    await page.locator('.plc-ha-add button', { hasText: '+ add instance' }).click();
+    await page.locator('input[placeholder*="Kitchen switch"]').fill('Kitchen switch');
+    // opt into bidirectional, do not add to FBD yet
+    await page.locator('.plc-ha-pane input[type="checkbox"]').nth(1).check();
+    await page.locator('.plc-ha-pane input[type="checkbox"]').first().uncheck();
+    await page.locator('button', { hasText: '+ create input' }).click();
+    await expect(page.locator('.plc-ha-table').first()).toContainText('kitchen_switch');
+    await page.locator('button', { hasText: '+ FBD' }).first().click();
+
+    await act(page, 'Program');
+    await openPlcIde(page);
+    await openPou(page, 'POU1');
+    await edKind(page, 'FBD');
+    const fb = blockByType(page, 'FB_HaEntity', 'Kitchen switch');
+    await expect(fb.locator('.fbd-pin.out')).toHaveCount(1, { timeout: 15_000 });
+    await expect(fb.locator('.fbd-pin.in')).toHaveCount(1);
+    const proj = await projectJson(page);
+    expect(proj.fbd.pous[0].networks[0].blocks[0].pins_show).toEqual(['BVal', 'OutBVal']);
+  });
+
   test('supports independent named instances and both output kinds', async ({ page }, testInfo) => {
-    await freshPlcProject(page);
+    await openFreshIde(page);
     await connectDashboard(page);
     await openPlcIde(page);
     await newPou(page, 'program');

@@ -51,6 +51,11 @@ export interface HaBinding {
   /** IEC type of `var`. */
   ty: string;
   direction: 'plc_to_ha' | 'ha_to_plc' | 'both';
+  /** explicit user opt-in to two-way wiring for a controllable input.
+      Only set when the bidirectional checkbox was deliberately checked —
+      legacy entries carry stale direction 'both' without ever having
+      been opted in, so direction alone cannot be trusted. */
+  bidirectional?: boolean;
   /** REST entity path (domain.object) — defaults to `<domain>.<objId>`. */
   entityId: string;
   /** HA state_class (measurement/total/total_increasing) — readout metadata. */
@@ -300,6 +305,26 @@ export function directionForKind(kind: number): HaBinding['direction'] {
 export function inputDirection(kind: number, bidir: boolean): HaBinding['direction'] {
   if (!bidir) return 'ha_to_plc';
   return directionForKind(kind);
+}
+
+/** The direction a cataloged signal actually inserts with — derived
+    from the user's declared workflow role, NOT the stored direction:
+    catalog entries written before read-only inputs carry direction
+    'both' (or none) without the user ever opting into bidirectional
+    control.  Only an explicit bidirectional flag honors 'both'; the
+    input role otherwise means read-only HA→PLC and the output role
+    PLC→HA.  Role-less legacy fragments keep an unambiguous stored
+    direction and otherwise fall back to read-only — never inferring
+    control capability is the safe failure mode. */
+export function effectiveDirection(
+  role: 'input' | 'output' | undefined,
+  b: HaBinding,
+): HaBinding['direction'] {
+  if (b.bidirectional) return 'both';
+  if (role === 'input') return 'ha_to_plc';
+  if (role === 'output') return 'plc_to_ha';
+  if (b.direction === 'plc_to_ha' || b.direction === 'ha_to_plc') return b.direction;
+  return 'ha_to_plc';
 }
 
 /** kinds whose HA entity is controllable — the only ones the

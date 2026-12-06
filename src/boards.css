@@ -1409,6 +1409,13 @@ tile-frame {
   pointer-events: none;
 }
 
+.fbd-subtitle {
+  font-size: 8px;
+  fill: var(--text-muted);
+  text-anchor: middle;
+  pointer-events: none;
+}
+
 .fbd-at {
   font-size: 8px;
   fill: var(--text-muted);

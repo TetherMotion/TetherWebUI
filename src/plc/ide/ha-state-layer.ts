@@ -15,6 +15,7 @@ import {
   parseMqttUrl,
   probeHaApi,
   probeMqttBroker,
+  effectiveDirection,
   inputDirection,
   signalBinding,
   tyForKind,
@@ -906,6 +907,7 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
     const varName = identFrom(label);
     const b = signalBinding(varName, tyForKind(kind), kind, label);
     b.direction = inputDirection(kind, this.haInputBidir);
+    if (this.haInputBidir) b.bidirectional = true;
     this.addHaCatalogSignal('input', b, this.haInputAddFbd, pou);
     this.haInputName = '';
   }
@@ -933,12 +935,19 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
   }
 
   protected insertHaCatalogSignal(
-    entry: { instance: string; binding: HaBinding },
+    entry: { instance: string; role?: 'input' | 'output'; binding: HaBinding },
     pou?: Pou,
     pos?: { x: number; y: number },
   ): void {
+    /* the user's declared role governs — never the stored direction
+       alone: legacy entries carry stale 'both' from before read-only
+       inputs existed */
+    const binding: HaBinding = {
+      ...entry.binding,
+      direction: effectiveDirection(entry.role, entry.binding),
+    };
     this.addHaBindings(
-      [entry.binding],
+      [binding],
       pou,
       this.haBrokerForInstance(entry.instance),
       pos,

@@ -119,6 +119,21 @@ export function paletteItem(page: Page, label: string): Locator {
 }
 
 /** Block group on the canvas identified by its title text. */
+/** Locate a block by its TYPE (the block id) — independent of the
+    display label, which HA entity blocks set to the entity name.
+    `titleContains` optionally narrows when several share a type. */
+export function blockByType(
+  page: Page,
+  typeRef: string,
+  titleContains?: string,
+): Locator {
+  let loc = page.locator(`fbd-canvas .fbd-block[data-type="${typeRef}"]`);
+  if (titleContains) {
+    loc = loc.filter({ has: page.locator('.fbd-title', { hasText: titleContains }) });
+  }
+  return loc;
+}
+
 export function block(page: Page, title: string): Locator {
   return page
     .locator('fbd-canvas .fbd-block')
