@@ -3,6 +3,7 @@ import {
   act,
   block,
   dismissTplPicker,
+  dragWire,
   edKind,
   newPou,
   openFreshIde,
@@ -23,9 +24,10 @@ import {
  * interface pins, exactly one of them wired).
  */
 
-/** Insert a wired HA switch input (kind 2, read-only → only OutBVal is
-    wired to a variable) and land on POU1's FBD canvas. */
-async function addWiredHaInput(page: Page): Promise<void> {
+/** Insert an HA switch input and land on POU1's FBD canvas. The block
+    arrives BARE — no pre-connected variables — presenting only its
+    OutBVal output pin. */
+async function insertHaInput(page: Page): Promise<void> {
   await openFreshIde(page);
   await newPou(page, 'program');
   await act(page, 'Configure');
@@ -44,6 +46,23 @@ async function addWiredHaInput(page: Page): Promise<void> {
   await openPlcIde(page);
   await openPou(page, 'POU1');
   await edKind(page, 'FBD');
+}
+
+function varBlock(page: Page): Locator {
+  return page
+    .locator('fbd-canvas .fbd-block')
+    .filter({ has: page.locator('.fbd-title', { hasText: /^v\d+$/ }) });
+}
+
+/** Insert the input and wire its output pin to a fresh output variable,
+    exactly like a user would — ending with a wired FB_HaEntity. */
+async function addWiredHaInput(page: Page): Promise<void> {
+  await insertHaInput(page);
+  const fb = block(page, 'FB_HaEntity');
+  await expect(fb.locator('.fbd-pin.out')).toHaveCount(1, { timeout: 15_000 });
+  await page.locator('fbd-canvas .fbd-palette button[title*="variable output"]').click();
+  await expect(varBlock(page).locator('.fbd-pin.in')).toHaveCount(1);
+  await dragWire(page, fb.locator('.fbd-pin.out').first(), varBlock(page).locator('.fbd-pin.in').first());
 }
 
 async function box(loc: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
@@ -77,6 +96,29 @@ async function closeEditor(dlg: Locator): Promise<void> {
 }
 
 test.describe('FBD compact pins and the pins editor GUI', () => {
+  test('inserts as JUST the block — no pre-connected variables, output pin only', async ({
+    page,
+  }) => {
+    await insertHaInput(page);
+    const fb = block(page, 'FB_HaEntity');
+    await expect(fb).toBeVisible();
+    /* the user-facing shape of an HA input: one output pin, nothing else
+       — no input pin, no pre-connected variable blocks, no wires */
+    await expect(fb.locator('.fbd-pin.out')).toHaveCount(1, { timeout: 15_000 });
+    await expect(fb.locator('.fbd-pin.in')).toHaveCount(0);
+    expect(await page.locator('fbd-canvas polyline.fbd-line').count()).toBe(0);
+    const proj = await projectJson(page);
+    const net = proj.fbd.pous[0].networks[0];
+    expect(net.blocks).toHaveLength(1);
+    expect(net.wires).toHaveLength(0);
+    expect(net.blocks[0].pins_show).toEqual(['OutBVal']);
+    // and it is small even though nothing is wired yet — pins_show, not
+    // the fresh-block exception, decides what renders
+    const rect = await box(fb.locator('.fbd-rect'));
+    expect(rect.height).toBeLessThan(120);
+    await expect(fb.locator('.fbd-pinmore')).toBeVisible();
+  });
+
   test('a wired FB_HaEntity renders only its wired pin, with badge and aligned wire', async ({
     page,
   }) => {

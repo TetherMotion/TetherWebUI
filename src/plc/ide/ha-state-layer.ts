@@ -537,10 +537,12 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
     broker?: HaBroker,
     pos?: { x: number; y: number },
     haInst?: string,
+    wireVars = false,
   ): void {
     if (!bindings.length) return;
-    if (bindings.length === 1) this.addHaEntityBlock(bindings[0]!, pou, broker, pos, haInst);
-    else this.addHaGroupBlock(bindings, pou, broker);
+    if (bindings.length === 1)
+      this.addHaEntityBlock(bindings[0]!, pou, broker, pos, haInst, wireVars);
+    else this.addHaGroupBlock(bindings, pou, broker, wireVars);
   }
 
   /** Ensure a POU variable exists (case-insensitive) and return its name. */
@@ -563,13 +565,17 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
     return `${base}${k}`;
   }
 
-  /** Insert one FB_HaEntity + variable block(s) for a binding. */
+  /** Insert one FB_HaEntity for a binding. Bare by default: just the
+      block, its primary pin(s) visible via pins_show — the user wires
+      what they actually want. wireVars (the expose-existing-variable
+      flow) additionally creates the variable blocks and wires. */
   protected addHaEntityBlock(
     b: HaBinding,
     pou?: Pou,
     brokerOverride?: HaBroker,
     pos?: { x: number; y: number },
     haInst?: string,
+    wireVars = false,
   ): boolean {
     const p = pou ?? this.busDeviceTarget();
     if (!p) {
@@ -582,7 +588,32 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
     const allocId = () => nextId++;
     const baseY = pos?.y ?? this.deviceInsertBaseY(net);
     const baseX = pos?.x ?? 30;
-    const binding: HaBinding = { ...b, var: this.ensurePouVar(p, b.var, b.ty) };
+    const inField =
+      b.kind === 1 || b.kind === 2 ? 'BVal' : b.kind === 5 ? 'Txt' : 'Value';
+    const outField =
+      b.kind === 4
+        ? 'Event'
+        : b.kind === 6
+          ? 'RxTxt'
+          : b.kind === 7
+            ? b.ty === 'BOOL'
+              ? 'OutBVal'
+              : b.ty.toUpperCase().startsWith('STRING')
+                ? 'OutTxt'
+                : 'OutValue'
+            : b.kind === 1 || b.kind === 2
+              ? 'OutBVal'
+              : b.kind === 5
+                ? 'OutTxt'
+                : 'OutValue';
+    /* the pin(s) a freshly inserted block presents: an input shows its
+       state output, an output its desired-value input, a bidirectional
+       signal both — exactly the "block with output only" shape for a
+       plain input, and the first wire always has a visible target */
+    const shown: string[] = [];
+    if (b.direction === 'plc_to_ha' || b.direction === 'both') shown.push(inField);
+    if (b.direction === 'ha_to_plc' || b.direction === 'both') shown.push(outField);
+    const binding: HaBinding = wireVars ? { ...b, var: this.ensurePouVar(p, b.var, b.ty) } : b;
     const blk: Block = {
       id: allocId(),
       kind: 'fb',
@@ -598,6 +629,7 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
          central configuration changes — the user edits the instance
          once, never twenty blocks. */
       hainst: haInst ?? this.haActiveId ?? undefined,
+      pins_show: shown.length ? shown : undefined,
     };
     const blocks: Block[] = [blk];
     const wires: Wire[] = [];
@@ -629,28 +661,12 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
             },
       );
     };
-    const inField =
-      binding.kind === 1 || binding.kind === 2 ? 'BVal' : binding.kind === 5 ? 'Txt' : 'Value';
-    const outField =
-      binding.kind === 4
-        ? 'Event'
-        : binding.kind === 6
-          ? 'RxTxt'
-          : binding.kind === 7
-            ? binding.ty === 'BOOL'
-              ? 'OutBVal'
-              : binding.ty.toUpperCase().startsWith('STRING')
-                ? 'OutTxt'
-                : 'OutValue'
-            : binding.kind === 1 || binding.kind === 2
-              ? 'OutBVal'
-              : binding.kind === 5
-                ? 'OutTxt'
-                : 'OutValue';
-    if (binding.direction === 'plc_to_ha' || binding.direction === 'both')
-      addVar('in', inField, Math.max(0, baseX - 28));
-    if (binding.direction === 'ha_to_plc' || binding.direction === 'both')
-      addVar('out', outField, baseX + 26);
+    if (wireVars) {
+      if (binding.direction === 'plc_to_ha' || binding.direction === 'both')
+        addVar('in', inField, Math.max(0, baseX - 28));
+      if (binding.direction === 'ha_to_plc' || binding.direction === 'both')
+        addVar('out', outField, baseX + 26);
+    }
     p.networks[ni] = {
       ...net,
       blocks: [...net.blocks, ...blocks],
@@ -659,13 +675,22 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
     this.commitPou(p);
     void this.attachLibSrc('homeassistant', 'ha_entity.st');
     this.save();
-    this.flash(`added HA ${kindLabel(binding.kind)} — ${binding.name} (${binding.var})`);
+    this.flash(
+      wireVars
+        ? `added HA ${kindLabel(binding.kind)} — ${binding.name} (${binding.var})`
+        : `added HA ${kindLabel(binding.kind)} — ${binding.name} — wire ${shown.join('/')} where the signal belongs`,
+    );
     return true;
   }
 
   /** Insert several bindings as one inline-ST block driving a single
       FB_HaBridge, with every signal exposed as a pin. */
-  protected addHaGroupBlock(bindings: HaBinding[], pou?: Pou, brokerOverride?: HaBroker): boolean {
+  protected addHaGroupBlock(
+    bindings: HaBinding[],
+    pou?: Pou,
+    brokerOverride?: HaBroker,
+    wireVars = false,
+  ): boolean {
     const p = pou ?? this.busDeviceTarget();
     if (!p) {
       this.flash('add a POU first — HA signals become blocks in a program');
@@ -676,7 +701,9 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
     let nextId = nextNodeId(p);
     const allocId = () => nextId++;
     const baseY = this.deviceInsertBaseY(net);
-    const bs = bindings.map((b) => ({ ...b, var: this.ensurePouVar(p, b.var, b.ty) }));
+    const bs = wireVars
+      ? bindings.map((b) => ({ ...b, var: this.ensurePouVar(p, b.var, b.ty) }))
+      : bindings;
     const broker: HaBroker = {
       ...(brokerOverride ?? this.haBroker),
       haUrl: brokerOverride?.haUrl || this.haUrl,
@@ -696,35 +723,36 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
     };
     const blocks: Block[] = [blk];
     const wires: Wire[] = [];
-    g.signals.forEach((pin) => {
-      const b = bs[pin.binding]!;
-      const vb: Block = {
-        id: allocId(),
-        kind: 'variable',
-        type_ref: '',
-        role: pin.kind === 'var_output' ? 'out' : 'in',
-        name: b.var,
-        pos: { x: pin.kind === 'var_output' ? 56 : 2, y: baseY + pin.binding * 4 },
-        params: {},
-        exec_order: 0,
-        negated: [],
-        comment: '',
-      };
-      blocks.push(vb);
-      wires.push(
-        pin.kind === 'var_output'
-          ? {
-              id: allocId(),
-              src: { block: blk.id, port: pin.name },
-              dsts: [{ block: vb.id, port: '' }],
-            }
-          : {
-              id: allocId(),
-              src: { block: vb.id, port: '' },
-              dsts: [{ block: blk.id, port: pin.name }],
-            },
-      );
-    });
+    if (wireVars)
+      g.signals.forEach((pin) => {
+        const b = bs[pin.binding]!;
+        const vb: Block = {
+          id: allocId(),
+          kind: 'variable',
+          type_ref: '',
+          role: pin.kind === 'var_output' ? 'out' : 'in',
+          name: b.var,
+          pos: { x: pin.kind === 'var_output' ? 56 : 2, y: baseY + pin.binding * 4 },
+          params: {},
+          exec_order: 0,
+          negated: [],
+          comment: '',
+        };
+        blocks.push(vb);
+        wires.push(
+          pin.kind === 'var_output'
+            ? {
+                id: allocId(),
+                src: { block: blk.id, port: pin.name },
+                dsts: [{ block: vb.id, port: '' }],
+              }
+            : {
+                id: allocId(),
+                src: { block: vb.id, port: '' },
+                dsts: [{ block: blk.id, port: pin.name }],
+              },
+        );
+      });
     p.networks[ni] = {
       ...net,
       blocks: [...net.blocks, ...blocks],
@@ -754,7 +782,7 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
       kind === 3 ? 100 : 0,
       kind === 3 ? 1 : 0,
     );
-    this.addHaBindings([b], pou);
+    this.addHaBindings([b], pou, undefined, undefined, undefined, true);
   }
 
   protected exposeHaSelected(pou: Pou): void {
@@ -774,7 +802,7 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
         kind === 3 ? 1 : 0,
       );
     });
-    this.addHaBindings(bindings, pou);
+    this.addHaBindings(bindings, pou, undefined, undefined, undefined, true);
     this.haSigSel = new Set();
   }
 

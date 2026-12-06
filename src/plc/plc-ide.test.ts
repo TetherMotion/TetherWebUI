@@ -1188,14 +1188,13 @@ describe('plc-ide Home Assistant panel', () => {
     expect(ha).toBeTruthy();
     expect(ha.params.Kind).toBe('7');
     expect(ha.params.Topic).toContain("'homeassistant/sensor/outdoor_temp/state'");
-    const vb = p.networks[0].blocks.find(
-      (b: { kind: string; name: string }) => b.kind === 'variable' && b.name === 'OutdoorTemp',
-    );
-    expect(vb).toBeTruthy();
-    expect(p.interface.some((v: { name: string }) => v.name === 'OutdoorTemp')).toBe(true);
-    expect(
-      p.networks[0].wires.some((w: { src: { port: string } }) => w.src.port === 'OutValue'),
-    ).toBe(true);
+    /* bare insertion: JUST the block — no pre-connected variable, no
+       wires, no interface variable — presenting exactly its state
+       output pin for the user to wire */
+    expect(p.networks[0].blocks.some((b: { kind: string }) => b.kind === 'variable')).toBe(false);
+    expect(p.networks[0].wires).toHaveLength(0);
+    expect(p.interface.some((v: { name: string }) => v.name === 'OutdoorTemp')).toBe(false);
+    expect(ha.pins_show).toEqual(['OutValue']);
     el.remove();
   });
 
@@ -1228,9 +1227,12 @@ describe('plc-ide Home Assistant panel', () => {
         (pin: { name: string; type: string }) => pin.name === 'br1' && pin.type === 'FB_HaBridge',
       ),
     ).toBe(true);
+    /* bare insertion: the group block alone — no pre-connected
+       variable blocks, no wires */
     expect(
       p.networks[0].blocks.filter((b: { kind: string }) => b.kind === 'variable'),
-    ).toHaveLength(2);
+    ).toHaveLength(0);
+    expect(p.networks[0].wires).toHaveLength(0);
     el.remove();
   });
 
@@ -1392,15 +1394,14 @@ describe('plc-ide Home Assistant panel', () => {
     expect(ha).toBeTruthy();
     expect(ha.params.Kind).toBe('2');
     expect(ha.params.ObjId).toBe("'kitchen_switch'");
+    /* bare insertion: JUST the block — no pre-connected variables, no
+       wires, no interface variable. A read-only input presents exactly
+       its state output pin, so the block on canvas is output-only. */
     expect(
       saved.fbd.pous[0].interface.some((v: { name: string }) => v.name === 'KitchenSwitch'),
-    ).toBe(true);
-    /* read-only input: exactly one wire — OutBVal → the variable — and
-       nothing feeds the BVal control side, so logic can never command
-       the entity back. The catalog entry itself is stored read-only. */
-    const wires = pou().networks[0].wires;
-    expect(wires).toHaveLength(1);
-    expect(wires[0]!.src.port).toBe('OutBVal');
+    ).toBe(false);
+    expect(pou().networks[0].wires).toHaveLength(0);
+    expect(ha.pins_show).toEqual(['OutBVal']);
     expect(saved.haSignals[0].binding.direction).toBe('ha_to_plc');
     el.remove();
   });
@@ -1424,17 +1425,13 @@ describe('plc-ide Home Assistant panel', () => {
 
     const saved = JSON.parse(localStorage.getItem(KEY)!);
     expect(saved.haSignals[0].binding.direction).toBe('both');
-    const wires = pou().networks[0].wires;
-    expect(wires).toHaveLength(2);
+    /* still bare — but a bidirectional signal presents BOTH primary
+       pins: the control input and the state output */
     const ha = pou().networks[0].blocks.find(
       (b: { type_ref: string }) => b.type_ref === 'FB_HaEntity',
     );
-    expect(wires.some((w: { src: { port: string } }) => w.src.port === 'OutBVal')).toBe(true);
-    expect(
-      wires.some((w: { dsts: { block: number; port: string }[] }) =>
-        w.dsts.some((d) => d.block === ha.id && d.port === 'BVal'),
-      ),
-    ).toBe(true);
+    expect(pou().networks[0].wires).toHaveLength(0);
+    expect(ha.pins_show).toEqual(['BVal', 'OutBVal']);
     el.remove();
   });
 
@@ -1492,12 +1489,9 @@ describe('plc-ide Home Assistant panel', () => {
     expect(ha).toBeTruthy();
     expect(ha.params.Kind).toBe('2');
     expect(ha.params.ObjId).toBe("'kitchen_switch'");
-    // wired variable + declared interface var
-    expect(
-      net.blocks.some(
-        (b: { kind: string; name: string }) => b.kind === 'variable' && b.name === 'KitchenSwitch',
-      ),
-    ).toBe(true);
+    // bare insertion: no pre-connected variable blocks or wires
+    expect(net.blocks.some((b: { kind: string }) => b.kind === 'variable')).toBe(false);
+    expect(net.wires).toHaveLength(0);
     // create-new also catalogs the signal for the instance
     const saved = JSON.parse(localStorage.getItem(KEY)!);
     expect(saved.haSignals).toHaveLength(1);
@@ -1617,9 +1611,11 @@ describe('plc-ide Home Assistant panel', () => {
     await el.updateComplete;
     const ha = pou().networks[0].blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
     expect(ha.pos).toEqual({ x: 12, y: 7 });
-    // the variable blocks are placed relative to the click, not the network bottom
-    const vb = pou().networks[0].blocks.find((b: { kind: string }) => b.kind === 'variable');
-    expect(vb.pos.y).toBe(7 + 4);
+    // bare insertion: the block alone lands at the click — no variable
+    // blocks are pre-connected at all
+    expect(pou().networks[0].blocks.some((b: { kind: string }) => b.kind === 'variable')).toBe(
+      false,
+    );
     el.remove();
   });
 

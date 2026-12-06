@@ -1119,8 +1119,11 @@ export class FbdCanvas extends LitElement {
         if (di >= 0) wiredIn.add(di);
       }
     /* fresh block exception: nothing wired yet — draw everything so
-       the first wire has a pin to land on */
-    if (!wiredIn.size && !wiredOut.size)
+       the first wire has a pin to land on. Yields to an explicit
+       pins_show: inserted blocks (HA entities) arrive pre-configured
+       with exactly their primary pin(s) visible, so the fresh block
+       already presents its wiring target instead of a pin wall. */
+    if (!wiredIn.size && !wiredOut.size && !b.pins_show?.length)
       return { ins: identity(insNames), outs: identity(sig.outs) };
     const shown = new Set((b.pins_show ?? []).map((n) => n.toUpperCase()));
     const filter = (names: string[], wired: Set<number>): PinRows => {
@@ -3127,8 +3130,8 @@ export class FbdCanvas extends LitElement {
             </label>`
         : nothing}
       <p class="plc-dim">
-        the signal is cataloged for this instance and inserted as a wired FB_HaEntity — it
-        appears in Home Assistant once the logic is deployed
+        the signal is cataloged for this instance and inserted as an FB_HaEntity with its
+        primary pin ready to wire — it appears in Home Assistant once the logic is deployed
       </p>
     `;
   }

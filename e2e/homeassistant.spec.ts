@@ -54,12 +54,11 @@ test.describe('Home Assistant workspace', () => {
     const ha = proj.fbd.pous[0].networks[0].blocks.find((b: any) => b.type_ref === 'FB_HaEntity');
     expect(ha.params.Kind).toBe('2');
     expect(ha.params.ObjId).toBe("'kitchen_switch'");
-    /* an input wires read-only: exactly one wire, OutBVal → variable —
-       nothing feeds the BVal control side, so PLC logic can never
-       command the entity back */
+    /* bare insertion: JUST the block — no pre-connected variables or
+       wires — presenting exactly its state output pin */
     const wires = proj.fbd.pous[0].networks[0].wires;
-    expect(wires).toHaveLength(1);
-    expect(wires[0].src).toMatchObject({ block: ha.id, port: 'OutBVal' });
+    expect(wires).toHaveLength(0);
+    expect(ha.pins_show).toEqual(['OutBVal']);
     await expect(page.locator('.plc-ha-table').first()).toContainText('switch');
     await page.screenshot({ path: testInfo.outputPath('ha-input-fbd.png') });
   });
@@ -85,9 +84,11 @@ test.describe('Home Assistant workspace', () => {
     await expect(page.locator('.plc-ha-table').first()).toContainText('wall_switch');
     await page.locator('button', { hasText: '+ FBD' }).first().click();
     let proj = await projectJson(page);
-    let wires = proj.fbd.pous[0].networks[0].wires;
-    expect(wires).toHaveLength(1);
-    expect(wires[0].src.port).toBe('OutBVal');
+    expect(proj.fbd.pous[0].networks[0].wires).toHaveLength(0);
+    const wallBlk = proj.fbd.pous[0].networks[0].blocks.find(
+      (b: any) => b.params?.ObjId === "'wall_switch'",
+    );
+    expect(wallBlk.pins_show).toEqual(['OutBVal']);
 
     // opt-in: the bidirectional checkbox wires the control side too
     await page.locator('input[placeholder*="Kitchen switch"]').fill('Den light');
@@ -99,17 +100,15 @@ test.describe('Home Assistant workspace', () => {
     await expect(page.locator('.plc-ha-table').first()).toContainText('den_light');
     await page.locator('button', { hasText: '+ FBD' }).nth(1).click();
     proj = await projectJson(page);
-    wires = proj.fbd.pous[0].networks[0].wires;
-    expect(wires).toHaveLength(3);
+    expect(proj.fbd.pous[0].networks[0].wires).toHaveLength(0);
     const denBlk = proj.fbd.pous[0].networks[0].blocks.find(
       (b: any) => b.params?.ObjId === "'den_light'",
     );
-    const denWires = wires.filter(
-      (w: any) => w.src.block === denBlk.id || w.dsts.some((d: any) => d.block === denBlk.id),
-    );
-    expect(denWires).toHaveLength(2);
-    expect(denWires.some((w: any) => w.src.port === 'OutBVal')).toBe(true);
-    expect(denWires.some((w: any) => w.dsts.some((d: any) => d.port === 'BVal'))).toBe(true);
+    /* bidirectional opt-in: still bare, but the block presents BOTH
+       primary pins — control input and state output */
+    expect(denBlk.pins_show).toEqual(['BVal', 'OutBVal']);
+    expect(proj.haSignals[1].binding.direction).toBe('both');
+    expect(proj.haSignals[0].binding.direction).toBe('ha_to_plc');
   });
 
   test('supports independent named instances and both output kinds', async ({ page }, testInfo) => {
