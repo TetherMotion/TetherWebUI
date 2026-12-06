@@ -23,8 +23,8 @@ import {
  * interface pins, exactly one of them wired).
  */
 
-/** Insert a wired HA switch input (kind 2, ha_to_plc → OutBVal wired to
-    a variable) and land on POU1's FBD canvas. */
+/** Insert a wired HA switch input (kind 2, read-only → only OutBVal is
+    wired to a variable) and land on POU1's FBD canvas. */
 async function addWiredHaInput(page: Page): Promise<void> {
   await openFreshIde(page);
   await newPou(page, 'program');
@@ -84,11 +84,11 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
     const fb = block(page, 'FB_HaEntity');
     await expect(fb).toBeVisible();
 
-    /* compact rendering kicks in once ha_entity.st attaches — a switch
-       input is bidirectional, so exactly the two wired pins survive
-       (BVal in, OutBVal out); the other ~57 unwired pins hide */
+    /* compact rendering kicks in once ha_entity.st attaches — a
+       read-only input wires exactly one pin (OutBVal out); the other
+       ~58 unwired pins hide */
     await expect(fb.locator('.fbd-pin.out')).toHaveCount(1, { timeout: 15_000 });
-    await expect(fb.locator('.fbd-pin.in')).toHaveCount(1);
+    await expect(fb.locator('.fbd-pin.in')).toHaveCount(0);
 
     // the +N pins badge advertises the hidden unwired pins
     const badge = fb.locator('.fbd-pinmore');
@@ -129,7 +129,7 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
       });
       return { pins, ends };
     });
-    expect(geom.pins).toHaveLength(2);
+    expect(geom.pins).toHaveLength(1);
     for (const p of geom.pins)
       expect(
         geom.ends.some((e) => Math.abs(e.x - p.x) < 8 && Math.abs(e.y - p.y) < 8),
@@ -194,13 +194,11 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
     await expect(bval.locator('.fbd-pdir')).toHaveText('in');
     await expect(outbval.locator('.fbd-pdir')).toHaveText('out');
 
-    // both wired pins are checked and locked; unwired Host is neither
+    // the wired OutBVal pin is checked and locked; unwired BVal is neither
     await expect(outbval.locator('.fbd-pinvis-cb')).toBeChecked();
     await expect(outbval.locator('.fbd-pinvis-cb')).toBeDisabled();
-    await expect(bval.locator('.fbd-pinvis-cb')).toBeChecked();
-    await expect(bval.locator('.fbd-pinvis-cb')).toBeDisabled();
-    await expect(pinRow(dlg, page, 'Host').locator('.fbd-pinvis-cb')).not.toBeChecked();
-    await expect(pinRow(dlg, page, 'Host').locator('.fbd-pinvis-cb')).toBeEnabled();
+    await expect(bval.locator('.fbd-pinvis-cb')).not.toBeChecked();
+    await expect(bval.locator('.fbd-pinvis-cb')).toBeEnabled();
 
     /* types resolve through inference — regression: the IEC STRING[31]
        bracket form parsed as unknown and every string pin printed `?` */
@@ -237,8 +235,8 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
     await pinRow(dlg, page, 'Value').locator('.fbd-pinvis-cb').check();
     await closeEditor(dlg);
 
-    // the enabled unwired input now renders next to the wired pins
-    await expect(fb.locator('.fbd-pin.in')).toHaveCount(2);
+    // the enabled unwired input now renders next to the wired output
+    await expect(fb.locator('.fbd-pin.in')).toHaveCount(1);
     await expect(fb.locator('.fbd-pin.out')).toHaveCount(1);
     const proj = await projectJson(page);
     const ha = proj.fbd.pous[0].networks[0].blocks.find((b: any) => b.type_ref === 'FB_HaEntity');
@@ -248,7 +246,7 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
     const dlg2 = await openHaEditor(page);
     await pinRow(dlg2, page, 'Value').locator('.fbd-pinvis-cb').uncheck();
     await closeEditor(dlg2);
-    await expect(fb.locator('.fbd-pin.in')).toHaveCount(1);
+    await expect(fb.locator('.fbd-pin.in')).toHaveCount(0);
   });
 
   test('show-all-pins opt-out renders every interface pin', async ({ page }) => {
@@ -291,7 +289,7 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
 
     await toggle.click();
     await expect(fb.locator('.fbd-pin.out')).toHaveCount(1);
-    await expect(fb.locator('.fbd-pin.in')).toHaveCount(1);
+    await expect(fb.locator('.fbd-pin.in')).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem('plc.fbd.compactpins'))).not.toBe('0');
   });
 
@@ -311,7 +309,7 @@ test.describe('FBD compact pins and the pins editor GUI', () => {
     await fb.locator('.fbd-rect').click({ button: 'right' });
     await page.locator('.ctxmenu .ctx-item', { hasText: 'Use compact pins' }).click();
     await expect(fb.locator('.fbd-pin.out')).toHaveCount(1);
-    await expect(fb.locator('.fbd-pin.in')).toHaveCount(1);
+    await expect(fb.locator('.fbd-pin.in')).toHaveCount(0);
   });
 
   test('the badge click opens the pins editor', async ({ page }) => {

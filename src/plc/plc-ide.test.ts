@@ -1395,6 +1395,46 @@ describe('plc-ide Home Assistant panel', () => {
     expect(
       saved.fbd.pous[0].interface.some((v: { name: string }) => v.name === 'KitchenSwitch'),
     ).toBe(true);
+    /* read-only input: exactly one wire — OutBVal → the variable — and
+       nothing feeds the BVal control side, so logic can never command
+       the entity back. The catalog entry itself is stored read-only. */
+    const wires = pou().networks[0].wires;
+    expect(wires).toHaveLength(1);
+    expect(wires[0]!.src.port).toBe('OutBVal');
+    expect(saved.haSignals[0].binding.direction).toBe('ha_to_plc');
+    el.remove();
+  });
+
+  it('wires the control side too when the bidirectional opt-in is checked', async () => {
+    seedHa();
+    const el = await openHaTab();
+    Object.assign(el as unknown as Record<string, unknown>, {
+      haInputName: 'Den light',
+      haInputKind: 2,
+      haInputAddFbd: true,
+      haInputBidir: true,
+    });
+    el.requestUpdate();
+    await el.updateComplete;
+
+    [...el.querySelectorAll<HTMLButtonElement>('.plc-ha-pane .chip-btn')]
+      .find((b) => b.textContent?.includes('+ create input'))!
+      .click();
+    await el.updateComplete;
+
+    const saved = JSON.parse(localStorage.getItem(KEY)!);
+    expect(saved.haSignals[0].binding.direction).toBe('both');
+    const wires = pou().networks[0].wires;
+    expect(wires).toHaveLength(2);
+    const ha = pou().networks[0].blocks.find(
+      (b: { type_ref: string }) => b.type_ref === 'FB_HaEntity',
+    );
+    expect(wires.some((w: { src: { port: string } }) => w.src.port === 'OutBVal')).toBe(true);
+    expect(
+      wires.some((w: { dsts: { block: number; port: string }[] }) =>
+        w.dsts.some((d) => d.block === ha.id && d.port === 'BVal'),
+      ),
+    ).toBe(true);
     el.remove();
   });
 

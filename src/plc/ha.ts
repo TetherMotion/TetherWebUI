@@ -291,6 +291,22 @@ export function directionForKind(kind: number): HaBinding['direction'] {
   return 'both';
 }
 
+/** Wiring direction for a user-created INPUT: read-only by default —
+    the PLC consumes the HA state and nothing writes back. The
+    setpoint kinds (switch/number/text) CAN round-trip through one
+    variable as a two-way mirror, but that is opt-in: silently wiring
+    the control side means any logic writing the variable commands
+    the HA entity, a feedback loop nobody expects from an "input". */
+export function inputDirection(kind: number, bidir: boolean): HaBinding['direction'] {
+  if (!bidir) return 'ha_to_plc';
+  return directionForKind(kind);
+}
+
+/** kinds whose HA entity is controllable — the only ones the
+    bidirectional opt-in applies to (buttons/events/mirrors are
+    inherently one-way HA→PLC). */
+export const HA_BIDIR_KINDS = [2, 3, 5];
+
 export function tyForKind(kind: number, domain = ''): string {
   switch (kind) {
     case 1:

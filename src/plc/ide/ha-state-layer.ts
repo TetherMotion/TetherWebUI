@@ -15,6 +15,7 @@ import {
   parseMqttUrl,
   probeHaApi,
   probeMqttBroker,
+  inputDirection,
   signalBinding,
   tyForKind,
   type HaBinding,
@@ -876,6 +877,7 @@ export abstract class IdeHaStateLayer extends IdeDevicesInsert {
     const kind = this.haInputKind;
     const varName = identFrom(label);
     const b = signalBinding(varName, tyForKind(kind), kind, label);
+    b.direction = inputDirection(kind, this.haInputBidir);
     this.addHaCatalogSignal('input', b, this.haInputAddFbd, pou);
     this.haInputName = '';
   }

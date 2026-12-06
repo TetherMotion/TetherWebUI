@@ -105,8 +105,9 @@ export abstract class IdeHaRender extends IdeHaStateLayer {
         <h4>new input from Home Assistant</h4>
         <p class="plc-dim">
           Creates a new HA-controlled entity definition. The default <b>switch</b> appears in Home
-          Assistant as a dashboard switch once the generated logic is deployed; number/text are
-          bidirectional setpoints, button/event are momentary HA→PLC inputs.
+          Assistant as a dashboard switch once the generated logic is deployed; button/event are
+          momentary HA→PLC inputs. Inputs are read-only — nothing in the PLC writes back unless
+          you opt into bidirectional control or wire the control pin yourself.
         </p>
         <div class="plc-ha-filter">
           <input
@@ -140,6 +141,21 @@ export abstract class IdeHaRender extends IdeHaStateLayer {
             />
             add to FBD now
           </label>
+          ${[2, 3, 5].includes(this.haInputKind)
+            ? html`<label
+                class="plc-ha-check"
+                title="two-way mirror on one variable: the PLC reads the HA state AND may write the variable to command the entity — off means read-only"
+              >
+                <input
+                  type="checkbox"
+                  .checked=${this.haInputBidir}
+                  @change=${(e: Event) => {
+                    this.haInputBidir = (e.target as HTMLInputElement).checked;
+                  }}
+                />
+                bidirectional
+              </label>`
+            : nothing}
           <button
             class="chip-btn"
             ?disabled=${!this.haInputName.trim()}

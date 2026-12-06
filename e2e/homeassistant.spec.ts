@@ -54,8 +54,62 @@ test.describe('Home Assistant workspace', () => {
     const ha = proj.fbd.pous[0].networks[0].blocks.find((b: any) => b.type_ref === 'FB_HaEntity');
     expect(ha.params.Kind).toBe('2');
     expect(ha.params.ObjId).toBe("'kitchen_switch'");
+    /* an input wires read-only: exactly one wire, OutBVal → variable —
+       nothing feeds the BVal control side, so PLC logic can never
+       command the entity back */
+    const wires = proj.fbd.pous[0].networks[0].wires;
+    expect(wires).toHaveLength(1);
+    expect(wires[0].src).toMatchObject({ block: ha.id, port: 'OutBVal' });
     await expect(page.locator('.plc-ha-table').first()).toContainText('switch');
     await page.screenshot({ path: testInfo.outputPath('ha-input-fbd.png') });
+  });
+
+  test('inputs wire read-only by default; the bidirectional opt-in wires both sides', async ({
+    page,
+  }) => {
+    await freshPlcProject(page);
+    await connectDashboard(page);
+    await openPlcIde(page);
+    await newPou(page, 'program');
+    await act(page, 'Configure');
+    await dismissTplPicker(page);
+    await pane(page, 'Home Assistant');
+
+    await page.locator('.plc-ha-add input').fill('Home');
+    await page.locator('.plc-ha-add button', { hasText: '+ add instance' }).click();
+
+    // default: read-only — no bidirectional wiring for a switch input
+    await page.locator('input[placeholder*="Kitchen switch"]').fill('Wall switch');
+    await page.locator('.plc-ha-check', { hasText: 'add to FBD now' }).locator('input').uncheck();
+    await page.locator('button', { hasText: '+ create input' }).click();
+    await expect(page.locator('.plc-ha-table').first()).toContainText('wall_switch');
+    await page.locator('button', { hasText: '+ FBD' }).first().click();
+    let proj = await projectJson(page);
+    let wires = proj.fbd.pous[0].networks[0].wires;
+    expect(wires).toHaveLength(1);
+    expect(wires[0].src.port).toBe('OutBVal');
+
+    // opt-in: the bidirectional checkbox wires the control side too
+    await page.locator('input[placeholder*="Kitchen switch"]').fill('Den light');
+    await page
+      .locator('.plc-ha-check', { hasText: 'bidirectional' })
+      .locator('input')
+      .check();
+    await page.locator('button', { hasText: '+ create input' }).click();
+    await expect(page.locator('.plc-ha-table').first()).toContainText('den_light');
+    await page.locator('button', { hasText: '+ FBD' }).nth(1).click();
+    proj = await projectJson(page);
+    wires = proj.fbd.pous[0].networks[0].wires;
+    expect(wires).toHaveLength(3);
+    const denBlk = proj.fbd.pous[0].networks[0].blocks.find(
+      (b: any) => b.params?.ObjId === "'den_light'",
+    );
+    const denWires = wires.filter(
+      (w: any) => w.src.block === denBlk.id || w.dsts.some((d: any) => d.block === denBlk.id),
+    );
+    expect(denWires).toHaveLength(2);
+    expect(denWires.some((w: any) => w.src.port === 'OutBVal')).toBe(true);
+    expect(denWires.some((w: any) => w.dsts.some((d: any) => d.port === 'BVal'))).toBe(true);
   });
 
   test('supports independent named instances and both output kinds', async ({ page }, testInfo) => {

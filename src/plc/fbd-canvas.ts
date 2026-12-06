@@ -58,6 +58,7 @@ import {
   identFrom,
   kindLabel,
   objIdFromVar,
+  inputDirection,
   signalBinding,
   tyForKind,
   type HaBinding,
@@ -102,6 +103,9 @@ interface HaForm {
   minV: string;
   maxV: string;
   stepV: string;
+  /** input role, setpoint kinds only: wire the control side too —
+      one variable mirrors the entity two-way. Default off = read-only. */
+  bidir: boolean;
   /** grid position from the context-menu click. */
   pos?: { x: number; y: number };
   /** instance ids auto-scan was already kicked for in this dialog —
@@ -2734,6 +2738,7 @@ export class FbdCanvas extends LitElement {
       minV: '',
       maxV: '',
       stepV: '',
+      bidir: false,
       pos,
       autoScanned: new Set(),
     };
@@ -2847,6 +2852,7 @@ export class FbdCanvas extends LitElement {
         num(f.maxV),
         num(f.stepV),
       );
+      if (f.role === 'input') detail.binding.direction = inputDirection(f.kind, f.bidir);
     }
     this.haDlg = undefined;
     this.dispatchEvent(
@@ -3079,6 +3085,19 @@ export class FbdCanvas extends LitElement {
           )}
         </select></label
       >
+      ${f.role === 'input' && [2, 3, 5].includes(f.kind)
+        ? html`<label
+            class="fbd-hadlg-radio"
+            title="two-way mirror on one variable: the PLC reads the HA state AND may write the variable to command the entity — off means read-only (nothing in the PLC can write back)"
+          >
+            <input
+              type="checkbox"
+              .checked=${f.bidir}
+              @change=${(e: Event) => setF({ bidir: (e.target as HTMLInputElement).checked })}
+            />
+            bidirectional — the PLC may also write it
+          </label>`
+        : nothing}
       ${f.kind === 3
         ? html`<div class="fbd-hadlg-numrow">
             ${num('min', 'minV', '0')} ${num('max', 'maxV', '100')} ${num('step', 'stepV', '1')}

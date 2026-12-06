@@ -1222,7 +1222,42 @@ describe('fbd-canvas Home Assistant signal picker', () => {
     expect(d.instance).toBe('default');
     expect(d.role).toBe('input');
     expect(d.binding).toMatchObject({ kind: 2, var: 'KitchenSwitch', ty: 'BOOL' });
+    // read-only by default — the control side is opt-in, never silent
+    expect(d.binding.direction).toBe('ha_to_plc');
     expect(cv.querySelector('.fbd-hadlg-box')).toBeNull();
+    cv.remove();
+  });
+
+  it('dispatches a bidirectional binding when the opt-in checkbox is ticked', async () => {
+    const { cv } = mountHa();
+    await cv.updateComplete;
+    const events: CustomEvent[] = [];
+    cv.addEventListener('ha-insert', (e) => events.push(e as CustomEvent));
+
+    openCanvasMenu(cv);
+    menuItem('Home Assistant signal')!.click();
+    hideContextMenu();
+    await cv.updateComplete;
+
+    const dlg = cv.querySelector('.fbd-hadlg-box')!;
+    const nameIn = dlg.querySelector<HTMLInputElement>('input.fbd-in')!;
+    nameIn.value = 'Den light';
+    nameIn.dispatchEvent(new Event('input'));
+    await cv.updateComplete;
+    // the bidirectional opt-in is offered for switch inputs (kind 2)
+    const bidir = [...dlg.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((c) =>
+      c.closest('label')?.textContent?.includes('bidirectional'),
+    );
+    expect(bidir).toBeTruthy();
+    bidir!.click();
+    await cv.updateComplete;
+    [...dlg.querySelectorAll<HTMLButtonElement>('.chip-btn')]
+      .find((b) => b.textContent?.trim() === 'Add')!
+      .click();
+    await cv.updateComplete;
+
+    expect(events).toHaveLength(1);
+    expect(events[0]!.detail.binding.direction).toBe('both');
     cv.remove();
   });
 
