@@ -201,7 +201,12 @@ export abstract class IdeNetworksTasks extends IdeEditorsDocuments {
                   </tbody>
                 </table>
               `
-            : html`<p class="plc-dim">No tasks defined. Tasks map program POUs to scan periods.</p>`
+            : html`<p class="plc-dim">
+                No tasks yet. A task decides how often your program runs — e.g. a
+                <em>cyclic</em> task every 10&nbsp;ms is the common default. Click
+                <strong>+ task</strong> above, keep the defaults, and assign your program to it;
+                without a task the program compiles but never executes.
+              </p>`
         }
       </div>
     `;

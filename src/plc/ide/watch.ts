@@ -287,8 +287,9 @@ export abstract class IdeWatch extends IdeNetworksTasks {
                   </table>
                 `
               : html`<p class="plc-dim">
-                  No PLC variables published yet — they appear once a program is deployed and the IO
-                  bridge (<code>tplc-io</code>) is connected.
+                  Nothing to watch yet. Deploy and start a program, then add variables with
+                  <strong>+ expr</strong> above — type a variable or block pin name (e.g.
+                  <code>ctu1.CV</code>) and its live value appears here.
                 </p>`
         }
       </div>

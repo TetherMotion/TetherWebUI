@@ -168,13 +168,19 @@ export abstract class IdeDebugRender extends IdeProjectPane {
     const stale = s && s.uuid !== (this.dbgSymShadow ? this.shadow?.uuid : d.uuid);
     return html`
       <h4>
-        debug
-        <span class="plc-dim">
-          blob ${d.blobSize}B · retain
-          ${d.retainLen > 0n ? ` off ${d.retainOff} len ${d.retainLen}` : ' none'} · ${d.symCount}
-          symbols
+        live values
+        <span
+          class="plc-dim"
+          title="the runtime exposes a memory window into the running program — read or write any variable by name below"
+        >
+          program memory ${d.blobSize}B · ${d.symCount} variables exposed
+          ${d.retainLen > 0n ? ' · has retain data' : ''}
         </span>
       </h4>
+      <p class="plc-dim">
+        Inspect or override any variable of the running program by name — e.g.
+        <code>ctu1.CV</code> for a counter's value. Writes take effect on the next program scan.
+      </p>
       <div class="plc-ops">
         <input
           class="fbd-in"
@@ -194,9 +200,8 @@ export abstract class IdeDebugRender extends IdeProjectPane {
         ${
           s
             ? html`<span class="${stale ? 'fbd-warn' : 'plc-dim'}">
-                  ${this.dbgSymShadow ? 'shadow ' : ''}sym ${s.symIdx} kind ${s.kind} region
-                  ${s.region} access ${s.access} · off ${s.offset} size
-                  ${s.size}B${stale ? ' · STALE epoch' : ''}
+                  ${this.dbgSymShadow ? 'shadow ' : ''}found — ${s.size}B at offset
+                  ${s.offset}${stale ? ' · STALE — redeploy since resolution, resolve again' : ''}
                 </span>
                 <button
                   class="chip-btn"
@@ -457,9 +462,12 @@ export abstract class IdeDebugRender extends IdeProjectPane {
       ${
         this.trace && this.trace.channels > 0
           ? html`<div class="plc-forces">
-              <span class="plc-force-tag">
-                rec ${this.trace.written} frames · ${this.trace.avail} in ring ·
-                ${this.trace.frameLen}B/frame ${this.trace.frozen ? ' · FROZEN' : nothing}
+              <span
+                class="plc-force-tag"
+                title="the flight recorder captures one snapshot per program cycle into a ring buffer — read pulls the captured history out for inspection"
+              >
+                recorded ${this.trace.written} snapshots · ${this.trace.avail} in buffer
+                ${this.trace.frozen ? ' · frozen (trigger hit)' : ' · recording…'}
               </span>
               <button
                 class="chip-btn"

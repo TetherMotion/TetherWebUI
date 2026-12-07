@@ -109,8 +109,11 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
         <span class="plc-runstate ${p ? `s${p.state}` : ''}">
           ${p ? icon('circle-dot') : icon('circle')} ${state}
         </span>
-        <span class="plc-dim">
-          ${p ? `${p.name}${p.epoch !== undefined ? ` · epoch ${p.epoch}` : ''}${p.version ? ` · ${p.version}` : ''}${p.deployedAtNs ? ` · deployed ${new Date(Number(p.deployedAtNs / 1_000_000n)).toLocaleTimeString()}` : ''}` : 'connect to a target — Debug → Run refreshes'}
+        <span
+          class="plc-dim"
+          title=${p ? `deployment generation (epoch) ${p.epoch ?? '?'}${p.version ? ` · package version ${p.version}` : ''} — epoch increments each time a modified program is deployed` : ''}
+        >
+          ${p ? `${p.name}${p.deployedAtNs ? ` · deployed ${new Date(Number(p.deployedAtNs / 1_000_000n)).toLocaleTimeString()}` : ''}` : 'connect to a target — Debug → Run refreshes'}
         </span>
         <span class="spacer"></span>
         <input type="file" id="plc-pkg" accept=".tplc" hidden @change=${this.onPkgFile} />
@@ -157,10 +160,14 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
             ? html`<span class="plc-dim">uploading ${(this.deployFrac * 100).toFixed(0)}%</span>`
             : nothing
         }
-        ${retainKb ? html`<span class="plc-dim" title="dirty retain bytes">retain ${retainKb}</span>` : nothing}
         ${
-          p?.shadowState !== undefined
-            ? html`<span class="plc-dim">shadow ${p.shadowState}</span>`
+          p?.retainDirtyBytes
+            ? html`<span class="plc-dim" title="retain memory holds values that should survive restarts — this much has changed since the last flush to persistent storage">retain ${retainKb} unsaved</span>`
+            : nothing
+        }
+        ${
+          p?.shadowState
+            ? html`<span class="plc-dim" title="a shadow copy of the program is running alongside the live one for comparison">${['', 'shadow: running', 'shadow: paused', 'shadow: faulted'][Math.min(Number(p.shadowState), 3)]}</span>`
             : nothing
         }
       </div>
@@ -196,7 +203,7 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
         ${this.prog ? this.progTable(this.prog) : nothing} ${this.shadowCard()}
         ${this.retain ? this.retainCard(this.retain) : nothing} ${this.odCard()}
         ${this.journalCard()}
-        ${this.rt ? html`<p class="plc-dim">rt: up ${this.rt.uptimeS}s · ${this.rt.progCount} progs (${this.rt.runningCount} running) · master ${this.rt.masterStatus} plc ${this.rt.plcStatus}${this.rt.version ? ` · ${this.rt.version}` : ''}</p>` : nothing}
+        ${this.rt ? html`<p class="plc-dim" title="runtime process status — master: the I/O image owner, plc: the program executor">${rtSummary(this.rt)}</p>` : nothing}
       </div>
     `;
   }
@@ -206,6 +213,11 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
     return html`
       <div class="tile-scroll">
         <h3>Tasks <span class="plc-dim">runtime control — suspend, step, triggers</span></h3>
+        <p class="plc-dim">
+          Advanced diagnostics for the running program: inspect or override variables by name,
+          freeze execution on a condition (trigger), or record per-cycle value history with the
+          flight recorder. For simply watching values, the Watch section is the easier tool.
+        </p>
         ${this.ctlOk === false ? this.ctlOfflineNote() : nothing}
         ${
           this.dbg
@@ -219,4 +231,30 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
   }
 
   /* ---------------- project pane ---------------- */
+}
+
+/** Human one-liner for the runtime status — decoded states, readable
+    uptime, no raw enum numbers. Shared by the Run and Target panes. */
+export function rtSummary(rt: {
+  uptimeS: number | bigint;
+  progCount: number;
+  runningCount: number;
+  masterStatus: number;
+  plcStatus: number;
+  version?: string;
+}): string {
+  const up = Number(rt.uptimeS);
+  const uptime =
+    up >= 3600
+      ? `${Math.floor(up / 3600)}h ${Math.floor((up % 3600) / 60)}m`
+      : up >= 60
+        ? `${Math.floor(up / 60)}m ${up % 60}s`
+        : `${up}s`;
+  const master = ['starting', 'running', 'degraded', 'stopping'][rt.masterStatus] ?? '?';
+  const plc = ['open', 'running', 'faulted', 'stopped', 'safe state'][rt.plcStatus] ?? '?';
+  const progs =
+    rt.progCount === 0
+      ? 'no programs'
+      : `${rt.progCount} program${rt.progCount === 1 ? '' : 's'} (${rt.runningCount} running)`;
+  return `runtime up ${uptime} · ${progs} · master ${master} · plc ${plc}${rt.version ? ` · ${rt.version}` : ''}`;
 }

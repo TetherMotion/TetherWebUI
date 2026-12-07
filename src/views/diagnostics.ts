@@ -140,7 +140,7 @@ export function renderDiagnostics(root: HTMLElement, model: DiagnosticsModel): v
   if (cyclic) {
     if (!model.diagnosticsAdvertised) {
       cyclic.innerHTML =
-        '<p class="widget-empty">No diagnostics source attached — the optional machine.diagnostics surface is absent.</p>';
+        '<p class="widget-empty">Inactive — this server offers no machine diagnostics stream. Normal for PLC backends; nothing is wrong.</p>';
     } else if (!model.diagnostics) {
       cyclic.innerHTML =
         '<p class="widget-empty">Diagnostics signal advertised; waiting for first sample.</p>';
@@ -215,7 +215,7 @@ export function renderDiagnostics(root: HTMLElement, model: DiagnosticsModel): v
   if (pdoBody) {
     if (!model.pdoAdvertised) {
       pdoBody.innerHTML =
-        '<tr><td colspan="6" class="widget-empty">No PDO source attached — the optional machine.pdo.map surface is absent.</td></tr>';
+        '<tr><td colspan="6" class="widget-empty">Inactive — no PDO map surface on this server (machine servers only).</td></tr>';
     } else if (!model.pdoEntries) {
       pdoBody.innerHTML =
         '<tr><td colspan="6" class="widget-empty">PDO map advertised; waiting for first read.</td></tr>';
@@ -246,7 +246,7 @@ export function renderDiagnostics(root: HTMLElement, model: DiagnosticsModel): v
   if (supBody) {
     if (!model.supervisorAdvertised) {
       supBody.innerHTML =
-        '<tr><td colspan="6" class="widget-empty">No supervisor attached — the optional machine.supervisor.* surface is absent.</td></tr>';
+        '<tr><td colspan="6" class="widget-empty">Inactive — no slave-supervision surface on this server (machine servers only).</td></tr>';
     } else if (!model.supervisor) {
       supBody.innerHTML =
         '<tr><td colspan="6" class="widget-empty">Supervisor advertised; waiting for first read.</td></tr>';

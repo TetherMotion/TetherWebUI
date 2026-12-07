@@ -315,8 +315,9 @@ export class TileCatalog extends TileElement {
         ?hidden=${this.tab !== 'functions'}
       ></tether-function-list>
       <p class="event-history-note">
-        Selection: ${this.selection.length ? `${this.selection.length} signal(s)` : 'none'} — add a
-        Scope tile and paste signal names to plot them.
+        Selection: ${this.selection.length ? `${this.selection.length} signal(s)` : 'none'} — this
+        catalog lists signals published by a connected machine server; select any to plot them on
+        an Operate dashboard Scope tile.
       </p>
     </div>`;
   }

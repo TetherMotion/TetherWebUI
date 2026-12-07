@@ -91,7 +91,7 @@ export function parseHexBytes(text: string): Uint8Array | undefined {
 
 function renderCapture(model: CommissioningModel): string {
   if (!model.captureAvailable) {
-    return '<p class="widget-empty">The machine.capture.* service is not advertised by this server.</p>';
+    return '<p class="widget-empty">Inactive — no signal-capture service on this server (machine servers only).</p>';
   }
   const s = model.capture;
   const triggerLabels = ['no trigger', 'armed (pre-trigger)', 'post-trigger', 'complete'];
@@ -127,7 +127,7 @@ function renderCapture(model: CommissioningModel): string {
 
 function renderConfig(model: CommissioningModel): string {
   if (!model.configAvailable) {
-    return '<p class="widget-empty">The machine.config.* service is not advertised by this server.</p>';
+    return '<p class="widget-empty">Inactive — no machine configuration service on this server (machine servers only).</p>';
   }
   const t = model.config;
   const status = t
@@ -163,7 +163,7 @@ function hexBytes(data: Uint8Array): string {
 
 function renderSdo(model: CommissioningModel): string {
   if (!model.sdoAvailable) {
-    return '<p class="widget-empty">No SDO backend is plugged in on this server — machine.sdo.* is not advertised.</p>';
+    return '<p class="widget-empty">Inactive — this server has no SDO (CANopen object) backend. Normal for PLC backends; nothing is wrong.</p>';
   }
   const rows = (model.sdoEntries ?? [])
     .map((e) => {
@@ -277,7 +277,7 @@ export function parseBaselineFile(text: string): ConfigEntryView[] | undefined {
 
 function renderBaseline(model: CommissioningModel): string {
   if (!model.baselineAvailable) {
-    return '<p class="widget-empty">The machine.config.export/diff/import surface is not advertised by this server.</p>';
+    return '<p class="widget-empty">Inactive — no config export/import surface on this server (machine servers only).</p>';
   }
   const loaded = model.baseline
     ? `${model.baseline.length} baseline entries loaded`
@@ -306,7 +306,7 @@ function renderBaseline(model: CommissioningModel): string {
 
 function renderChecklist(model: CommissioningModel): string {
   if (!model.checklistAvailable) {
-    return '<p class="widget-empty">No checklist source attached — the optional machine.checklist.* surface is absent.</p>';
+    return '<p class="widget-empty">Inactive — no commissioning-checklist surface on this server.</p>';
   }
   const rows = (model.checklist ?? [])
     .map(

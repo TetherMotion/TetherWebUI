@@ -1,6 +1,7 @@
 /** composition layer: target card and fieldbus discovery entry points. */
 import { html, nothing, TemplateResult } from 'lit';
 import { IdeAlarmsEvents } from './alarms-events';
+import { rtSummary } from './configure-run';
 
 export abstract class IdeTargetDiscovery extends IdeAlarmsEvents {
   /* forward composition contracts — later layers implement these
@@ -53,10 +54,8 @@ export abstract class IdeTargetDiscovery extends IdeAlarmsEvents {
         <p class="plc-dim">${this.hub?.prefs.url ?? '—'} · ${hubState}</p>
         ${
           this.rt
-            ? html`<p class="plc-dim">
-                rt: up ${this.rt.uptimeS}s · ${this.rt.progCount} progs (${this.rt.runningCount}
-                running) · master ${this.rt.masterStatus} plc
-                ${this.rt.plcStatus}${this.rt.version ? ` · ${this.rt.version}` : ''}
+            ? html`<p class="plc-dim" title="runtime process status — master: the I/O image owner, plc: the program executor">
+                ${rtSummary(this.rt)}
               </p>`
             : nothing
         }
