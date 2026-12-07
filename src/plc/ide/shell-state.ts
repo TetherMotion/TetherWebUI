@@ -15,6 +15,7 @@ export abstract class IdeShellState extends IdeShellRender {
   protected abstract ctlOp(...args: any[]): any;
   protected abstract discoverySection(...args: any[]): any;
   protected abstract ensureImageTimer(...args: any[]): any;
+  protected abstract ensureLiveTimer(...args: any[]): any;
   protected abstract ensureMqttTimer(...args: any[]): any;
   protected abstract ensureTrendTimer(...args: any[]): any;
   protected abstract eventsPane(...args: any[]): any;
@@ -67,6 +68,7 @@ export abstract class IdeShellState extends IdeShellRender {
 
   protected updated(): void {
     if (this.pane === 'st') this.applyEditorDiags();
+    if (this.activity === 'debug') this.ensureLiveTimer();
     this.mountSectionTiles();
     if (this.inputDlg && !this._inputDlgFocused) {
       this._inputDlgFocused = true;
@@ -104,10 +106,42 @@ export abstract class IdeShellState extends IdeShellRender {
     }
     this.prevErrCount = errs;
     this.publishPlcState();
+    /* deep-link sync: report every effective navigation — direct pane
+       clicks, gotoActivity, willUpdate coercion — exactly once per
+       (activity, pane) pair, so the shell can mirror it into the URL
+       hash and F5 lands back here */
+    const navKey = `${this.activity}/${this.pane}`;
+    /* the gotoActivity intent is consumed by EVERY update — even one
+       without a nav echo — so a no-op navigation can never leak it
+       into a later unrelated echo */
+    const intended = this.navIntended;
+    this.navIntended = undefined;
+    if (navKey !== this.lastNavKey) {
+      this.lastNavKey = navKey;
+      const initiated = intended !== undefined && intended === this.activity;
+      this.dispatchEvent(
+        new CustomEvent<{ activity: Activity; pane: Pane; initiated: boolean }>(
+          'plc-navigate',
+          {
+            detail: { activity: this.activity, pane: this.pane, initiated },
+            bubbles: true,
+            composed: true,
+          },
+        ),
+      );
+    }
   }
+
+  /** set by gotoActivity to the intended activity — the next update's
+      plc-navigate echo is user/deep-link initiated only if the echo's
+      activity matches. Consumed by every update so it cannot leak into
+      unrelated echoes; shell-driven activity forcing (operate mode)
+      never sets it. */
+  protected navIntended?: Activity;
 
   protected prevErrCount = 0;
   protected lastPlcStateJson = '';
+  protected lastNavKey = '';
 
   /** Publish a `plc-state` summary for the shell status strip —
       emitted whenever the payload actually changes. */

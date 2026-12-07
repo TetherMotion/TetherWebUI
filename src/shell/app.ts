@@ -95,8 +95,73 @@ export class TetherShell extends TileElement {
 
   // ---- Lifecycle -----------------------------------------------------------------
 
+  // ---- URL hash routing ------------------------------------------------------
+  //
+  // Angular-style deep links: #/<activity>/<pane> — F5/hashchange restore the
+  // exact page. Shell owns the activity; the IDE reports pane changes through
+  // plc-navigate. Writes use location.hash so back/forward navigate naturally.
+
+  private pendingPane?: { activity: PlcActivity; pane: Pane };
+  /** last hash we wrote or applied — writeHash→hashchange echoes must not
+      re-trigger a navigation cycle */
+  private lastRoute = '';
+
+  private parseHash(): { activity: ShellActivity; pane?: Pane } | null {
+    const h = location.hash.replace(/^#\/?/, '');
+    if (!h) return null;
+    const [act, pane] = h.split('/');
+    if (!ACTIVITIES.some((a) => a.id === act)) return null;
+    return { activity: act as ShellActivity, pane: (pane || undefined) as Pane | undefined };
+  }
+
+  private writeHash(activity: ShellActivity, pane?: Pane): void {
+    const target =
+      `#/${activity}` + (activity !== 'operate' && pane ? `/${pane}` : '');
+    if (location.hash !== target) {
+      this.lastRoute = target;
+      location.hash = target;
+    }
+  }
+
+  /** apply the current URL hash to shell+IDE state (startup + hashchange). */
+  private applyHashRoute(): void {
+    if (location.hash === this.lastRoute) return;
+    this.lastRoute = location.hash;
+    const route = this.parseHash();
+    if (!route) return;
+    this.activity = route.activity;
+    if (route.pane && route.activity !== 'operate') {
+      this.pendingPane = { activity: route.activity, pane: route.pane };
+      void this.tryApplyPendingPane();
+    }
+    this.requestUpdate();
+  }
+
+  /** the IDE mounts lazily — retry until it exists, then navigate. The
+      element sits in the DOM as an un-upgraded HTMLElement before the
+      plc-ide chunk registers it, so existence alone is not enough —
+      navigate must actually be there. */
+  private async tryApplyPendingPane(): Promise<void> {
+    for (let i = 0; i < 40 && this.pendingPane; i++) {
+      const ide = this.ide();
+      if (ide && typeof ide.navigate === 'function') {
+        const { activity, pane } = this.pendingPane;
+        this.pendingPane = undefined;
+        ide.navigate(activity, pane);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+
+  private hashListener = (): void => this.applyHashRoute();
+
   connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener('hashchange', this.hashListener);
+    /* PLC IDE lazy-registration (below) resolves async — parse the deep
+       link now, apply it once the IDE element exists */
+    this.applyHashRoute();
     /* the PLC IDE powers Configure/Program/Debug — register it lazily
        so the engineering chunk loads in parallel with first paint */
     void import('../plc/plc-ide').then((m) => {
@@ -157,6 +222,7 @@ export class TetherShell extends TileElement {
 
   disconnectedCallback(): void {
     window.removeEventListener('keydown', this.keyHandler);
+    window.removeEventListener('hashchange', this.hashListener);
     this.unsubHub.forEach((u) => u());
     super.disconnectedCallback();
   }
@@ -718,7 +784,15 @@ export class TetherShell extends TileElement {
             class="rail-btn rail-act${this.activity === a.id ? ' active' : ''}"
             title=${a.label}
             @click=${() => {
+              /* manual rail navigation cancels any pending deep-link
+                 application — otherwise the delayed ide.navigate() echo
+                 clobbers the user's choice moments later */
+              this.pendingPane = undefined;
               this.activity = a.id;
+              /* plc activities: no write here — the IDE echo via
+                 plc-navigate carries the pane and produces exactly one
+                 history entry per navigation. Operate has no echo. */
+              if (a.id === 'operate') this.writeHash('operate');
               this.requestUpdate();
             }}
           >
@@ -1242,8 +1316,15 @@ export class TetherShell extends TileElement {
               .hub=${this.hub}
               .activity=${operate ? 'program' : this.activity}
               ?hidden=${operate}
-              @plc-navigate=${(e: CustomEvent<{ activity: PlcActivity }>) => {
-                this.activity = e.detail.activity;
+              @plc-navigate=${(e: CustomEvent<{ activity: PlcActivity; pane?: Pane; initiated?: boolean }>) => {
+                /* only user/deep-link-initiated navigation may move the
+                   shell — echoes of the shell's own activity forcing
+                   (operate hides the IDE at 'program') must not revert
+                   the user's activity choice */
+                if (e.detail.initiated) this.activity = e.detail.activity;
+                /* hash always reflects the SHELL's activity — in operate
+                   the IDE is parked at 'program' but #/operate must stay */
+                if (!this.pendingPane) this.writeHash(this.activity, e.detail.pane);
                 this.requestUpdate();
               }}
               @plc-state=${(e: CustomEvent<PlcStatePayload>) => {

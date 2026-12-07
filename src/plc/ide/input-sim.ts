@@ -200,6 +200,27 @@ export abstract class IdeInputSim extends IdeEventsCore {
     return codec.decode(bytes.slice(a.byte, a.byte + size));
   }
 
+  /** human explanation of an AT address for tooltips. */
+  protected atExplain(at: string): string {
+    const a = parseAt(at);
+    if (!a) return at;
+    const region =
+      a.region === 'I' ? 'input memory %I' : a.region === 'Q' ? 'output memory %Q' : 'marker memory %M';
+    const width =
+      a.width === 'X'
+        ? a.bit !== undefined
+          ? `bit ${a.bit} of byte ${a.byte}`
+          : `byte ${a.byte}`
+        : a.width === 'B'
+          ? `byte ${a.byte} (8 bits)`
+          : a.width === 'W'
+            ? `bytes ${a.byte}–${a.byte + 1} (16 bits)`
+            : a.width === 'D'
+              ? `bytes ${a.byte}–${a.byte + 3} (32 bits)`
+              : `bytes ${a.byte}–${a.byte + 7} (64 bits)`;
+    return `${at} — ${region}, ${width}`;
+  }
+
   /** one row per %I/%Q binding — grouped by device/POU, state as a
       scannable ON/OFF chip rather than raw TRUE/FALSE text. */
   protected ioBindingTable(
@@ -239,7 +260,9 @@ export abstract class IdeInputSim extends IdeEventsCore {
             ({ b, label }) => html`<div class="io-row">
               <span class="io-label">${label}</span>
               ${chip(b)}
-              <span class="io-meta">${b.at}${b.type ? ` · ${b.type}` : ''}</span>
+              <span class="io-meta" title=${this.atExplain(b.at)}
+                >${b.at}${b.type ? ` · ${b.type}` : ''}</span
+              >
             </div>`,
           )}
         </div>
@@ -280,12 +303,17 @@ export abstract class IdeInputSim extends IdeEventsCore {
       bytes?: Uint8Array,
       size?: number,
     ) => html`
-      <h4>
-        %${r} <span class="plc-dim">${r === 'I' ? 'inputs' : 'outputs'} · ${size ?? 0} B · ${dir}</span>
+      <h4
+        title=${r === 'I'
+          ? '%I — the input image. Before every program scan the PLC copies the current state of the inputs (sensors, buttons, fieldbus data) into this memory. Your program logic reads %I — it never talks to hardware directly.'
+          : '%Q — the output image. Your program writes its decisions into this memory. After every scan the PLC pushes it out to the devices (relays, drives, fieldbus slaves).'}
+      >
+        ${r === 'I' ? 'inputs' : 'outputs'}
+        <span class="plc-dim">(%${r}) · ${size ?? 0} B · ${dir}</span>
       </h4>
       ${this.ioBindingTable(r, bytes, binds)}
       <details class="io-raw">
-        <summary>raw image bytes</summary>
+        <summary>raw memory bytes</summary>
         ${dump(r, bytes)}
       </details>
     `;
@@ -293,11 +321,20 @@ export abstract class IdeInputSim extends IdeEventsCore {
       <div class="tile-scroll">
         <h3>
           I/O Image
-          <span class="plc-dim">live view — what the fieldbus/devices exchange with the program (700ms)</span>
+          <span class="plc-dim"
+            >live view — what devices and the program exchange (updates every 700&nbsp;ms)</span
+          >
         </h3>
+        <p class="plc-dim io-explainer">
+          The PLC never touches hardware mid-calculation. Inputs are copied into
+          <b>%I</b> memory before each scan, the program reads and writes memory, and outputs in
+          <b>%Q</b> memory go out to the devices after the scan. An address like
+          <b>%QX0.0</b> just names the spot: %Q output memory, byte 0, bit 0 —
+          here that's your EL2004's first channel.
+        </p>
         ${this.ctlOk === false ? this.ctlOfflineNote() : nothing} ${this.inputSimCard()}
-        ${region('I', 'fieldbus/sim → program', this.imgIn, this.imgInSize)}
-        ${region('Q', 'program → fieldbus/devices', this.imgOut, this.imgOutSize)}
+        ${region('I', 'devices → program', this.imgIn, this.imgInSize)}
+        ${region('Q', 'program → devices', this.imgOut, this.imgOutSize)}
       </div>
     `;
   }

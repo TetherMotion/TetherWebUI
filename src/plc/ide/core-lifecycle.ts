@@ -517,6 +517,10 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
       clearInterval(this.imageTimer);
       this.imageTimer = undefined;
     }
+    if (this.liveTimer !== undefined) {
+      clearInterval(this.liveTimer);
+      this.liveTimer = undefined;
+    }
     super.disconnectedCallback();
   }
 

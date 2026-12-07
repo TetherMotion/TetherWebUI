@@ -125,6 +125,59 @@ export abstract class IdeEventsCore extends IdeWatch {
     this.imageTimer = window.setInterval(() => void this.imageTick(), 700);
   }
 
+  /** Universal live-state tick: program state, rt heartbeat, forces and
+      debug state change underneath the user (a redeploy restarts the
+      program, a crash halts it, force expiry clears entries) — without
+      a poll the Debug panes silently show stale truth. Runs whenever
+      the debug activity is open; cheap observer-role ops only. */
+  protected ensureLiveTimer(): void {
+    if (this.liveTimer !== undefined) return;
+    void this.liveTick();
+    this.liveTimer = window.setInterval(() => void this.liveTick(), 1500);
+  }
+
+  protected async liveTick(): Promise<void> {
+    if (this.activity !== 'debug' || !this.ctlOk) {
+      if (this.liveTimer !== undefined) {
+        clearInterval(this.liveTimer);
+        this.liveTimer = undefined;
+      }
+      return;
+    }
+    try {
+      const [prog, rt, forces, dbg, watches] = await Promise.all([
+        this.ctl.progStatus().catch(() => undefined),
+        this.ctl.rtStatus().catch(() => undefined),
+        this.ctl.dbgForceList().catch(() => undefined),
+        this.ctl.dbgState().catch(() => undefined),
+        this.ctl.dbgWatchList().catch(() => undefined),
+      ]);
+      let changed = false;
+      /* bigint-safe compare — prog/rt carry ns timestamps */
+      const snap = (v: unknown): string =>
+        JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? Number(x) : x)) ?? '';
+      const set = <T>(cur: T, next: T | undefined): T => {
+        if (next !== undefined && snap(cur) !== snap(next)) {
+          changed = true;
+          return next;
+        }
+        return cur;
+      };
+      this.prog = set(this.prog, prog);
+      this.rt = set(this.rt, rt);
+      this.forces = set(this.forces, forces);
+      this.dbg = set(this.dbg, dbg);
+      this.watches = set(this.watches, watches);
+      if (changed) {
+        this.requestUpdate();
+        /* prog state feeds the shell status strip (run state, force count) */
+        this.publishPlcState();
+      }
+    } catch {
+      /* transient ctl error — next tick retries */
+    }
+  }
+
   /** poll raw %I/%Q bytes for the I/O Image section. Sizes come from
       IMAGE_STATS — the live image is sized by the deploy map (can be
       1 B), and IMAGE_READ range-errors on an over-large request. */

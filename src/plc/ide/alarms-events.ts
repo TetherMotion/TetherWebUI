@@ -192,16 +192,22 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
       a fallback when no shell hosts the IDE. Program targets map onto
       editor tabs — 'st'/'fbd'/'curves' open the selected document. */
   protected gotoActivity(activity: Activity, pane: Pane): void {
+    /* record the intended target BEFORE the property change —
+       updated() tags the plc-navigate echo initiated only when the
+       echo's activity actually matches this intent. A bare boolean
+       would leak into unrelated echoes when the navigation is a no-op
+       (no navKey change → no echo → flag never consumed), letting the
+       shell's own activity forcing (operate mode drives
+       .activity='program' on the hidden IDE) pass as user navigation
+       and revert the user's activity choice */
+    this.navIntended = activity;
     this.activity = activity;
     this.pane = pane;
     if (activity === 'program') this.programNav(pane);
-    this.dispatchEvent(
-      new CustomEvent<{ activity: Activity; pane: Pane }>('plc-navigate', {
-        detail: { activity, pane },
-        bubbles: true,
-        composed: true,
-      }),
-    );
+    /* no plc-navigate dispatch here — updated() in shell-state reports
+       every effective navigation exactly once per (activity, pane),
+       including coercion fallbacks; dispatching here would double-write
+       the hash and race the coerced values */
   }
 
   /** Program-activity deep links: section ids translate to the tab the

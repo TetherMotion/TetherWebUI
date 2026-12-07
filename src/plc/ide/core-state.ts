@@ -330,6 +330,8 @@ export abstract class IdeCoreState extends LitElement {
   protected trendLastSeq = 0n;
   protected trendTimer?: number;
   protected imageTimer?: number;
+  /** universal live-state poll (prog/rt/forces/dbg) while Debug is open. */
+  protected liveTimer?: number;
   /** live %I/%Q image bytes for the I/O Image section. */
   protected imgIn?: Uint8Array;
   protected imgOut?: Uint8Array;
