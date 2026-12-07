@@ -51,7 +51,7 @@ export abstract class IdeIomapCard extends IdeIomapEditor {
     return html`
       <h4>
         i/o map
-        <span class="plc-dim">which process-image bytes go to which transport channel</span>
+        <span class="plc-dim">wires PLC variables to the outside world</span>
         <span class="plc-dim">${chans.length ? ` · ${chans.length} channels` : ''}</span>
         ${overlaps.length ? html`<span class="plc-warn"> ⚠ ${overlaps.length} overlap${overlaps.length > 1 ? 's' : ''}</span>` : nothing}
         ${chans.some((_, i) => pdoMiss(i)) ? html`<span class="plc-warn"> ⚠ pdo not on bus</span>` : nothing}

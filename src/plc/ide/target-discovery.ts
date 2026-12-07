@@ -152,9 +152,9 @@ export abstract class IdeTargetDiscovery extends IdeAlarmsEvents {
           !this.busData?.bus &&
           !(this.busData?.buses ?? []).length
             ? html`<p class="plc-dim">
-                no artifacts yet — run a scan, or start a bus pump (<code
-                  >tplc-ec-pump --simdir ${this.busData?.simdir ?? '…'}</code
-                >).
+                nothing discovered yet — press <strong>scan bus</strong> above to probe the
+                fieldbus, or add a bus and the pump starts itself. Once slaves answer,
+                their terminals appear here for wiring into your program.
               </p>`
             : nothing
         }

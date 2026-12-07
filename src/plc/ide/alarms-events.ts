@@ -587,11 +587,11 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
               <table class="plc-table">
                 <thead>
                   <tr>
-                    <th>hdl</th>
+                    <th title="runtime-internal handle of this broker connection">id</th>
                     <th>broker</th>
                     <th>transport</th>
                     <th>state</th>
-                    <th>journaled</th>
+                    <th title="messages received since connect — proof traffic is flowing">msgs received</th>
                   </tr>
                 </thead>
                 <tbody>

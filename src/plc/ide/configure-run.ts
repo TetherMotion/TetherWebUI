@@ -65,19 +65,51 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
   protected servicesSection(): TemplateResult {
     return html`
       <div class="tile-scroll">
-        <h3>Services <span class="plc-dim">runtime service connections</span></h3>
+        <h3>Services <span class="plc-dim">external systems the runtime talks to</span></h3>
+        <p class="plc-dim">
+          Live status of the connections your program uses — MQTT brokers for Home Assistant
+          integration and similar. A service that is not <em>connected</em> here explains why
+          nothing arrives on the other side.
+        </p>
         ${this.ctlOk === false ? this.ctlOfflineNote() : nothing} ${this.mqttBrokersCard()}
       </div>
     `;
   }
 
   /** Sections that host re-homed rail tiles (commissioning,
-      diagnostics, explore) — the tile elements mount in updated(). */
+      diagnostics, explore) — the tile elements mount in updated().
+      These tools all operate on a MACHINE server connection (Tether
+      IO), not the PLC backend: with no machine connected every tile
+      would be dead weight, so render one honest explainer instead. */
   protected tilesSection(name: string): TemplateResult {
+    const copy: Record<string, { what: string; hint: string }> = {
+      Commissioning: {
+        what: 'Drive commissioning tools — object inspection, configuration capture and rollout checklists for machine axes.',
+        hint: 'they operate on a machine server (Tether IO connection), not the PLC. Connect a machine under Configure → Target → machine connection.',
+      },
+      Diagnostics: {
+        what: 'Machine diagnostics — EtherCAT master health, axis states, slave recovery, PDO layout.',
+        hint: 'they operate on a machine server (Tether IO connection), not the PLC. Connect a machine under Configure → Target → machine connection. For PLC-side debugging use Run, Watch and I/O Image.',
+      },
+      Explore: {
+        what: 'Browse every signal, parameter and function a connected machine publishes — the starting point for picking what to plot or watch.',
+        hint: 'it lists machine-server signals. Connect a machine under Configure → Target → machine connection; PLC variables are in the Watch section instead.',
+      },
+    };
+    const c = copy[name];
+    const machineConnected = this.hub?.connected === true;
     return html`
       <div class="tile-scroll">
         <h3>${name}</h3>
-        <div class="plc-tiles"></div>
+        ${c ? html`<p class="plc-dim">${c.what}</p>` : nothing}
+        ${machineConnected
+          ? html`<div class="plc-tiles"></div>`
+          : html`<div class="plc-empty">
+              <p>
+                Nothing to show yet — ${c?.hint ??
+                'these tools need a machine server connection.'}
+              </p>
+            </div>`}
       </div>
     `;
   }
