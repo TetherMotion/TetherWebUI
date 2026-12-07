@@ -182,10 +182,51 @@ export abstract class IdeInputSim extends IdeEventsCore {
     `;
   }
 
+  /** decode one %I/%Q binding's live value out of the image bytes. */
+  protected ioBindingValue(b: ProjectBinding, bytes?: Uint8Array): string {
+    const a = parseAt(b.at);
+    if (!a || !bytes?.length) return '—';
+    const size = a.width === 'X' || a.width === 'B' ? 1 : a.width === 'W' ? 2 : a.width === 'D' ? 4 : 8;
+    if (a.byte + size > bytes.length) return 'oob';
+    if (a.width === 'X') {
+      const bit = a.bit ?? 0;
+      if (bit > 7) return 'oob';
+      const v = (bytes[a.byte]! >> bit) & 1;
+      return (b.type ?? 'BOOL').toUpperCase() === 'BOOL' ? (v ? 'TRUE' : 'FALSE') : String(v);
+    }
+    const ty = (b.type ?? '').toUpperCase();
+    const codec =
+      IEC_SCALARS.find((c) => c.label === ty && c.size === size) ?? defaultCodec(size);
+    return codec.decode(bytes.slice(a.byte, a.byte + size));
+  }
+
+  /** one row per %I/%Q binding — what each named point currently holds. */
+  protected ioBindingTable(
+    region: 'I' | 'Q',
+    bytes: Uint8Array | undefined,
+    binds: ProjectBinding[],
+  ): TemplateResult {
+    const rows = binds
+      .filter((b) => parseAt(b.at)?.region === region)
+      .map((b) => {
+        const a = parseAt(b.at)!;
+        const addr = `%${region}${a.byte.toString().padStart(4, '0')}${a.bit !== undefined ? `.${a.bit}` : ''}`;
+        const val = this.ioBindingValue(b, bytes);
+        return html`<tr>
+          <td class="plc-hex">${addr}</td>
+          <td>${b.name}</td>
+          <td class="plc-dim">${b.type ?? a.width}</td>
+          <td class="plc-hex ${val === '—' || val === 'oob' ? 'plc-dim' : ''}">${val}</td>
+        </tr>`;
+      });
+    return html`<table class="plc-table plc-imgtable">
+      <tbody>
+        ${rows.length ? rows : html`<tr><td class="plc-dim" colspan="4">no %${region} bindings</td></tr>`}
+      </tbody>
+    </table>`;
+  }
+
   protected ioImageSection(): TemplateResult {
-    const binds = projectIoBindingsEx(this.project).filter(
-      (b) => b.at.startsWith('%I') || b.at.startsWith('%Q'),
-    );
     const dump = (region: 'I' | 'Q', bytes?: Uint8Array) => {
       if (!bytes?.length)
         return html`<p class="plc-dim">
@@ -194,20 +235,12 @@ export abstract class IdeInputSim extends IdeEventsCore {
       const rows: TemplateResult[] = [];
       for (let off = 0; off < bytes.length; off += 16) {
         const chunk = bytes.subarray(off, Math.min(off + 16, bytes.length));
-        const names = binds
-          .filter((b) => {
-            const a = parseAt(b.at);
-            return a && a.region === region && a.byte >= off && a.byte < off + 16;
-          })
-          .map((b) => `${b.name}@${b.at}`)
-          .join(' ');
         rows.push(
           html`<tr>
             <td class="plc-dim">%${region}${off.toString().padStart(4, '0')}</td>
             <td class="plc-hex">
               ${[...chunk].map((b) => b.toString(16).padStart(2, '0')).join(' ')}
             </td>
-            <td class="plc-dim">${names}</td>
           </tr>`,
         );
       }
@@ -217,6 +250,9 @@ export abstract class IdeInputSim extends IdeEventsCore {
         </tbody>
       </table>`;
     };
+    const binds = projectIoBindingsEx(this.project).filter(
+      (b) => b.at.startsWith('%I') || b.at.startsWith('%Q'),
+    );
     return html`
       <div class="tile-scroll">
         <h3>
@@ -225,9 +261,9 @@ export abstract class IdeInputSim extends IdeEventsCore {
         </h3>
         ${this.ctlOk === false ? this.ctlOfflineNote() : nothing} ${this.inputSimCard()}
         <h4>%I <span class="plc-dim">inputs · ${this.imgInSize ?? this.mapRows?.inSize ?? 64} B</span></h4>
-        ${dump('I', this.imgIn)}
+        ${this.ioBindingTable('I', this.imgIn, binds)} ${dump('I', this.imgIn)}
         <h4>%Q <span class="plc-dim">outputs · ${this.imgOutSize ?? this.mapRows?.outSize ?? 64} B</span></h4>
-        ${dump('Q', this.imgOut)}
+        ${this.ioBindingTable('Q', this.imgOut, binds)} ${dump('Q', this.imgOut)}
       </div>
     `;
   }
