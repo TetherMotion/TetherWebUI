@@ -20,9 +20,15 @@ function cstr(b: Uint8Array): string {
   return new TextDecoder().decode(n < 0 ? b : b.subarray(0, n));
 }
 
+const MGMT_TRANSITION = /current=(\d+) requested=([\w.-]+)/;
+const PROG_STATE_NAME = ['stopped', 'running', 'fault', 'empty'];
+
 /** Human-readable text for any ctl/ws failure. Transport-level
     "ctl backend down" (no runtime connected) is meaningless as a raw
-    code — every UI surface gets the actionable version instead. */
+    code — every UI surface gets the actionable version instead.
+    MGMT_STATE rejections ("current=1 requested=start") get the same
+    treatment: the runtime deliberately errors on illegal transitions
+    (doc 16 §2), but "ctl -501" tells the user nothing. */
 export function ctlErrText(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
   if (/ctl backend down/.test(msg)) {
@@ -30,6 +36,18 @@ export function ctlErrText(e: unknown): string {
       'no runtime connected — there is no PLC runtime to talk to. ' +
       'Start tether-plc / tplc run (or connect a target), then retry.'
     );
+  }
+  const t = MGMT_TRANSITION.exec(msg);
+  if (t) {
+    const cur = PROG_STATE_NAME[Number(t[1])] ?? t[1];
+    const req = t[2];
+    if (req === 'start' && cur === 'running')
+      return 'program is already running — stop it first, or redeploy to restart it';
+    if (req === 'stop' && cur !== 'running')
+      return `program is not running (state: ${cur})`;
+    if (req === 'prepare' && cur === 'running')
+      return 'a program is already running — stop it before preparing another';
+    return `illegal program transition — current=${cur} requested=${req}`;
   }
   return msg;
 }

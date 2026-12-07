@@ -333,6 +333,9 @@ export abstract class IdeCoreState extends LitElement {
   /** live %I/%Q image bytes for the I/O Image section. */
   protected imgIn?: Uint8Array;
   protected imgOut?: Uint8Array;
+  /** live image region sizes from IMAGE_STATS (deploy-map sized). */
+  protected imgInSize?: number;
+  protected imgOutSize?: number;
   /** Discovery: GET /bus artifacts — root fields are the default bus
       (.topology/.fleet/.bus in simdir); `buses` holds one entry per
       named bus (<simdir>/<name>/ artifacts + pump status). */

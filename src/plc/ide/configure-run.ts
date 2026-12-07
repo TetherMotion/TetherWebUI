@@ -91,6 +91,15 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
     const ctl = this.ctl;
     const p = this.prog;
     const state = p ? (['stopped', 'running', 'fault'][p.state] ?? `s${p.state}`) : 'no program';
+    /* the runtime rejects illegal transitions (MGMT_STATE) — don't
+       offer buttons that can only fail when the state is known */
+    const running = p?.state === 1;
+    const startTitle = running
+      ? 'program is already running — stop it first, or redeploy to restart it'
+      : 'start the deployed program on the target';
+    const stopTitle = p !== undefined && !running
+      ? `program is ${state} — there is nothing to stop`
+      : 'stop the running program on the target';
     const retainKb =
       p?.retainDirtyBytes !== undefined
         ? `${(Number(p.retainDirtyBytes) / 1024).toFixed(1)}kB`
@@ -122,14 +131,16 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
         </button>
         <button
           class="chip-btn"
-          title="start the deployed program on the target"
+          title=${startTitle}
+          ?disabled=${running}
           @click=${() => this.ctlOp('start', () => ctl.progStart())}
         >
           ${icon('play')} start
         </button>
         <button
           class="chip-btn"
-          title="stop the running program on the target"
+          title=${stopTitle}
+          ?disabled=${p !== undefined && !running}
           @click=${() => this.ctlOp('stop', () => ctl.progStop())}
         >
           ${icon('square')} stop

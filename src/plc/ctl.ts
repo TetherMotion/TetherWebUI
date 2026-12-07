@@ -599,6 +599,19 @@ export class PlcCtl {
     return this.call(CTL.DBG_READ, p).then((r) => r.payload);
   }
 
+  /** process-image dimensions from the live header — the deploy map's
+      `image in/out` can be smaller than a guessed size, and IMAGE_READ
+      range-checks against the real region. */
+  imageStats(): Promise<{ inSize: number; outSize: number }> {
+    return this.call(CTL.IMAGE_STATS).then((r) => {
+      const d = new DataView(r.payload.buffer, r.payload.byteOffset);
+      return {
+        inSize: Number(d.getBigUint64(56, true)),
+        outSize: Number(d.getBigUint64(64, true)),
+      };
+    });
+  }
+
   /** raw process-image bytes. region 0 = %I, 1 = %Q; `off`/`len` are
       image byte offsets. */
   imageRead(region: 0 | 1, off: number, len: number): Promise<Uint8Array> {
@@ -1162,14 +1175,27 @@ export class PlcCtl {
     let maxc = d1.getUint32(8, true);
     if (maxc === 0 || maxc > 48 * 1024) maxc = 48 * 1024;
     try {
+      /* the runtime meters mutating ctl ops (20/s sustained, burst 40)
+         and DEPLOY_CHUNK spends a token — a package over ~1.9 MB would
+         413 mid-upload. Pace chunks under the sustained rate and back
+         off+retry if a throttle still lands. */
       for (let off = 0; off < pkg.length; off += maxc) {
         const n = Math.min(maxc, pkg.length - off);
         const frame_ = new Uint8Array(16 + n);
         frame_.set(u64(upid), 0);
         frame_.set(u64(off), 8);
         frame_.set(pkg.subarray(off, off + n), 16);
-        await this.call(CTL.DEPLOY_CHUNK, frame_);
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await this.call(CTL.DEPLOY_CHUNK, frame_);
+            break;
+          } catch (e) {
+            if (!(e instanceof CtlError && e.code === -413 && attempt < 4)) throw e;
+            await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+          }
+        }
         onProgress?.((off + n) / pkg.length);
+        await new Promise((r) => setTimeout(r, 55));
       }
       const r3 = await this.call(CTL.DEPLOY_COMMIT, u64(upid));
       return [...r3.payload.subarray(1, 17)].map((b) => b.toString(16).padStart(2, '0')).join('');

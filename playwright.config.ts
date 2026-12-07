@@ -57,10 +57,15 @@ const libdirs = (
    manifest.ui (e.g. the repo's own .tplc/) hydrates into every test. */
 const e2eServeCwd = process.env.TPLC_E2E_CWD ?? '/tmp/tplc-e2e-serve-cwd';
 mkdirSync(e2eServeCwd, { recursive: true });
+/* auto-rt serve gets its own bare cwd + private ctl sock: --auto-rt
+   forces supervision on even though --ctl names the socket explicitly. */
+const e2eAutoCwd = '/tmp/tplc-e2e-auto-cwd';
+mkdirSync(e2eAutoCwd, { recursive: true });
 
 const plcE2E = existsSync(webDashboard) && existsSync(tplc) && existsSync(tplcc);
 /* live-runtime stack: real tether-plc + tplc serve on :8090 (plc-live.spec) */
 const liveE2E = plcE2E && existsSync(tetherPlc) && existsSync(tplcImage) && existsSync(tplcIo);
+const autoRtE2E = plcE2E && existsSync(tetherPlc) && existsSync(tplcImage);
 
 export default defineConfig({
   testDir: './e2e',
@@ -87,6 +92,19 @@ export default defineConfig({
                ctl socket is a dead path — meta-ops still work. */
             command: `cd ${e2eServeCwd} && ${tplc} serve --port ${ctlPort} --ctl ${tplcRoot}/build/.e2e-no-runtime.ctl --tplcc ${tplcc} --tplccd "" --no-webui ${libdirs.join(' ')}`,
             url: `http://127.0.0.1:${ctlPort}/health`,
+            timeout: 20_000,
+            reuseExistingServer: !process.env.CI,
+          },
+        ]
+      : []),
+    ...(autoRtE2E
+      ? [
+          {
+            /* auto-rt backend on :18090 — private ctl sock, runtime
+               supervision forced on.  Build & deploy must spawn
+               tether-plc itself (no runtime was ever started). */
+            command: `cd ${e2eAutoCwd} && ${tplc} serve --port 18090 --ctl ${tplcRoot}/build/.e2e-auto.ctl --auto-rt --tplcc ${tplcc} --tplccd "" --no-webui ${libdirs.join(' ')}`,
+            url: 'http://127.0.0.1:18090/health',
             timeout: 20_000,
             reuseExistingServer: !process.env.CI,
           },

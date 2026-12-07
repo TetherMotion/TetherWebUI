@@ -224,9 +224,9 @@ export abstract class IdeInputSim extends IdeEventsCore {
           <span class="plc-dim">live %I/%Q process-image bytes (IMAGE_READ, 700ms)</span>
         </h3>
         ${this.ctlOk === false ? this.ctlOfflineNote() : nothing} ${this.inputSimCard()}
-        <h4>%I <span class="plc-dim">inputs · ${this.mapRows?.inSize ?? 64} B</span></h4>
+        <h4>%I <span class="plc-dim">inputs · ${this.imgInSize ?? this.mapRows?.inSize ?? 64} B</span></h4>
         ${dump('I', this.imgIn)}
-        <h4>%Q <span class="plc-dim">outputs · ${this.mapRows?.outSize ?? 64} B</span></h4>
+        <h4>%Q <span class="plc-dim">outputs · ${this.imgOutSize ?? this.mapRows?.outSize ?? 64} B</span></h4>
         ${dump('Q', this.imgOut)}
       </div>
     `;

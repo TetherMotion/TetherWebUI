@@ -125,14 +125,19 @@ export abstract class IdeEventsCore extends IdeWatch {
     this.imageTimer = window.setInterval(() => void this.imageTick(), 700);
   }
 
-  /** poll raw %I/%Q bytes for the I/O Image section. */
+  /** poll raw %I/%Q bytes for the I/O Image section. Sizes come from
+      IMAGE_STATS — the live image is sized by the deploy map (can be
+      1 B), and IMAGE_READ range-errors on an over-large request. */
   protected async imageTick(): Promise<void> {
-    const inSz = this.mapRows?.inSize ?? 64;
-    const outSz = this.mapRows?.outSize ?? 64;
     try {
+      const st = await this.ctl.imageStats();
+      const inSz = Math.min(st.inSize, 4096);
+      const outSz = Math.min(st.outSize, 4096);
+      this.imgInSize = inSz;
+      this.imgOutSize = outSz;
       [this.imgIn, this.imgOut] = await Promise.all([
-        this.ctl.imageRead(0, 0, inSz),
-        this.ctl.imageRead(1, 0, outSz),
+        inSz ? this.ctl.imageRead(0, 0, inSz) : Promise.resolve(new Uint8Array(0)),
+        outSz ? this.ctl.imageRead(1, 0, outSz) : Promise.resolve(new Uint8Array(0)),
       ]);
       this.requestUpdate();
     } catch {

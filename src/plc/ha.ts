@@ -766,6 +766,7 @@ export function haSyncGroup(bindings: HaBinding[], broker: HaBroker): HaGroup {
       lines.push(`    ${p}.MaxV := ${fmtNum(b.max)};`);
     }
     if (b.step) lines.push(`    ${p}.StepV := ${fmtNum(b.step)};`);
+    if (b.autoWr) lines.push(`    ${p}.AutoWr := TRUE;`);
     lines.push(`    ${p}.Link := ${linkCode(broker.link)};`);
   });
   lines.push('    init := TRUE;');

@@ -302,6 +302,16 @@ describe('transport selection + readout metadata', () => {
     expect(g.code).toContain('sync1();');
   });
 
+  it('haSyncGroup latches HA commands for bidirectional kinds (AutoWr)', () => {
+    const sw = signalBinding('Pump', 'BOOL', 2);
+    const g = haSyncGroup([sw], { ...HA_BROKER_DEFAULT, link: 'auto' });
+    expect(g.code).toContain('sync1.AutoWr := TRUE;');
+    const sns = signalBinding('PV', 'LREAL', 0);
+    expect(haSyncGroup([sns], { ...HA_BROKER_DEFAULT, link: 'auto' }).code).not.toContain(
+      'AutoWr',
+    );
+  });
+
   it('haTransportGroup dispatches on the broker link', () => {
     const b = signalBinding('Main.PV', 'LREAL', 0);
     const mqtt = haTransportGroup([b], { ...HA_BROKER_DEFAULT, link: 'mqtt' });

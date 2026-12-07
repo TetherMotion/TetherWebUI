@@ -429,4 +429,25 @@ describe('ctlErrText', () => {
     expect(ctlErrText('plain string')).toBe('plain string');
     expect(ctlErrText(new CtlError(3, 0, 'program not running'))).toBe('ctl 3: program not running');
   });
+
+  it('translates MGMT_STATE transition rejections into actionable text', () => {
+    /* runtime doc 16 §2: illegal transitions error with current+requested —
+       the UI must not show the raw "ctl -501" code for these */
+    const startRunning = new CtlError(-501, 0, 'current=1 requested=start');
+    expect(ctlErrText(startRunning)).toBe(
+      'program is already running — stop it first, or redeploy to restart it',
+    );
+    expect(ctlErrText(startRunning)).not.toContain('ctl');
+
+    expect(ctlErrText(new CtlError(-501, 0, 'current=0 requested=stop'))).toBe(
+      'program is not running (state: stopped)',
+    );
+    expect(ctlErrText(new CtlError(-501, 0, 'current=1 requested=prepare'))).toBe(
+      'a program is already running — stop it before preparing another',
+    );
+    /* unlisted transitions still get a readable message, not the raw code */
+    expect(ctlErrText(new CtlError(-501, 0, 'current=2 requested=swap'))).toBe(
+      'illegal program transition — current=fault requested=swap',
+    );
+  });
 });
