@@ -200,30 +200,51 @@ export abstract class IdeInputSim extends IdeEventsCore {
     return codec.decode(bytes.slice(a.byte, a.byte + size));
   }
 
-  /** one row per %I/%Q binding — what each named point currently holds. */
+  /** one row per %I/%Q binding — grouped by device/POU, state as a
+      scannable ON/OFF chip rather than raw TRUE/FALSE text. */
   protected ioBindingTable(
     region: 'I' | 'Q',
     bytes: Uint8Array | undefined,
     binds: ProjectBinding[],
   ): TemplateResult {
-    const rows = binds
-      .filter((b) => parseAt(b.at)?.region === region)
-      .map((b) => {
-        const a = parseAt(b.at)!;
-        const addr = `%${region}${a.byte.toString().padStart(4, '0')}${a.bit !== undefined ? `.${a.bit}` : ''}`;
-        const val = this.ioBindingValue(b, bytes);
-        return html`<tr>
-          <td class="plc-hex">${addr}</td>
-          <td>${b.name}</td>
-          <td class="plc-dim">${b.type ?? a.width}</td>
-          <td class="plc-hex ${val === '—' || val === 'oob' ? 'plc-dim' : ''}">${val}</td>
-        </tr>`;
-      });
-    return html`<table class="plc-table plc-imgtable">
-      <tbody>
-        ${rows.length ? rows : html`<tr><td class="plc-dim" colspan="4">no %${region} bindings</td></tr>`}
-      </tbody>
-    </table>`;
+    interface Item {
+      b: ProjectBinding;
+      label: string;
+    }
+    const rows = binds.filter((b) => parseAt(b.at)?.region === region);
+    if (!rows.length)
+      return html`<p class="plc-dim">
+        no %${region} bindings — declare variables with AT %${region}… to see them here
+      </p>`;
+    const groups = new Map<string, Item[]>();
+    for (const b of rows) {
+      const parts = b.name.replace(/^⚙\s*/, '').split('.');
+      const g = parts.length > 1 ? parts.slice(0, -1).join('.') : 'project globals';
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g)!.push({ b, label: parts[parts.length - 1]! });
+    }
+    const chip = (b: ProjectBinding): TemplateResult => {
+      const val = this.ioBindingValue(b, bytes);
+      if (val === '—' || val === 'oob')
+        return html`<span class="io-chip off">—</span>`;
+      if (val === 'TRUE') return html`<span class="io-chip on">ON</span>`;
+      if (val === 'FALSE') return html`<span class="io-chip off">off</span>`;
+      return html`<span class="io-chip num">${val}</span>`;
+    };
+    return html`${[...groups].map(
+      ([g, items]) => html`
+        <div class="io-group">
+          <div class="io-group-name">${g}</div>
+          ${items.map(
+            ({ b, label }) => html`<div class="io-row">
+              <span class="io-label">${label}</span>
+              ${chip(b)}
+              <span class="io-meta">${b.at}${b.type ? ` · ${b.type}` : ''}</span>
+            </div>`,
+          )}
+        </div>
+      `,
+    )}`;
   }
 
   protected ioImageSection(): TemplateResult {
@@ -253,17 +274,30 @@ export abstract class IdeInputSim extends IdeEventsCore {
     const binds = projectIoBindingsEx(this.project).filter(
       (b) => b.at.startsWith('%I') || b.at.startsWith('%Q'),
     );
+    const region = (
+      r: 'I' | 'Q',
+      dir: string,
+      bytes?: Uint8Array,
+      size?: number,
+    ) => html`
+      <h4>
+        %${r} <span class="plc-dim">${r === 'I' ? 'inputs' : 'outputs'} · ${size ?? 0} B · ${dir}</span>
+      </h4>
+      ${this.ioBindingTable(r, bytes, binds)}
+      <details class="io-raw">
+        <summary>raw image bytes</summary>
+        ${dump(r, bytes)}
+      </details>
+    `;
     return html`
       <div class="tile-scroll">
         <h3>
           I/O Image
-          <span class="plc-dim">live %I/%Q process-image bytes (IMAGE_READ, 700ms)</span>
+          <span class="plc-dim">live view — what the fieldbus/devices exchange with the program (700ms)</span>
         </h3>
         ${this.ctlOk === false ? this.ctlOfflineNote() : nothing} ${this.inputSimCard()}
-        <h4>%I <span class="plc-dim">inputs · ${this.imgInSize ?? this.mapRows?.inSize ?? 64} B</span></h4>
-        ${this.ioBindingTable('I', this.imgIn, binds)} ${dump('I', this.imgIn)}
-        <h4>%Q <span class="plc-dim">outputs · ${this.imgOutSize ?? this.mapRows?.outSize ?? 64} B</span></h4>
-        ${this.ioBindingTable('Q', this.imgOut, binds)} ${dump('Q', this.imgOut)}
+        ${region('I', 'fieldbus/sim → program', this.imgIn, this.imgInSize)}
+        ${region('Q', 'program → fieldbus/devices', this.imgOut, this.imgOutSize)}
       </div>
     `;
   }
