@@ -61,6 +61,18 @@ export interface BusArtifact {
   /** tail of the bus's pump.log when the pump died — why it failed,
       inlined so the file never has to be opened. */
   logtail?: string;
+  /** wire-health assessment from the pump's .state heartbeat:
+      live = frames flow, stale/dead = outputs are NOT reaching
+      hardware no matter what the image shows. */
+  wire?: 'live' | 'stale' | 'dead' | 'absent';
+  /** parsed .state artifact: cycles/errors/hz/link + age_ms. */
+  state?: {
+    cycles?: number;
+    errors?: number;
+    hz?: number;
+    link?: boolean;
+    age_ms?: number;
+  };
 }
 
 /** Editable link/scan state for one bus ('' = default root bus,

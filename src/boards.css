@@ -3693,6 +3693,15 @@ tile-frame {
   color: var(--ok, #2ea043);
   border-color: var(--ok, #2ea043);
 }
+.plc-busstat-wire {
+  color: var(--mint);
+  margin-left: 6px;
+}
+.plc-busstat-wirebad {
+  color: var(--amber, #e5a32e);
+  margin-left: 6px;
+  font-weight: 600;
+}
 .plc-busstat-exit {
   color: var(--warn, #d29922);
   border-color: var(--warn, #d29922);

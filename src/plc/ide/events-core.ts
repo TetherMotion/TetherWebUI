@@ -181,7 +181,20 @@ export abstract class IdeEventsCore extends IdeWatch {
   /** poll raw %I/%Q bytes for the I/O Image section. Sizes come from
       IMAGE_STATS — the live image is sized by the deploy map (can be
       1 B), and IMAGE_READ range-errors on an over-large request. */
+  /* implemented in bus-management.ts — the chain is linear so it
+     lands on the final class, but TS needs the forward declaration */
+  protected abstract refreshBus(): Promise<void>;
+
+  private lastBusPoll = 0;
+
   protected async imageTick(): Promise<void> {
+    /* bus wire-state piggybacks here at a slower cadence — the I/O
+       Image warning and the Discovery chips both read busData, and
+       the pump heartbeat is the only proof frames reach hardware */
+    if (Date.now() - this.lastBusPoll > 5000) {
+      this.lastBusPoll = Date.now();
+      void this.refreshBus();
+    }
     try {
       const st = await this.ctl.imageStats();
       const inSz = Math.min(st.inSize, 4096);

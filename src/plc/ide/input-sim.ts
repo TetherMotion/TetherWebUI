@@ -270,6 +270,26 @@ export abstract class IdeInputSim extends IdeEventsCore {
     )}`;
   }
 
+  /** Wire-health warning — the failure this pane used to hide: the
+      image can show outputs ON while a dead pump means nothing reaches
+      hardware. Polled with the bus list; only shown when a configured
+      bus's heartbeat is stale/dead. */
+  protected wireWarning(): TemplateResult | typeof nothing {
+    const bad = (this.busData?.buses ?? []).filter(
+      (b) => b.wire === 'dead' || b.wire === 'stale',
+    );
+    if (!bad.length) return nothing;
+    return html`<div class="plc-warnbar io-wirewarn">
+      ⚠ <b>outputs are not reaching hardware.</b>
+      ${bad.map(
+        (b) => html`bus <b>${b.name}</b>: pump heartbeat ${b.wire}
+          ${b.exit !== undefined ? html`(pump exited ${b.exit}) ` : nothing}${' '}—
+          the values below are what the program <i>wants</i>, not what devices see.`,
+      )}
+      Check Configure → Discovery for pump state.
+    </div>`;
+  }
+
   protected ioImageSection(): TemplateResult {
     const dump = (region: 'I' | 'Q', bytes?: Uint8Array) => {
       if (!bytes?.length)
@@ -333,6 +353,7 @@ export abstract class IdeInputSim extends IdeEventsCore {
           here that's your EL2004's first channel.
         </p>
         ${this.ctlOk === false ? this.ctlOfflineNote() : nothing} ${this.inputSimCard()}
+        ${this.wireWarning()}
         ${region('I', 'devices → program', this.imgIn, this.imgInSize)}
         ${region('Q', 'program → devices', this.imgOut, this.imgOutSize)}
       </div>

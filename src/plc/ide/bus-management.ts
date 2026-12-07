@@ -184,19 +184,52 @@ export abstract class IdeBusManagement extends IdeTargetDiscovery {
     </div>`;
   }
 
-  /** Running/stopped/exited chip for a managed bus. */
+  /** Running/stopped/exited chip for a managed bus — plus the wire
+      health from the pump's heartbeat. "running" alone means nothing:
+      the process can be alive while outputs rot in files. What the
+      user needs is "is the wire exchanging", so a live pump with a
+      dead wire reads as the warning it is. */
   protected busStatusChip(b: BusArtifact): TemplateResult {
+    const wire = this.wireChip(b);
     if (b.running)
       return html`<span class="plc-busstat plc-busstat-run" title="pump pid ${b.pid ?? '?'}">
-        ● running${b.pid ? html` <span class="plc-dim">pid ${b.pid}</span>` : nothing}
+        ● running${b.pid ? html` <span class="plc-dim">pid ${b.pid}</span>` : nothing}${wire}
       </span>`;
     if (b.exit !== undefined)
       return html`<span
         class="plc-busstat plc-busstat-exit"
         title=${b.logtail ? `pump exited:\n${b.logtail}` : `pump exited — see <simdir>/${b.name}/pump.log`}
-        >exited ${b.exit}</span
+        >exited ${b.exit}${wire}</span
       >`;
-    return html`<span class="plc-busstat">stopped</span>`;
+    return html`<span class="plc-busstat">stopped${wire}</span>`;
+  }
+
+  /** Wire-health chip driven by the pump's .state heartbeat — the
+      only signal that actually proves frames reach hardware. Absent
+      on stopped sim buses is normal; absent/stale on a running raw
+      bus is the failure mode that used to be invisible. */
+  protected wireChip(b: BusArtifact): TemplateResult | typeof nothing {
+    if (!b.wire || b.wire === 'absent') return nothing;
+    if (b.wire === 'live') {
+      const st = b.state;
+      const detail = st
+        ? `${st.cycles ?? 0} cycles · ${st.errors ?? 0} errors · ${st.hz ?? '?'} Hz`
+        : 'heartbeat live';
+      return html`<span
+        class="plc-busstat plc-busstat-wire"
+        title="pump heartbeat is fresh — cyclic frames are flowing on the wire. ${detail}"
+        >⚡ ${st?.errors ? html`<b>${st.errors} err</b>` : 'live'}</span
+      >`;
+    }
+    const why =
+      b.wire === 'stale'
+        ? 'heartbeat is seconds old — exchange may have stopped'
+        : 'heartbeat is dead — outputs are NOT reaching hardware, no matter what the I/O image shows';
+    return html`<span
+      class="plc-busstat plc-busstat-wirebad"
+      title=${why}
+      >⚠ wire ${b.wire}</span
+    >`;
   }
 
   /** One named-bus card: link summary + pump status, editable link
