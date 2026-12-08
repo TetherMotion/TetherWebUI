@@ -1,7 +1,6 @@
 /**
  * Boards entry point — the Lit tile-host UI.
- * main.ts (the legacy monolith) remains for reference; the served app is
- * tether-shell driven by a shared DataHub.
+ * The app is tether-shell driven by a shared DataHub.
  */
 import './style.css';
 import './boards.css';

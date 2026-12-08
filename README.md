@@ -8,6 +8,10 @@ WebSocket protocol and provides:
 
 - Live signal/catalog browsing and structured value inspection
 - Machine control surfaces (motion axes, CiA 402 drives, jog, commands)
+- Servo Magician: servo testbench — axis setup/scaling, geometry editor,
+  test catalog + preset sequences, live VolcanoPlot run monitoring with
+  stall detection, run history/analysis/compare, and display-only tune
+  reports (`machine.servo.*`)
 - Commissioning: config baseline/stage/validate/commit, diff, recipes
 - Diagnostics: alarms, event journal, supervisor state, datalog capture
 - Declarative application panels (`machine.app.profile`, keyed-BLAKE3
@@ -77,6 +81,13 @@ scan-loop state — program stop/start, task suspend/step/resume, and a
 browser `build & deploy` that ends with the new package RUNNING. It
 needs `build/tether-plc` and `build/tplc-image` as well (override with
 `TPLC_HOST`, `TPLC_IMAGE`, `TPLC_ROOT`, `LIVE_PORT`).
+
+`e2e/servo.spec.ts` exercises the Servo Magician activity end-to-end
+against `web_dashboard_example` built with the servo testbench (the
+`build-servo` tree / `TETHER_BUILD_SERVO`). Playwright boots it on :8100
+via `playwright.config.ts` (`--axes 3 --servo-data-dir /tmp/tether-servo-e2e`);
+override the binary with `SERVO_EXAMPLE`. The spec self-skips when the
+servo-enabled build is absent.
 
 ### Cross-language schema digest vectors
 
