@@ -14,24 +14,25 @@ import {
 import { ENTITY_LIB_RE } from '../palette';
 import { Block, Network, Pou, nextNodeId } from '../model';
 import { hex } from '../typedval';
-import { IdeBusManagement } from './bus-management';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdeDevicesInsert extends IdeBusManagement {
+export class DevicesInsertCtl {
+  constructor(private host: TetherPlcIde) {}
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
 
-  protected static ENTITY_LIBS = ENTITY_LIB_RE;
+  static ENTITY_LIBS = ENTITY_LIB_RE;
 
   /** The Devices document (workbench tab + rail entry): everything that
       can become a block — the live EtherCAT bus, service entities
       (HomeAssistant, MQTT, IO-Link, …) and the offline terminal
       catalog. Inserts land in the chosen target POU's FBD network. */
-  protected devicesDoc(): TemplateResult {
-    this.targetCtl.ensureBusData();
+  devicesDoc(): TemplateResult {
+    this.host.targetCtl.ensureBusData();
     const pou =
-      this.project.fbd.pous.find((p) => p.id === this.devTargetPou) ?? this.busDeviceTarget();
-    const entities = this.catGroups.filter((g) =>
-      g.items.some((i) => i.lib && IdeDevicesInsert.ENTITY_LIBS.test(i.lib)),
+      this.host.project.fbd.pous.find((p) => p.id === this.host.devTargetPou) ?? this.busDeviceTarget();
+    const entities = this.host.catGroups.filter((g) =>
+      g.items.some((i) => i.lib && DevicesInsertCtl.ENTITY_LIBS.test(i.lib)),
     );
     if (!pou) {
       return html`<div class="plc-dev-doc tile-scroll">
@@ -50,30 +51,30 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
           <select
             title="target POU — added blocks land in this program's FBD network"
             @change=${(e: Event) => {
-              this.devTargetPou = (e.target as HTMLSelectElement).value;
-              sessionStorage.setItem('plc.devTarget', this.devTargetPou);
+              this.host.devTargetPou = (e.target as HTMLSelectElement).value;
+              sessionStorage.setItem('plc.devTarget', this.host.devTargetPou);
             }}
           >
-            ${this.project.fbd.pous.map(
+            ${this.host.project.fbd.pous.map(
               (p) => html`<option value=${p.id} ?selected=${p.id === pou.id}>${p.name}</option>`,
             )}
           </select>
           <button
             class="chip-btn"
             title="reload bus artifacts"
-            @click=${() => void this.refreshBus()}
+            @click=${() => void this.host.busMgmtCtl.refreshBus()}
           >
             refresh
           </button>
         </div>
-        ${this.busTopologyEntries().map((be) => {
+        ${this.host.busMgmtCtl.busTopologyEntries().map((be) => {
           const slaves = be.topology ? parseBusTopology(be.topology) : [];
           if (!slaves.length) return nothing;
           const segs = busSegments(slaves);
           const qual = (k: string) => (be.prefix && k ? `${be.prefix}/${k}` : k);
           const unmapped = segs
             .flatMap((g) => g.terminals)
-            .filter((t) => t.key && !this.endpointClaim(qual(t.key)) && t.supported !== false);
+            .filter((t) => t.key && !this.host.busMgmtCtl.endpointClaim(qual(t.key)) && t.supported !== false);
           return html`<div class="plc-dev-sec">
             <h5 class="plc-busseg-h">
               EtherCAT bus ${be.name}
@@ -83,7 +84,7 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
                   ? html`<button
                       class="chip-btn"
                       title="wired blocks for every unmapped terminal"
-                      @click=${() => this.haCtl.addAllBusDevices(unmapped, pou, be.prefix)}
+                      @click=${() => this.host.haCtl.addAllBusDevices(unmapped, pou, be.prefix)}
                     >
                       + add ${unmapped.length}
                     </button>`
@@ -104,7 +105,7 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
             )}
           </div>`;
         })}
-        ${this.haBusAdded ? this.haCtl.haSection(pou) : this.haCtl.haBusAddRow()}
+        ${this.host.haBusAdded ? this.host.haCtl.haSection(pou) : this.host.haCtl.haBusAddRow()}
         ${
           entities.length
             ? html`<div class="plc-dev-sec">
@@ -120,7 +121,7 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
                           html`<button
                             class="chip-btn"
                             title=${i.hint}
-                            @click=${() => this.haCtl.addEntityBlock(i, pou)}
+                            @click=${() => this.host.haCtl.addEntityBlock(i, pou)}
                           >
                             + ${i.label}
                           </button>`,
@@ -144,8 +145,8 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
                     title="${t.label}${t.pdoKey ? ` — pdo ${t.pdoKey}.cN` : ' — file-transport channel'}"
                     @click=${() => {
                       if (this.addTerminalDevice(t, false, pou)) {
-                        this.save();
-                        this.flash(`added ${t.part} — ${pou.name}`);
+                        this.host.save();
+                        this.host.flash(`added ${t.part} — ${pou.name}`);
                       }
                     }}
                   >
@@ -156,8 +157,8 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
                     title="add ${t.part} wired — declared vars + wires per channel"
                     @click=${() => {
                       if (this.addTerminalDevice(t, true, pou)) {
-                        this.save();
-                        this.flash(`added ${t.part} wired`);
+                        this.host.save();
+                        this.host.flash(`added ${t.part} wired`);
                       }
                     }}
                   >
@@ -171,10 +172,10 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
     `;
   }
 
-  protected busTermRow(s: BusSlave, pou?: Pou, prefix = ''): TemplateResult {
+  busTermRow(s: BusSlave, pou?: Pou, prefix = ''): TemplateResult {
     const qual = (k: string) => (prefix && k ? `${prefix}/${k}` : k);
     const ep = s.key ? qual(s.key) : '';
-    const ref = ep ? this.endpointClaim(ep) : undefined;
+    const ref = ep ? this.host.busMgmtCtl.endpointClaim(ep) : undefined;
     const uns = s.supported === false;
     const hex = (v?: number) =>
       v !== undefined ? `0x${v.toString(16).toUpperCase().padStart(8, '0')}` : '?';
@@ -198,7 +199,7 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
               ? html`<button
                   class="chip-btn plc-busterm-ok"
                   title="endpoint claimed by a device block in ${ref.pouName} — click to open"
-                  @click=${() => this.haCtl.jumpToDevice(ref)}
+                  @click=${() => this.host.haCtl.jumpToDevice(ref)}
                 >
                   mapped ✓
                 </button>`
@@ -208,8 +209,8 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
                       title="create a device block: ${channelSummary(s)} pins, auto %I/%Q base, endpoint ${ep}"
                       @click=${() => {
                         if (this.addBusDevice(s, false, pou, prefix)) {
-                          this.save();
-                          this.flash(`added ${s.part} as device — ${ep}`);
+                          this.host.save();
+                          this.host.flash(`added ${s.part} as device — ${ep}`);
                         }
                       }}
                     >
@@ -220,8 +221,8 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
                       title="autoconnect: device block + a declared POU var per channel, wired to the pin — usable from ST/FBD by name"
                       @click=${() => {
                         if (this.addBusDevice(s, true, pou, prefix)) {
-                          this.save();
-                          this.flash(
+                          this.host.save();
+                          this.host.flash(
                             `added ${s.part} wired — ${(s.di ?? 0) + (s.do ?? 0) + (s.ai ?? 0) + (s.ao ?? 0)} channel(s) linked`,
                           );
                         }
@@ -239,9 +240,9 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
       first program, else the first POU. */
   busDeviceTarget(): Pou | undefined {
     return (
-      this.project.fbd.pous.find((p) => p.id === this.selPou) ??
-      this.project.fbd.pous.find((p) => p.kind === 'program') ??
-      this.project.fbd.pous[0]
+      this.host.project.fbd.pous.find((p) => p.id === this.host.selPou) ??
+      this.host.project.fbd.pous.find((p) => p.kind === 'program') ??
+      this.host.project.fbd.pous[0]
     );
   }
 
@@ -249,7 +250,7 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
       when it's the open FBD one, else the first FBD network (created
       if the POU has none). */
   deviceTargetNet(pou: Pou): number {
-    if (pou.id === this.selPou && pou.networks[this.selNet]?.kind === 'fbd') return this.selNet;
+    if (pou.id === this.host.selPou && pou.networks[this.host.selNet]?.kind === 'fbd') return this.host.selNet;
     let ni = pou.networks.findIndex((n) => n.kind === 'fbd');
     if (ni < 0) {
       pou.networks.push({
@@ -271,8 +272,8 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
 
   /** Swap a pou object so canvas's .pou dirty-check re-renders. */
   commitPou(pou: Pou): void {
-    const pi = this.project.fbd.pous.findIndex((p) => p === pou);
-    if (pi >= 0) this.project.fbd.pous[pi] = { ...pou, networks: [...pou.networks] };
+    const pi = this.host.project.fbd.pous.findIndex((p) => p === pou);
+    if (pi >= 0) this.host.project.fbd.pous[pi] = { ...pou, networks: [...pou.networks] };
   }
 
   deviceInsertBaseY(net: Network): number {
@@ -291,19 +292,19 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
       wired to the channel pin — the TwinCAT-style "link all"
       autoconnect. Copy-on-write on pou+network so the canvas
       re-renders. */
-  protected insertDeviceSpec(spec: DiscoveredDeviceSpec, wire: boolean, pou?: Pou): boolean {
+  insertDeviceSpec(spec: DiscoveredDeviceSpec, wire: boolean, pou?: Pou): boolean {
     const p = pou ?? this.busDeviceTarget();
     if (!p) {
-      this.flash('add a POU first — discovered terminals become device blocks');
+      this.host.flash('add a POU first — discovered terminals become device blocks');
       return false;
     }
     /* One physical terminal = one device block. Without this guard a
        second ⚡ wire / + add click appends a duplicate block and a
        fresh set of `_2`, `_3`, … autoconnect variables. */
     if (spec.endpoint) {
-      const ref = this.endpointClaim(spec.endpoint);
+      const ref = this.host.busMgmtCtl.endpointClaim(spec.endpoint);
       if (ref) {
-        this.flash(`${spec.endpoint} already mapped in ${ref.pouName} — open it instead`);
+        this.host.flash(`${spec.endpoint} already mapped in ${ref.pouName} — open it instead`);
         return false;
       }
     }
@@ -379,7 +380,7 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
   }
 
   addBusDevice(s: BusSlave, wire = false, pou?: Pou, busPrefix = ''): boolean {
-    const spec = mkDiscoveredDevice(this.project, s);
+    const spec = mkDiscoveredDevice(this.host.project, s);
     if (!spec) return false;
     /* named buses qualify the endpoint: pdo=<bus>/<endpoint> resolves
        to <simdir>/<bus>/<endpoint>.tx|.rx on the pump side. */
@@ -387,20 +388,20 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
     return this.insertDeviceSpec(spec, wire, pou);
   }
 
-  protected addTerminalDevice(t: TerminalSpec, wire = false, pou?: Pou): boolean {
+  addTerminalDevice(t: TerminalSpec, wire = false, pou?: Pou): boolean {
     /* Prefer the live bus terminal for this part: its endpoint is
        bus-qualified (`<bus>/<key>`) and its pins are bit-exact, so the
        project↔bus diff recognizes it. Only fall back to the offline
        suggestion when the part is not on any bus. */
-    const live = this.discoveredDeviceSpecs().filter(
+    const live = this.host.busMgmtCtl.discoveredDeviceSpecs().filter(
       (s) => s.endpoint && s.type_ref.toUpperCase() === t.part.toUpperCase(),
     );
-    const free = live.find((s) => !this.endpointClaim(s.endpoint));
+    const free = live.find((s) => !this.host.busMgmtCtl.endpointClaim(s.endpoint));
     if (free) return this.insertDeviceSpec(free, wire, pou);
     /* every live terminal of this part is claimed (or there is none) —
        fall back to the offline catalog so extra terminals stay
        designable without a second physical claim */
-    const spec = mkTerminalDevice(this.project, t);
+    const spec = mkTerminalDevice(this.host.project, t);
     if (!spec) return false;
     return this.insertDeviceSpec(spec, wire, pou);
   }

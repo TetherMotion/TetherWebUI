@@ -61,7 +61,7 @@ export class TargetCtl {
   /** Discovery — what the project talks to + bus-scan status. */
   discoverySection(): TemplateResult {
     this.ensureBusData();
-    if (!this.host.busIfacesFetched) void this.host.refreshIfaces();
+    if (!this.host.busIfacesFetched) void this.host.busMgmtCtl.refreshIfaces();
     const devices = this.host.project.fbd.pous.flatMap((p) =>
       p.networks.flatMap((n) =>
         n.blocks.filter((b) => b.kind === 'device').map((b) => ({ pou: p.name, b })),
@@ -118,11 +118,11 @@ export class TargetCtl {
             <code>pdo=&lt;bus&gt;/&lt;endpoint&gt;</code>
           </span>
         </h4>
-        ${this.host.busDefaultCard()}
+        ${this.host.busMgmtCtl.busDefaultCard()}
         ${(this.host.busData?.buses ?? [])
           .filter((b) => b.name !== 'default')
-          .map((b) => this.host.busCard(b))}
-        ${this.host.busAddRow()} ${this.host.staleEndpointBlock()}
+          .map((b) => this.host.busMgmtCtl.busCard(b))}
+        ${this.host.busMgmtCtl.busAddRow()} ${this.host.busMgmtCtl.staleEndpointBlock()}
         ${
           this.host.busData?.fleet ||
           this.host.busData?.bus ||
@@ -160,7 +160,7 @@ export class TargetCtl {
   ensureBusData(): void {
     if (this.host.busData || this.host.busDataLoading) return;
     this.host.busDataLoading = true;
-    void this.host.refreshBus().finally(() => {
+    void this.host.busMgmtCtl.refreshBus().finally(() => {
       this.host.busDataLoading = false;
     });
   }

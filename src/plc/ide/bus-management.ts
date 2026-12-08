@@ -9,20 +9,20 @@ import {
   type DiscoveredDeviceSpec,
 } from '../deploymap';
 import type { BusArtifact, BusDraft } from './types';
-import { IdeAlarmsEvents } from './alarms-events';
 import { ctlErrText } from '../ctl';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdeBusManagement extends IdeAlarmsEvents {
+export class BusMgmtCtl {
+  constructor(private host: TetherPlcIde) {}
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract busTermRow(...args: any[]): any;
 
   async refreshBus(): Promise<void> {
     try {
-      const r = await fetch(`${this.ctl.url}/bus`);
+      const r = await fetch(`${this.host.ctl.url}/bus`);
       if (!r.ok) return;
-      this.busData = (await r.json()) as typeof this.busData;
-      this.requestUpdate();
+      this.host.busData = (await r.json()) as typeof this.host.busData;
+      this.host.requestUpdate();
     } catch {
       /* backend down — leave stale/empty state */
     }
@@ -32,23 +32,23 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
       sole-physical-NIC auto-pick (same rule the Tether examples use) as
       the transport default only while the user hasn't picked one. */
   async refreshIfaces(): Promise<void> {
-    this.busIfacesFetched = true;
+    this.host.busIfacesFetched = true;
     try {
-      const r = await this.ctl.meta<{
+      const r = await this.host.ctl.meta<{
         ifaces: { name: string; kind: string; state: string; mac: string; mtu: string }[];
         auto: string;
         raw_capable?: boolean;
       }>('iface_list');
-      this.busIfaces = r.ifaces ?? [];
-      this.busIfaceAuto = r.auto ?? '';
-      this.busRawCapable = r.raw_capable ?? null;
-      this.busIfaceErr = '';
+      this.host.busIfaces = r.ifaces ?? [];
+      this.host.busIfaceAuto = r.auto ?? '';
+      this.host.busRawCapable = r.raw_capable ?? null;
+      this.host.busIfaceErr = '';
     } catch (e) {
       /* no backend or op missing — UDP stays the default, NIC input
          falls back to free text */
-      this.busIfaceErr = `NIC list unavailable (${ctlErrText(e)}) — enter the interface name`;
+      this.host.busIfaceErr = `NIC list unavailable (${ctlErrText(e)}) — enter the interface name`;
     }
-    this.requestUpdate();
+    this.host.requestUpdate();
   }
 
   /* ---------------- multi-bus manager ---------------- */
@@ -56,8 +56,8 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
   /** Draft for one bus's link editor — created lazily. Key '' is the
       default (root) bus, '*' the "add bus" form, otherwise the bus
       name. */
-  protected busDraft(name: string): BusDraft {
-    let d = this.busDrafts.get(name);
+  busDraft(name: string): BusDraft {
+    let d = this.host.busDrafts.get(name);
     if (!d) {
       d = {
         name,
@@ -71,13 +71,13 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
         log: '',
         primed: false,
       };
-      this.busDrafts.set(name, d);
+      this.host.busDrafts.set(name, d);
     }
     return d;
   }
 
   /** Draft prefilled once from a GET /bus entry's saved link config. */
-  protected busDraftFor(b: BusArtifact): BusDraft {
+  busDraftFor(b: BusArtifact): BusDraft {
     const d = this.busDraft(b.name === 'default' ? '' : b.name);
     if (!d.primed) {
       d.primed = true;
@@ -93,18 +93,18 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
   /** Effective transport for a draft — '' resolves like the old
       single-bus default: raw when the sole-physical-NIC auto-pick
       exists, else UDP. */
-  protected busLinkOf(d: BusDraft): 'udp' | 'raw' {
-    return d.link || (this.busIfaceAuto ? 'raw' : 'udp');
+  busLinkOf(d: BusDraft): 'udp' | 'raw' {
+    return d.link || (this.host.busIfaceAuto ? 'raw' : 'udp');
   }
 
   /** The default (root) bus card — unqualified endpoints, artifacts
       in simdir directly. Can be configured + pump-managed like any
       named bus ('default' in buses.json). */
   busDefaultCard(): TemplateResult | typeof nothing {
-    const def = (this.busData?.buses ?? []).find((b) => b.name === 'default');
+    const def = (this.host.busData?.buses ?? []).find((b) => b.name === 'default');
     const d = def ? this.busDraftFor(def) : this.busDraft('');
     const managed = def?.configured !== false && !!def;
-    const hasArtifacts = !!(this.busData?.topology || this.busData?.fleet || this.busData?.bus);
+    const hasArtifacts = !!(this.host.busData?.topology || this.host.busData?.fleet || this.host.busData?.bus);
     if (!def && !hasArtifacts) return nothing;
     return html` <div class="plc-buscard">
       <div class="plc-buscard-h">
@@ -177,7 +177,7 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
         </button>
       </div>
       ${d.log ? html`<pre class="plc-dim plc-simlog">${d.log}</pre>` : nothing}
-      ${this.busTree('', this.busData?.topology)}
+      ${this.busTree('', this.host.busData?.topology)}
     </div>`;
   }
 
@@ -186,7 +186,7 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
       the process can be alive while outputs rot in files. What the
       user needs is "is the wire exchanging", so a live pump with a
       dead wire reads as the warning it is. */
-  protected busStatusChip(b: BusArtifact): TemplateResult {
+  busStatusChip(b: BusArtifact): TemplateResult {
     const wire = this.wireChip(b);
     if (b.running)
       return html`<span class="plc-busstat plc-busstat-run" title="pump pid ${b.pid ?? '?'}">
@@ -205,7 +205,7 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
       only signal that actually proves frames reach hardware. Absent
       on stopped sim buses is normal; absent/stale on a running raw
       bus is the failure mode that used to be invisible. */
-  protected wireChip(b: BusArtifact): TemplateResult | typeof nothing {
+  wireChip(b: BusArtifact): TemplateResult | typeof nothing {
     if (!b.wire || b.wire === 'absent') return nothing;
     if (b.wire === 'live') {
       const st = b.state;
@@ -324,7 +324,7 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
           ? html`<details class="plc-busraw">
               <summary class="plc-dim">raw artifacts — .fleet · .bus</summary>
               ${b.fleet ? html`<pre class="plc-dim plc-simlog">${b.fleet}</pre>` : nothing}
-              ${b.bus ? this.haCtl.busCatalogTable(b.bus) : nothing}
+              ${b.bus ? this.host.haCtl.busCatalogTable(b.bus) : nothing}
             </details>`
           : nothing
       }
@@ -335,7 +335,7 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
       matching artifact dir is adopted (becomes managed). */
   busAddRow(): TemplateResult {
     const d = this.busDraft('*');
-    const name = this.busNewName.trim();
+    const name = this.host.busNewName.trim();
     const nameOk = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(name);
     return html` <div class="plc-buscard plc-buscard-new">
       <div class="plc-buscard-h">
@@ -350,10 +350,10 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
           style="width:120px"
           placeholder="bus name"
           title="bus name — endpoints become pdo=<name>/<endpoint>; 'default' is the root bus"
-          .value=${this.busNewName}
+          .value=${this.host.busNewName}
           @input=${(e: Event) => {
-            this.busNewName = (e.target as HTMLInputElement).value;
-            this.requestUpdate();
+            this.host.busNewName = (e.target as HTMLInputElement).value;
+            this.host.requestUpdate();
           }}
         />
         ${this.busLinkFields(d)}
@@ -391,7 +391,7 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
             <button
               class="chip-btn"
               title="open the block claiming this endpoint"
-              @click=${() => this.haCtl.jumpToDevice(ref)}
+              @click=${() => this.host.haCtl.jumpToDevice(ref)}
             >
               open
             </button>
@@ -401,21 +401,21 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
 
   /** Every endpoint key present on any bus — unqualified for the
       default bus, '<bus>/<key>' for named buses. */
-  protected allBusEndpointKeys(): Set<string> {
+  allBusEndpointKeys(): Set<string> {
     const s = new Set<string>();
     const add = (topo: string | null | undefined, prefix: string) => {
       for (const sl of parseBusTopology(topo ?? ''))
         if (sl.key) s.add(prefix ? `${prefix}/${sl.key}` : sl.key);
     };
-    add(this.busData?.topology, '');
-    for (const b of this.busData?.buses ?? []) if (b.name !== 'default') add(b.topology, b.name);
+    add(this.host.busData?.topology, '');
+    for (const b of this.host.busData?.buses ?? []) if (b.name !== 'default') add(b.topology, b.name);
     return s;
   }
 
   /** true when a project endpoint names a key present on some bus.
       Unqualified claims also match a named bus's key — the same
       catalog-add-before-naming case `endpointClaim` recognizes. */
-  protected endpointOnBus(ep: string): boolean {
+  endpointOnBus(ep: string): boolean {
     const keys = this.allBusEndpointKeys();
     if (keys.has(ep)) return true;
     return !ep.includes('/') && [...keys].some((k) => k.endsWith(`/${ep}`));
@@ -425,23 +425,23 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
       (unqualified), then each named bus (prefix = bus name). The
       'default' config's artifacts are the root fields, already
       covered, so it's skipped here. */
-  protected busTopologyEntries(): {
+  busTopologyEntries(): {
     name: string;
     prefix: string;
     topology?: string | null | undefined;
   }[] {
     const out: { name: string; prefix: string; topology?: string | null | undefined }[] = [
-      { name: 'default', prefix: '', topology: this.busData?.topology },
+      { name: 'default', prefix: '', topology: this.host.busData?.topology },
     ];
-    for (const b of this.busData?.buses ?? [])
+    for (const b of this.host.busData?.buses ?? [])
       if (b.name !== 'default') out.push({ name: b.name, prefix: b.name, topology: b.topology });
     return out;
   }
 
-  protected discoveredDeviceSpecs(): DiscoveredDeviceSpec[] {
+  discoveredDeviceSpecs(): DiscoveredDeviceSpec[] {
     const out: DiscoveredDeviceSpec[] = [];
     const seen = new Set<string>();
-    const bindings = projectIoBindingsEx(this.project);
+    const bindings = projectIoBindingsEx(this.host.project);
     for (const be of this.busTopologyEntries()) {
       if (!be.topology) continue;
       for (const slave of parseBusTopology(be.topology)) {
@@ -458,7 +458,7 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
 
   /** Link picker fields shared by every bus card — transport seg
       (EtherCAT/UDP vs raw NIC), transport fields, cycle rate. */
-  protected busLinkFields(d: BusDraft): TemplateResult {
+  busLinkFields(d: BusDraft): TemplateResult {
     const link = this.busLinkOf(d);
     const seg = (v: 'udp' | 'raw', label: string, title: string) =>
       html` <button
@@ -466,7 +466,7 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
         title=${title}
         @click=${() => {
           d.link = v;
-          this.requestUpdate();
+          this.host.requestUpdate();
         }}
       >
         ${label}
@@ -488,7 +488,7 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
     </div>`;
   }
 
-  protected busUdpFields(d: BusDraft): TemplateResult {
+  busUdpFields(d: BusDraft): TemplateResult {
     /* the default bus keeps the historical id — named buses suffix */
     const dlId = d.name ? `plc-bus-peers-${d.name}` : 'plc-bus-peers';
     return html` <input
@@ -503,7 +503,7 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
       <datalist id=${dlId}>
         <option value="127.0.0.1"></option>
         <option value="::1"></option>
-        ${this.busPeerRecent.map((p) => html`<option value=${p}></option>`)}
+        ${this.host.busPeerRecent.map((p) => html`<option value=${p}></option>`)}
       </datalist>
       <input
         class="fbd-in"
@@ -515,9 +515,9 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
       />`;
   }
 
-  protected busRawFields(d: BusDraft): TemplateResult {
+  busRawFields(d: BusDraft): TemplateResult {
     const capWarn =
-      this.busRawCapable === false
+      this.host.busRawCapable === false
         ? html`<span
             class="plc-warn"
             style="align-self:center;cursor:help"
@@ -526,8 +526,8 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
             ⚠ no CAP_NET_RAW
           </span>`
         : nothing;
-    const ifs = this.busIfaces;
-    const iface = d.iface || this.busIfaceAuto;
+    const ifs = this.host.busIfaces;
+    const iface = d.iface || this.host.busIfaceAuto;
     if (!ifs?.length || d.ifaceCustom)
       return html`${capWarn}<input
           class="fbd-in"
@@ -543,20 +543,20 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
                 title="back to detected NICs"
                 @click=${() => {
                   d.ifaceCustom = false;
-                  this.requestUpdate();
+                  this.host.requestUpdate();
                 }}
               >
                 list
               </button>`
-            : this.busIfaceErr
-              ? html`<span class="plc-dim plc-busiface-err" title=${this.busIfaceErr}
+            : this.host.busIfaceErr
+              ? html`<span class="plc-dim plc-busiface-err" title=${this.host.busIfaceErr}
                   >NIC list unavailable — manual entry</span
                 >`
               : nothing
         }`;
     const opt = (i: (typeof ifs)[number]) =>
       html`<option value=${i.name} ?selected=${i.name === iface}>
-        ${i.name} · ${i.kind} · ${i.state}${i.name === this.busIfaceAuto ? ' · auto' : ''} ·
+        ${i.name} · ${i.kind} · ${i.state}${i.name === this.host.busIfaceAuto ? ' · auto' : ''} ·
         ${i.mac}
       </option>`;
     const phys = ifs.filter((i) => i.kind === 'ethernet' || i.kind === 'wireless');
@@ -568,7 +568,7 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
           const v = (e.target as HTMLSelectElement).value;
           if (v === '__custom') d.ifaceCustom = true;
           else d.iface = v;
-          this.requestUpdate();
+          this.host.requestUpdate();
         }}
       >
         <option value="" ?selected=${!iface}>pick NIC…</option>
@@ -580,25 +580,25 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
 
   /** bus_scan for one bus's draft — named buses write into
       <simdir>/<name>/, the default bus into simdir root. */
-  protected async onBusScanFor(d: BusDraft): Promise<void> {
+  async onBusScanFor(d: BusDraft): Promise<void> {
     const link = this.busLinkOf(d);
-    const busName = d.name === '*' ? this.busNewName.trim() : d.name;
+    const busName = d.name === '*' ? this.host.busNewName.trim() : d.name;
     if (d.name === '*' && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(busName)) {
       d.log = 'scan needs a valid bus name first (or save the bus, then scan from its card)';
-      this.requestUpdate();
+      this.host.requestUpdate();
       return;
     }
     const busParam = busName && busName !== 'default' ? busName : undefined;
-    if (link === 'raw' && !(d.iface || this.busIfaceAuto).trim()) {
+    if (link === 'raw' && !(d.iface || this.host.busIfaceAuto).trim()) {
       d.log = 'pick an interface first (or switch to EtherCAT/UDP)';
-      this.requestUpdate();
+      this.host.requestUpdate();
       return;
     }
     d.scanBusy = true;
     d.log = '';
-    this.requestUpdate();
+    this.host.requestUpdate();
     try {
-      const r = await this.ctl.meta<{
+      const r = await this.host.ctl.meta<{
         exit: number;
         stderr: string;
         stdout?: string;
@@ -607,74 +607,74 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
       }>('bus_scan', {
         ...(busParam ? { bus: busParam } : {}),
         ...(link === 'raw'
-          ? { iface: (d.iface || this.busIfaceAuto).trim() }
+          ? { iface: (d.iface || this.host.busIfaceAuto).trim() }
           : { peer: d.peer, port: d.port }),
       });
       d.log = [r.stdout?.trim(), r.stderr?.trim()].filter(Boolean).join('\n');
       if (r.exit !== 0 && !r.timed_out)
         d.log += `${d.log ? '\n' : ''}(scan exited ${r.exit} — EtherCAT discovery needs a live bus or UDP slave chain)`;
-      if (link === 'udp' && d.peer.trim() && !this.busPeerRecent.includes(d.peer.trim())) {
-        this.busPeerRecent = [d.peer.trim(), ...this.busPeerRecent].slice(0, 6);
+      if (link === 'udp' && d.peer.trim() && !this.host.busPeerRecent.includes(d.peer.trim())) {
+        this.host.busPeerRecent = [d.peer.trim(), ...this.host.busPeerRecent].slice(0, 6);
       }
       await this.refreshBus();
     } catch (e) {
       d.log = `bus scan failed: ${ctlErrText(e)}`;
     } finally {
       d.scanBusy = false;
-      this.requestUpdate();
+      this.host.requestUpdate();
     }
   }
 
   /** bus_save — persist a bus config; '' maps to the 'default' root
       bus. Restarts a running pump automatically when the link changed. */
-  protected async onBusSave(name: string, d: BusDraft): Promise<void> {
+  async onBusSave(name: string, d: BusDraft): Promise<void> {
     const link = this.busLinkOf(d);
     const busName = name === '' ? 'default' : name;
     try {
-      await this.ctl.meta('bus_save', {
+      await this.host.ctl.meta('bus_save', {
         name: busName,
         kind: link,
         ...(link === 'raw'
-          ? { iface: (d.iface || this.busIfaceAuto).trim() }
+          ? { iface: (d.iface || this.host.busIfaceAuto).trim() }
           : { peer: d.peer.trim(), port: d.port }),
         hz: d.hz,
       });
-      this.flash(`bus '${busName}' saved`);
+      this.host.flash(`bus '${busName}' saved`);
       await this.refreshBus();
     } catch (e) {
       d.log = `save failed: ${ctlErrText(e)}`;
-      this.requestUpdate();
+      this.host.requestUpdate();
     }
   }
 
   /** Add-bus form submit — validates the name then saves. */
-  protected async onBusSaveNew(): Promise<void> {
-    const name = this.busNewName.trim();
+  async onBusSaveNew(): Promise<void> {
+    const name = this.host.busNewName.trim();
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(name)) {
       this.busDraft('*').log = 'bus name: 1-32 chars of [A-Za-z0-9_.-]';
-      this.requestUpdate();
+      this.host.requestUpdate();
       return;
     }
     await this.onBusSave(name, this.busDraft('*'));
-    this.busNewName = '';
+    this.host.busNewName = '';
   }
 
-  protected async onBusStartStop(name: string, start: boolean): Promise<void> {
+  async onBusStartStop(name: string, start: boolean): Promise<void> {
     try {
-      await this.ctl.meta(start ? 'bus_start' : 'bus_stop', { name });
-      this.flash(start ? `bus '${name}' starting` : `bus '${name}' stopping`);
+      await this.host.ctl.meta(start ? 'bus_start' : 'bus_stop', { name });
+      this.host.flash(start ? `bus '${name}' starting` : `bus '${name}' stopping`);
     } catch (e) {
-      this.flash(`${start ? 'start' : 'stop'} failed: ${ctlErrText(e)}`);
+      this.host.flash(`${start ? 'start' : 'stop'} failed: ${ctlErrText(e)}`);
     }
     await this.refreshBus();
   }
 
-  protected async onBusDelete(name: string): Promise<void> {
+  async onBusDelete(name: string): Promise<void> {
     try {
-      await this.ctl.meta('bus_delete', { name });
-      this.flash(`bus '${name}' removed`);
+      await this.host.ctl.meta('bus_delete', { name });
+      this.host.flash(`bus '${name}' removed`);
     } catch (e) {
-      this.flash(`remove failed: ${ctlErrText(e)}`);
+      this.host.flash(`remove failed: ${ctlErrText(e)}`);
     }
     await this.refreshBus();
   }
@@ -682,9 +682,9 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
   /** Device blocks in the project claiming a bus endpoint — the
       project↔bus diff base for mapped/conflict badges and the
       "add" buttons. */
-  protected deviceEndpointMap(): Map<string, { pouId: string; pouName: string; net: number }> {
+  deviceEndpointMap(): Map<string, { pouId: string; pouName: string; net: number }> {
     const m = new Map<string, { pouId: string; pouName: string; net: number }>();
-    for (const pou of this.project.fbd.pous)
+    for (const pou of this.host.project.fbd.pous)
       pou.networks.forEach((net, i) => {
         for (const b of net.blocks)
           if (b.kind === 'device' && b.endpoint)
@@ -699,7 +699,7 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
       terminal added from the offline catalog/palette before the bus
       was named, not a second physical terminal. A block qualified with
       a *different* bus is deliberately not a match. */
-  protected endpointClaim(ep: string): { pouId: string; pouName: string; net: number } | undefined {
+  endpointClaim(ep: string): { pouId: string; pouName: string; net: number } | undefined {
     const map = this.deviceEndpointMap();
     const exact = map.get(ep);
     if (exact) return exact;
@@ -714,8 +714,8 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
       and add themselves as device blocks in one click. @p prefix is
       the bus name ('' for the default bus) — device endpoints are
       stored bus-qualified as '<bus>/<endpoint>'. */
-  protected busTree(prefix = '', topology?: string | null): TemplateResult | typeof nothing {
-    const text = topology ?? this.busData?.topology;
+  busTree(prefix = '', topology?: string | null): TemplateResult | typeof nothing {
+    const text = topology ?? this.host.busData?.topology;
     if (!text) return nothing;
     const slaves = parseBusTopology(text);
     if (!slaves.length) return html`<pre class="plc-dim plc-simlog">${text}</pre>`;
@@ -735,7 +735,7 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
             ? html`<button
                 class="chip-btn"
                 title="create device blocks for every unmapped terminal — auto %I/%Q allocation + PDO endpoint"
-                @click=${() => this.haCtl.addAllBusDevices(unmapped, undefined, prefix)}
+                @click=${() => this.host.haCtl.addAllBusDevices(unmapped, undefined, prefix)}
               >
                 + add ${unmapped.length} unmapped
               </button>`
@@ -757,7 +757,7 @@ export abstract class IdeBusManagement extends IdeAlarmsEvents {
             </h5>
             ${
               seg.terminals.length
-                ? seg.terminals.map((t) => this.busTermRow(t, undefined, prefix))
+                ? seg.terminals.map((t) => this.host.devicesInsertCtl.busTermRow(t, undefined, prefix))
                 : html`<div class="plc-dim plc-busterm">no terminals</div>`
             }
           </div>

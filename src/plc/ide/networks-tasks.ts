@@ -2,20 +2,21 @@
 import { html, TemplateResult } from 'lit';
 import { Pou, Task, TaskTrigger } from '../model';
 import { sparkline } from './utils';
-import { IdeEditorsDocuments } from './editors-documents';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdeNetworksTasks extends IdeEditorsDocuments {
-  protected moveNetwork(pou: Pou, dir: -1 | 1): void {
-    const i = this.selNet;
+export class NetTasksCtl {
+  constructor(private host: TetherPlcIde) {}
+  moveNetwork(pou: Pou, dir: -1 | 1): void {
+    const i = this.host.selNet;
     const j = i + dir;
     if (j < 0 || j >= pou.networks.length) return;
     const [n] = pou.networks.splice(i, 1);
     pou.networks.splice(j, 0, n!);
-    this.selNet = j;
-    this.save();
+    this.host.selNet = j;
+    this.host.save();
   }
 
-  protected addNetwork(pou: Pou, kind: 'fbd' | 'ld' = 'fbd'): void {
+  addNetwork(pou: Pou, kind: 'fbd' | 'ld' = 'fbd'): void {
     pou.networks.push({
       id: `net${pou.networks.length + 1}`,
       kind,
@@ -28,15 +29,15 @@ export abstract class IdeNetworksTasks extends IdeEditorsDocuments {
       blocks: [],
       wires: [],
     });
-    this.selNet = pou.networks.length - 1;
-    this.save();
+    this.host.selNet = pou.networks.length - 1;
+    this.host.save();
   }
 
   // ---- tasks ---------------------------------------------------------
 
-  protected tasksPane(): TemplateResult {
-    const tasks = this.project.fbd.tasks;
-    const progs = this.project.fbd.pous.filter((p) => p.kind === 'program');
+  tasksPane(): TemplateResult {
+    const tasks = this.host.project.fbd.tasks;
+    const progs = this.host.project.fbd.pous.filter((p) => p.kind === 'program');
     return html`
       <div class="tile-scroll">
         <h3>
@@ -44,7 +45,7 @@ export abstract class IdeNetworksTasks extends IdeEditorsDocuments {
           <button
             class="chip-btn"
             title="add a task binding program POUs to a scan period"
-            @click=${this.addTask}
+            @click=${() => this.addTask()}
           >
             + task
           </button>
@@ -212,33 +213,33 @@ export abstract class IdeNetworksTasks extends IdeEditorsDocuments {
     `;
   }
 
-  protected addTask(): void {
-    let n = this.project.fbd.tasks.length + 1;
-    while (this.project.fbd.tasks.some((t) => t.name === `task${n}`)) n++;
-    this.project.fbd.tasks.push({
+  addTask(): void {
+    let n = this.host.project.fbd.tasks.length + 1;
+    while (this.host.project.fbd.tasks.some((t) => t.name === `task${n}`)) n++;
+    this.host.project.fbd.tasks.push({
       name: `task${n}`,
       period_ns: 10e6,
       priority: 1,
-      programs: this.project.fbd.pous.filter((p) => p.kind === 'program').map((p) => p.name),
+      programs: this.host.project.fbd.pous.filter((p) => p.kind === 'program').map((p) => p.name),
     });
-    this.save();
+    this.host.save();
   }
 
-  protected delTask(i: number): void {
-    this.project.fbd.tasks.splice(i, 1);
-    this.save();
+  delTask(i: number): void {
+    this.host.project.fbd.tasks.splice(i, 1);
+    this.host.save();
   }
 
-  protected editTask(i: number, patch: Partial<Task>): void {
-    Object.assign(this.project.fbd.tasks[i]!, patch);
-    this.save();
+  editTask(i: number, patch: Partial<Task>): void {
+    Object.assign(this.host.project.fbd.tasks[i]!, patch);
+    this.host.save();
   }
 
-  protected toggleTaskProgram(i: number, prog: string, on: boolean): void {
-    const t = this.project.fbd.tasks[i];
+  toggleTaskProgram(i: number, prog: string, on: boolean): void {
+    const t = this.host.project.fbd.tasks[i];
     if (!t) return;
     t.programs = on ? [...new Set([...t.programs, prog])] : t.programs.filter((p) => p !== prog);
-    this.save();
+    this.host.save();
   }
 
   // ---- watch ---------------------------------------------------------

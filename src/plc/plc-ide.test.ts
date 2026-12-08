@@ -642,7 +642,7 @@ describe('plc-ide discovery card', () => {
     stubCtl(el, meta);
     // force raw mode with no iface_list data and no iface picked —
     // drafts replaced the old busLink field
-    (el as unknown as { busDraft(n: string): { link: string } }).busDraft('').link = 'raw';
+    (el as unknown as { busMgmtCtl: { busDraft(n: string): { link: string } } }).busMgmtCtl.busDraft('').link = 'raw';
     await showDefaultDiscovery(el);
 
     const card = el.querySelector<HTMLElement>('.plc-buscard')!;
@@ -759,11 +759,13 @@ describe('plc-ide discovery card', () => {
   it('qualifies device-block endpoints with the bus name', async () => {
     seed();
     const el = await mount();
-    const { addBusDevice } = el as unknown as {
-      addBusDevice: (s: unknown, wire: boolean, pou: unknown, prefix: string) => boolean;
+    const { devicesInsertCtl } = el as unknown as {
+      devicesInsertCtl: {
+        addBusDevice: (s: unknown, wire: boolean, pou: unknown, prefix: string) => boolean;
+      };
     };
     const slave = { i: 0, part: 'EL1004', key: 'el1004.c1', di: 4, tx: 1 };
-    expect(addBusDevice.call(el, slave, false, undefined, 'cell1')).toBe(true);
+    expect(devicesInsertCtl.addBusDevice(slave, false, undefined, 'cell1')).toBe(true);
     const pou = (
       el as unknown as {
         project: {

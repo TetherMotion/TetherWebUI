@@ -5,100 +5,56 @@ import { exportFbdJson, importFbdJson, saveProject, saveProjectRemote } from '..
 import { pushSnapshot } from '../history';
 import type { Activity, Pane } from './types';
 import { SECTIONS } from './config';
-import { IdeCoreLifecycle } from './core-lifecycle';
 import { ctlErrText } from '../ctl';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdePersistence extends IdeCoreLifecycle {
+export class PersistCtl {
+  constructor(private host: TetherPlcIde) {}
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract ctlOp(...args: any[]): any;
-  protected abstract flushStEditors(...args: any[]): any;
-  protected abstract openTab(...args: any[]): any;
 
-  protected lastPane: Partial<Record<Activity, Pane>> = {};
 
-  willUpdate(changed: Map<string, unknown>): void {
-    if (changed.has('hub')) this.syncHub();
-    const oldActivity = changed.get('activity') as Activity | undefined;
-    if (oldActivity && oldActivity !== this.activity) {
-      /* `changed.get('pane')` is the pane that was actually showing under
-         the old activity — gotoActivity may have already overwritten it */
-      const prevPane = (changed.get('pane') as Pane | undefined) ?? this.pane;
-      if (SECTIONS[oldActivity].some((s) => s.id === prevPane))
-        this.lastPane[oldActivity] = prevPane;
-    }
-    /* keep the visible section inside the active activity — the shell
-       drives `activity` and may hand the IDE a pane id from another
-       one (e.g. a deep link from Debug while still on Program) */
-    if (changed.has('activity') || changed.has('pane')) {
-      const valid = SECTIONS[this.activity]?.some((s) => s.id === this.pane);
-      if (!valid) {
-        const remembered = this.lastPane[this.activity];
-        this.pane =
-          remembered && SECTIONS[this.activity].some((s) => s.id === remembered)
-            ? remembered
-            : (SECTIONS[this.activity]?.[0]?.id ?? 'explorer');
-      }
-    }
-    if (changed.has('pane')) this.flushStEditors();
-  }
 
-  protected syncHub(): void {
-    this.unsubs.forEach((u) => u());
-    this.unsubs = [];
-    this.bindingRelease?.();
-    this.bindingRelease = undefined;
-    if (!this.hub || !this.isConnected) return;
-    this.unsubs.push(
-      this.hub.on('catalog', () => {
+  syncHub(): void {
+    this.host.unsubs.forEach((u) => u());
+    this.host.unsubs = [];
+    this.host.bindingRelease?.();
+    this.host.bindingRelease = undefined;
+    if (!this.host.hub || !this.host.isConnected) return;
+    this.host.unsubs.push(
+      this.host.hub.on('catalog', () => {
         this.rebind();
-        this.requestUpdate();
+        this.host.requestUpdate();
       }),
     );
-    this.unsubs.push(
-      this.hub.on('values', () => {
-        this.watchCtl.sampleExprs();
-        this.requestUpdate();
+    this.host.unsubs.push(
+      this.host.hub.on('values', () => {
+        this.host.watchCtl.sampleExprs();
+        this.host.requestUpdate();
       }),
     );
     this.rebind();
   }
 
   /** Bind every plc.* entry so the hub polls it; values land in hub.values. */
-  protected rebind(): void {
-    this.bindingRelease?.();
-    this.bindingRelease = undefined;
-    const hub = this.hub;
+  rebind(): void {
+    this.host.bindingRelease?.();
+    this.host.bindingRelease = undefined;
+    const hub = this.host.hub;
     if (!hub) return;
     const keys = [...hub.params, ...hub.signals]
       .filter((e) => e.name.startsWith('plc.') || e.group.startsWith('plc'))
       .map((e) => e.name);
-    if (keys.length) this.bindingRelease = hub.acquireBindings(keys);
+    if (keys.length) this.host.bindingRelease = hub.acquireBindings(keys);
   }
 
-  save(): void {
-    pushSnapshot(this.project, `auto ${new Date().toLocaleTimeString()}`, true);
-    saveProject(this.project);
-    this.localDirty = true;
-    /* persist into the backend project manifest (best-effort,
-       fire-and-forget — no project open / backend down = no-op) */
-    void saveProjectRemote(this.ctl, this.project).catch(() => {});
-    this.requestUpdate();
-  }
 
-  flash(msg: string): void {
-    this.status = msg;
-    setTimeout(() => {
-      this.status = '';
-      this.requestUpdate();
-    }, 3000);
-  }
 
   /** persistent toolbar warning while any runtime task is suspended —
       a stopped scan means the PLC is not controlling, and breakpoint
       hits land here. Offers resume directly. */
-  protected suspendedTasksChip(): unknown {
-    const susp = (this.prog?.tasks ?? [])
+  suspendedTasksChip(): unknown {
+    const susp = (this.host.prog?.tasks ?? [])
       .map((t, i) => ({ t, i }))
       .filter(({ t }) => t.state === 2);
     if (!susp.length) return nothing;
@@ -111,7 +67,7 @@ export abstract class IdePersistence extends IdeCoreLifecycle {
         class="chip-btn"
         title="resume all suspended tasks"
         @click=${() => {
-          for (const { i } of susp) void this.ctlOp('resume', () => this.ctl.taskResume(i));
+          for (const { i } of susp) void this.host.ctlOp('resume', () => this.host.ctl.taskResume(i));
         }}
       >
         resume
@@ -121,7 +77,7 @@ export abstract class IdePersistence extends IdeCoreLifecycle {
 
   // ---- actions -------------------------------------------------------
 
-  protected onImport(): void {
+  onImport(): void {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.json,.xml,application/json,application/xml,text/xml';
@@ -134,45 +90,45 @@ export abstract class IdePersistence extends IdeCoreLifecycle {
         if (/\.xml$/i.test(file.name) || /^\s*<\?xml|^\s*<project/.test(text)) {
           const { importPlcopenXml } = await import('../plcopen');
           const res = importPlcopenXml(text);
-          this.project = { fbd: res.project, stSources: {} };
+          this.host.project = { fbd: res.project, stSources: {} };
           notes = res.notes;
         } else {
-          this.project = importFbdJson(text);
+          this.host.project = importFbdJson(text);
         }
-        this.selPou = this.project.fbd.pous[0]?.id ?? '';
-        this.save();
-        this.flash(`imported ${file.name}${notes.length ? ` (${notes.length} notes)` : ''}`);
+        this.host.selPou = this.host.project.fbd.pous[0]?.id ?? '';
+        this.host.save();
+        this.host.flash(`imported ${file.name}${notes.length ? ` (${notes.length} notes)` : ''}`);
       } catch (e) {
-        this.flash(`import failed: ${ctlErrText(e)}`);
+        this.host.flash(`import failed: ${ctlErrText(e)}`);
       }
     };
     input.click();
   }
 
-  protected onExport(): void {
-    const blob = new Blob([exportFbdJson(this.project)], { type: 'application/json' });
+  onExport(): void {
+    const blob = new Blob([exportFbdJson(this.host.project)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `${this.project.fbd.project || 'project'}.fbd.json`;
+    a.download = `${this.host.project.fbd.project || 'project'}.fbd.json`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
 
-  protected async onExportXml(): Promise<void> {
+  async onExportXml(): Promise<void> {
     const { exportPlcopenXml } = await import('../plcopen');
-    const blob = new Blob([exportPlcopenXml(this.project.fbd)], {
+    const blob = new Blob([exportPlcopenXml(this.host.project.fbd)], {
       type: 'application/xml',
     });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `${this.project.fbd.project || 'project'}.xml`;
+    a.download = `${this.host.project.fbd.project || 'project'}.xml`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
 
-  protected onNewPou(kind: Pou['kind']): void {
-    const name = `POU${this.project.fbd.pous.length + 1}`;
-    this.project.fbd.pous.push({
+  onNewPou(kind: Pou['kind']): void {
+    const name = `POU${this.host.project.fbd.pous.length + 1}`;
+    this.host.project.fbd.pous.push({
       id: name,
       name,
       kind,
@@ -196,14 +152,14 @@ export abstract class IdePersistence extends IdeCoreLifecycle {
         },
       ],
     });
-    this.selPou = name;
-    this.openTab(name, 'fbd');
-    this.save();
+    this.host.selPou = name;
+    this.host.openTab(name, 'fbd');
+    this.host.save();
   }
 
-  protected onStEdit(pou: Pou, text: string): void {
-    this.project.stSources[pou.name] = text;
-    this.save();
+  onStEdit(pou: Pou, text: string): void {
+    this.host.project.stSources[pou.name] = text;
+    this.host.save();
   }
 
   // ---- ST semantic navigation (stnav.ts) ------------------------------

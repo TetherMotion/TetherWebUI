@@ -450,7 +450,7 @@ export class HaCtl {
       this.host.haInstName = 'Home Assistant';
       this.addHaInstance();
     }
-    this.host.gotoActivity('configure', 'homeassistant');
+    this.host.alarmsEventsCtl.gotoActivity('configure', 'homeassistant');
   }
 
   removeHaBus(): void {
@@ -591,16 +591,16 @@ export class HaCtl {
     haInst?: string,
     wireVars = false,
   ): boolean {
-    const p = pou ?? this.host.busDeviceTarget();
+    const p = pou ?? this.host.devicesInsertCtl.busDeviceTarget();
     if (!p) {
       this.host.flash('add a POU first — HA signals become blocks in a program');
       return false;
     }
-    const ni = this.host.deviceTargetNet(p);
+    const ni = this.host.devicesInsertCtl.deviceTargetNet(p);
     const net = p.networks[ni]!;
     let nextId = nextNodeId(p);
     const allocId = () => nextId++;
-    const baseY = pos?.y ?? this.host.deviceInsertBaseY(net);
+    const baseY = pos?.y ?? this.host.devicesInsertCtl.deviceInsertBaseY(net);
     const baseX = pos?.x ?? 30;
     const inField =
       b.kind === 1 || b.kind === 2 ? 'BVal' : b.kind === 5 ? 'Txt' : 'Value';
@@ -686,7 +686,7 @@ export class HaCtl {
       blocks: [...net.blocks, ...blocks],
       wires: [...net.wires, ...wires],
     };
-    this.host.commitPou(p);
+    this.host.devicesInsertCtl.commitPou(p);
     void this.attachLibSrc('homeassistant', 'ha_entity.st');
     this.host.save();
     this.host.flash(
@@ -705,16 +705,16 @@ export class HaCtl {
     brokerOverride?: HaBroker,
     wireVars = false,
   ): boolean {
-    const p = pou ?? this.host.busDeviceTarget();
+    const p = pou ?? this.host.devicesInsertCtl.busDeviceTarget();
     if (!p) {
       this.host.flash('add a POU first — HA signals become blocks in a program');
       return false;
     }
-    const ni = this.host.deviceTargetNet(p);
+    const ni = this.host.devicesInsertCtl.deviceTargetNet(p);
     const net = p.networks[ni]!;
     let nextId = nextNodeId(p);
     const allocId = () => nextId++;
-    const baseY = this.host.deviceInsertBaseY(net);
+    const baseY = this.host.devicesInsertCtl.deviceInsertBaseY(net);
     const bs = wireVars
       ? bindings.map((b) => ({ ...b, var: this.ensurePouVar(p, b.var, b.ty) }))
       : bindings;
@@ -772,7 +772,7 @@ export class HaCtl {
       blocks: [...net.blocks, ...blocks],
       wires: [...net.wires, ...wires],
     };
-    this.host.commitPou(p);
+    this.host.devicesInsertCtl.commitPou(p);
     void this.attachLibSrc('homeassistant', 'ha_bridge.st');
     this.host.save();
     this.host.flash(`added Home Assistant group — ${bs.length} signals`);
@@ -1048,7 +1048,7 @@ export class HaCtl {
       /* create-new catalogs the signal (the project-level definition
          the HA tab lists) and inserts it in one go — same result as
          the HA tab's "add to FBD now" checked path. */
-      const pou = this.host.busDeviceTarget();
+      const pou = this.host.devicesInsertCtl.busDeviceTarget();
       if (!pou) {
         this.host.flash('add a POU first — HA signals become blocks in a program');
         return;
@@ -1616,7 +1616,7 @@ export class HaCtl {
           <button
             class="chip-btn"
             title="open the dedicated Home Assistant configuration tab"
-            @click=${() => this.host.gotoActivity('configure', 'homeassistant')}
+            @click=${() => this.host.alarmsEventsCtl.gotoActivity('configure', 'homeassistant')}
           >
             configure
           </button>
@@ -2151,7 +2151,7 @@ export class HaCtl {
       into the open FBD network + auto-attach its library source —
       the same flow the canvas palette uses. */
   addEntityBlock(i: PaletteItem, pou: Pou): void {
-    const ni = this.host.deviceTargetNet(pou);
+    const ni = this.host.devicesInsertCtl.deviceTargetNet(pou);
     const net = pou.networks[ni]!;
     const used = new Set(net.blocks.map((b) => b.instance ?? ''));
     let k = 1;
@@ -2168,7 +2168,7 @@ export class HaCtl {
       comment: '',
     };
     pou.networks[ni] = { ...net, blocks: [...net.blocks, blk] };
-    this.host.commitPou(pou);
+    this.host.devicesInsertCtl.commitPou(pou);
     if (i.lib && i.srcFile) void this.attachLibSrc(i.lib, i.srcFile);
     this.host.save();
     this.host.flash(`added ${i.type}`);
@@ -2196,14 +2196,14 @@ export class HaCtl {
 
   addAllBusDevices(slaves: BusSlave[], pou?: Pou, busPrefix = ''): void {
     let n = 0;
-    for (const s of slaves) if (this.host.addBusDevice(s, true, pou, busPrefix)) n++;
+    for (const s of slaves) if (this.host.devicesInsertCtl.addBusDevice(s, true, pou, busPrefix)) n++;
     if (n) this.host.save();
     this.host.flash(n ? `added + wired ${n} terminal(s)` : 'nothing to add');
   }
 
   /** mapped ✓ → open the POU/network containing the claiming block. */
   jumpToDevice(ref: { pouId: string; net: number }): void {
-    this.host.gotoActivity('program', 'explorer');
+    this.host.alarmsEventsCtl.gotoActivity('program', 'explorer');
     this.host.selNet = ref.net;
     this.host.openTab(ref.pouId, 'fbd');
   }

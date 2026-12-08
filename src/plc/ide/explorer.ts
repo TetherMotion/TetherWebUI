@@ -10,12 +10,6 @@ import { IdeShellState } from './shell-state';
 export abstract class IdeExplorer extends IdeShellState {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract addNetwork(...args: any[]): any;
-  protected abstract delTask(...args: any[]): any;
-  protected abstract detachSource(...args: any[]): any;
-  protected abstract gotoActivity(...args: any[]): any;
-  protected abstract moveNetwork(...args: any[]): any;
-  protected abstract onAttachLibrary(...args: any[]): any;
   protected abstract openProjectPicker(...args: any[]): any;
 
   /** The workbench sidebar tree — POUs, networks, globals, tasks,
@@ -44,21 +38,21 @@ export abstract class IdeExplorer extends IdeShellState {
           <button
             class="chip-btn"
             title="add a Program — top-level cyclic logic, bound to a task and run every scan"
-            @click=${() => this.onNewPou('program')}
+            @click=${() => this.persistCtl.onNewPou('program')}
           >
             +PRG
           </button>
           <button
             class="chip-btn"
             title="add a Function Block — reusable stateful logic with its own memory (timers, counters, edge detection)"
-            @click=${() => this.onNewPou('function_block')}
+            @click=${() => this.persistCtl.onNewPou('function_block')}
           >
             +FB
           </button>
           <button
             class="chip-btn"
             title="add a Function — stateless reusable logic; same inputs always give the same output"
-            @click=${() => this.onNewPou('function')}
+            @click=${() => this.persistCtl.onNewPou('function')}
           >
             +FN
           </button>
@@ -118,7 +112,7 @@ export abstract class IdeExplorer extends IdeShellState {
                     html`<div
                       class="plc-tree-net"
                       title="task ${t.name} — ${t.period_ns / 1e6}ms period"
-                      @click=${() => this.gotoActivity('configure', 'tasks')}
+                      @click=${() => this.alarmsEventsCtl.gotoActivity('configure', 'tasks')}
                       @contextmenu=${(e: MouseEvent) => this.taskMenu(e, ti)}
                     >
                       ${t.name} <span class="plc-dim">${t.period_ns / 1e6}ms</span>
@@ -137,7 +131,7 @@ export abstract class IdeExplorer extends IdeShellState {
               type="file"
               accept=".st,text/plain"
               hidden
-              @change=${(e: Event) => this.onAttachLibrary(e)}
+              @change=${(e: Event) => this.editorsDocsCtl.onAttachLibrary(e)}
             />
           </label>
         </div>
@@ -164,13 +158,13 @@ export abstract class IdeExplorer extends IdeShellState {
         html`<div
           class="plc-tree-net plc-tree-lib"
           @click=${() => {
-            this.gotoActivity('program', 'explorer');
+            this.alarmsEventsCtl.gotoActivity('program', 'explorer');
             this.openTab(n, 'lib');
           }}
           @contextmenu=${(e: MouseEvent) => this.libraryMenu(e, n)}
         >
           ${icon('code')} ${n} <span class="plc-dim">${this.project.stSources[n]!.length} B</span>
-          <button class="chip-btn" title="detach source" @click=${() => this.detachSource(n)}>
+          <button class="chip-btn" title="detach source" @click=${() => this.editorsDocsCtl.detachSource(n)}>
             ✕
           </button>
         </div>`,
@@ -190,7 +184,7 @@ export abstract class IdeExplorer extends IdeShellState {
       {
         label: 'Project settings…',
         title: 'open Configure → Project (manifest, sources, UI document)',
-        action: () => this.gotoActivity('configure', 'project'),
+        action: () => this.alarmsEventsCtl.gotoActivity('configure', 'project'),
       },
     ]);
   }
@@ -250,7 +244,7 @@ export abstract class IdeExplorer extends IdeShellState {
         disabled: i === 0,
         action: () => {
           this.selNet = i;
-          this.moveNetwork(pou, -1);
+          this.netTasksCtl.moveNetwork(pou, -1);
         },
       },
       {
@@ -259,19 +253,19 @@ export abstract class IdeExplorer extends IdeShellState {
         disabled: i >= pou.networks.length - 1,
         action: () => {
           this.selNet = i;
-          this.moveNetwork(pou, 1);
+          this.netTasksCtl.moveNetwork(pou, 1);
         },
       },
       { sep: true },
       {
         label: 'Add FBD network',
         title: 'append a new function-block diagram network to this POU',
-        action: () => this.addNetwork(pou, 'fbd'),
+        action: () => this.netTasksCtl.addNetwork(pou, 'fbd'),
       },
       {
         label: 'Add LD network',
         title: 'append a new ladder-diagram network to this POU',
-        action: () => this.addNetwork(pou, 'ld'),
+        action: () => this.netTasksCtl.addNetwork(pou, 'ld'),
       },
       { sep: true },
       {
@@ -310,13 +304,13 @@ export abstract class IdeExplorer extends IdeShellState {
       {
         label: 'Open Tasks settings',
         title: `edit ${t.name} — period ${t.period_ns / 1e6}ms, priority ${t.priority}, bound programs`,
-        action: () => this.gotoActivity('configure', 'tasks'),
+        action: () => this.alarmsEventsCtl.gotoActivity('configure', 'tasks'),
       },
       {
         label: 'Delete task',
         danger: true,
         title: `remove ${t.name} — its programs stop being scheduled`,
-        action: () => this.delTask(i),
+        action: () => this.netTasksCtl.delTask(i),
       },
     ]);
   }
@@ -328,7 +322,7 @@ export abstract class IdeExplorer extends IdeShellState {
         label: 'Open source',
         title: `open ${name} in the ST editor`,
         action: () => {
-          this.gotoActivity('program', 'explorer');
+          this.alarmsEventsCtl.gotoActivity('program', 'explorer');
           this.openTab(name, 'lib');
         },
       },
@@ -336,7 +330,7 @@ export abstract class IdeExplorer extends IdeShellState {
         label: 'Detach source',
         danger: true,
         title: `remove ${name} from the project — blocks using it will no longer resolve`,
-        action: () => this.detachSource(name),
+        action: () => this.editorsDocsCtl.detachSource(name),
       },
     ]);
   }

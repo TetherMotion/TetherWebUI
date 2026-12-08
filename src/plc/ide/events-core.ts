@@ -146,7 +146,7 @@ export class EventsCtl {
        frames reach hardware (imageTick only runs on the I/O Image pane) */
     if (Date.now() - this.lastLiveBusPoll > 4000) {
       this.lastLiveBusPoll = Date.now();
-      void this.host.refreshBus();
+      void this.host.busMgmtCtl.refreshBus();
     }
     try {
       const [prog, rt, forces, dbg, watches] = await Promise.all([
@@ -197,7 +197,7 @@ export class EventsCtl {
        the pump heartbeat is the only proof frames reach hardware */
     if (Date.now() - this.lastBusPoll > 5000) {
       this.lastBusPoll = Date.now();
-      void this.host.refreshBus();
+      void this.host.busMgmtCtl.refreshBus();
     }
     try {
       const st = await this.host.ctl.imageStats();

@@ -13,10 +13,6 @@ export abstract class IdeShellState extends IdeShellRender {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
   protected abstract ctlOp(...args: any[]): any;
-  protected abstract ensureMqttTimer(...args: any[]): any;
-  protected abstract eventsPane(...args: any[]): any;
-  protected abstract gotoActivity(...args: any[]): any;
-  protected abstract ioImageSection(...args: any[]): any;
   protected abstract iomapSection(...args: any[]): any;
   protected abstract librariesSection(...args: any[]): any;
   protected abstract onBuildDeploy(...args: any[]): any;
@@ -24,8 +20,6 @@ export abstract class IdeShellState extends IdeShellRender {
   protected abstract refreshCtl(...args: any[]): any;
   protected abstract runSection(...args: any[]): any;
   protected abstract servicesSection(...args: any[]): any;
-  protected abstract simulateSection(...args: any[]): any;
-  protected abstract tasksPane(...args: any[]): any;
   protected abstract tasksRtSection(...args: any[]): any;
   protected abstract tilesSection(...args: any[]): any;
 
@@ -127,7 +121,7 @@ export abstract class IdeShellState extends IdeShellRender {
       activity matches. Consumed by every update so it cannot leak into
       unrelated echoes; shell-driven activity forcing (operate mode)
       never sets it. */
-  protected navIntended?: Activity;
+  navIntended?: Activity;
 
   protected prevErrCount = 0;
   protected lastPlcStateJson = '';
@@ -165,7 +159,7 @@ export abstract class IdeShellState extends IdeShellRender {
 
   /** Navigate activities/sections (Program panes map to editor tabs). */
   navigate(activity: Activity, pane: Pane): void {
-    this.gotoActivity(activity, pane);
+    this.alarmsEventsCtl.gotoActivity(activity, pane);
   }
 
   /** Open the bottom dock on a tab (or close it). */
@@ -179,7 +173,7 @@ export abstract class IdeShellState extends IdeShellRender {
   openEditor(name: string, editor: EditorTab['editor'] = 'fbd'): void {
     const pou = this.project.fbd.pous.find((p) => p.name === name || p.id === name);
     if (pou) {
-      this.gotoActivity('program', 'explorer');
+      this.alarmsEventsCtl.gotoActivity('program', 'explorer');
       this.openTab(pou.id, editor);
     }
   }
@@ -217,13 +211,13 @@ export abstract class IdeShellState extends IdeShellRender {
         void this.refreshCtl();
         break;
       case 'new-program':
-        this.onNewPou('program');
+        this.persistCtl.onNewPou('program');
         break;
       case 'new-fb':
-        this.onNewPou('function_block');
+        this.persistCtl.onNewPou('function_block');
         break;
       case 'new-fn':
-        this.onNewPou('function');
+        this.persistCtl.onNewPou('function');
         break;
     }
   }
@@ -258,7 +252,7 @@ export abstract class IdeShellState extends IdeShellRender {
       const pou = this.project.fbd.pous.find((p) => p.name === name);
       if (pou) {
         this.selPou = pou.id;
-        this.gotoActivity('program', 'st');
+        this.alarmsEventsCtl.gotoActivity('program', 'st');
         if (d.offset !== undefined) {
           await this.updateComplete;
           const src = this.project.stSources[pou.name] ?? '';
@@ -274,14 +268,14 @@ export abstract class IdeShellState extends IdeShellRender {
       if (pou) {
         this.selPou = pou.id;
         this.selNet = d.fbd.sheet;
-        this.gotoActivity('program', 'fbd');
+        this.alarmsEventsCtl.gotoActivity('program', 'fbd');
       }
     }
   }
 
   /** commit any debounced st-editor edits before they can be lost
       (pane unmount) or missed (compile reads stSources, not the DOM) */
-  protected flushStEditors(): void {
+  flushStEditors(): void {
     this.querySelectorAll('st-editor').forEach((ed) =>
       (ed as HTMLElement & { flushPending?: () => void }).flushPending?.(),
     );
@@ -327,11 +321,11 @@ export abstract class IdeShellState extends IdeShellRender {
       case 'iomap':
         return this.iomapSection();
       case 'tasks':
-        return this.tasksPane();
+        return this.netTasksCtl.tasksPane();
       case 'libraries':
         return this.librariesSection();
       case 'services':
-        this.ensureMqttTimer();
+        this.alarmsEventsCtl.ensureMqttTimer();
         return this.servicesSection();
       case 'commissioning':
         return this.tilesSection('Commissioning');
@@ -346,16 +340,16 @@ export abstract class IdeShellState extends IdeShellRender {
       case 'alarms':
         /* 'alarms' folded into 'events' (Events & Alarms) — kept in the
            Pane union so stale lastPane/coerced values still resolve */
-        this.ensureMqttTimer();
+        this.alarmsEventsCtl.ensureMqttTimer();
         this.eventsCtl.ensureTrendTimer();
-        return this.eventsPane();
+        return this.alarmsEventsCtl.eventsPane();
       case 'ioimage':
         this.eventsCtl.ensureImageTimer();
-        return this.ioImageSection();
+        return this.inputSimCtl.ioImageSection();
       case 'diagnostics':
         return this.tilesSection('Diagnostics');
       case 'simulate':
-        return this.simulateSection();
+        return this.inputSimCtl.simulateSection();
       case 'explore':
         return this.tilesSection('Explore');
     }

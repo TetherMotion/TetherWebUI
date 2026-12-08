@@ -8,26 +8,15 @@ import { IdeStnav } from './stnav';
 export abstract class IdeShellRender extends IdeStnav {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract backendBanner(...args: any[]): any;
-  protected abstract curveDialog(...args: any[]): any;
-  protected abstract curveEditor(...args: any[]): any;
-  protected abstract detachSource(...args: any[]): any;
-  protected abstract devicesDoc(...args: any[]): any;
   protected abstract diagRows(...args: any[]): any;
   protected abstract explorerTree(...args: any[]): any;
-  protected abstract fbdPane(...args: any[]): any;
   protected abstract flushStEditors(...args: any[]): any;
-  protected abstract libEditor(...args: any[]): any;
-  protected abstract mergedEvents(...args: any[]): any;
   protected abstract onCheck(...args: any[]): any;
   protected abstract paneBody(...args: any[]): any;
   protected abstract projectPicker(...args: any[]): any;
   protected abstract refreshCtl(...args: any[]): any;
   protected abstract runHeader(...args: any[]): any;
   protected abstract selPouDetail(...args: any[]): any;
-  protected abstract stEditorArea(...args: any[]): any;
-  protected abstract tuneDialog(...args: any[]): any;
-  protected abstract tuneEditor(...args: any[]): any;
 
   render(): TemplateResult {
     const fbd = this.project.fbd;
@@ -43,7 +32,7 @@ export abstract class IdeShellRender extends IdeStnav {
           <button
             class="chip-btn"
             title="import a project file (.fbd.json / ST sources)"
-            @click=${this.onImport}
+            @click=${() => this.persistCtl.onImport()}
           >
             ${icon('file-input')} Import…
           </button>
@@ -59,7 +48,7 @@ export abstract class IdeShellRender extends IdeStnav {
           <button
             class="chip-btn"
             title="download the project as .fbd.json"
-            @click=${this.onExport}
+            @click=${() => this.persistCtl.onExport()}
           >
             ${icon('download')} Export .fbd.json
           </button>
@@ -75,7 +64,7 @@ export abstract class IdeShellRender extends IdeStnav {
           <button
             class="chip-btn"
             title="export the project as PLCopen XML"
-            @click=${this.onExportXml}
+            @click=${() => this.persistCtl.onExportXml()}
           >
             ${icon('file-code')} Export .xml
           </button>
@@ -88,7 +77,7 @@ export abstract class IdeShellRender extends IdeStnav {
             ${this.compiling ? 'checking…' : html`${icon('clipboard-check')} check`}
           </button>
           ${this.status ? html`<span class="plc-status">${this.status}</span>` : nothing}
-          ${this.suspendedTasksChip()}
+          ${this.persistCtl.suspendedTasksChip()}
           ${
             this.compileStatus
               ? html`<span
@@ -132,8 +121,8 @@ export abstract class IdeShellRender extends IdeStnav {
         ${this.inputDlg ? this.inputDialog() : nothing}
         ${this.confirmDlg ? this.confirmDialog() : nothing} ${this.shortcutsDialog()}
         ${this.projPickerOpen ? this.projectPicker() : nothing}
-        ${this.curveDlg ? this.curveDialog() : nothing}
-        ${this.tuneDlg ? this.tuneDialog() : nothing}
+        ${this.curveDlg ? this.editorsDocsCtl.curveDialog() : nothing}
+        ${this.tuneDlg ? this.editorsDocsCtl.tuneDialog() : nothing}
       </div>
     `;
   }
@@ -236,7 +225,7 @@ export abstract class IdeShellRender extends IdeStnav {
   protected workbench(): TemplateResult {
     const tab = this.tabs.find((t) => t.key === this.activeTab);
     return html`
-      ${this.ctlOk === false ? this.backendBanner() : nothing}
+      ${this.ctlOk === false ? this.alarmsEventsCtl.backendBanner() : nothing}
       <div class="plc-workbench">
         ${
           this.sideCollapsed
@@ -399,19 +388,19 @@ export abstract class IdeShellRender extends IdeStnav {
     }
     switch (tab.editor) {
       case 'fbd':
-        return this.fbdPane();
+        return this.editorsDocsCtl.fbdPane();
       case 'st':
-        return this.stEditorArea();
+        return this.editorsDocsCtl.stEditorArea();
       case 'curve':
-        return this.curveEditor();
+        return this.editorsDocsCtl.curveEditor();
       case 'tune':
-        return this.tuneEditor();
+        return this.editorsDocsCtl.tuneEditor();
       case 'lib':
-        return this.libEditor(tab.key);
+        return this.editorsDocsCtl.libEditor(tab.key);
       case 'globals':
         return this.ifaceVarsCtl.globalsDetail();
       case 'devices':
-        return this.devicesDoc();
+        return this.devicesInsertCtl.devicesDoc();
     }
   }
 
@@ -432,7 +421,7 @@ export abstract class IdeShellRender extends IdeStnav {
         <button
           class="chip-btn"
           title="detach this library source from the project"
-          @click=${() => this.detachSource(tab.key)}
+          @click=${() => this.editorsDocsCtl.detachSource(tab.key)}
         >
           detach
         </button>
@@ -507,7 +496,7 @@ export abstract class IdeShellRender extends IdeStnav {
       case 'watch':
         return this.watchCtl.watchPane();
       case 'events':
-        return this.mergedEvents();
+        return this.alarmsEventsCtl.mergedEvents();
     }
   }
 

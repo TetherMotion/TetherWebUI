@@ -5,25 +5,25 @@ import { projectSources } from '../build';
 import { parseAt, projectIoBindingsEx, typeSize, type ProjectBinding } from '../deploymap';
 import { defaultCodec, IEC_SCALARS, hex } from '../typedval';
 import { safeDecode } from './utils';
-import { IdeNetworksTasks } from './networks-tasks';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdeInputSim extends IdeNetworksTasks {
+export class InputSimCtl {
+  constructor(private host: TetherPlcIde) {}
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract ctlOfflineNote(...args: any[]): any;
 
-  protected inputSimSyms = new Map<string, DbgSym | null>();
+  readonly inputSimSyms = new Map<string, DbgSym | null>();
 
   /** resolve a binding to its debug symbol — qualified first, then the
       bare variable name (the symmap indexes both spellings in practice). */
-  protected async inputSimResolve(name: string): Promise<DbgSym | undefined> {
+  async inputSimResolve(name: string): Promise<DbgSym | undefined> {
     if (this.inputSimSyms.has(name)) return this.inputSimSyms.get(name) ?? undefined;
     let sym: DbgSym | undefined;
     const bare = name.replace(/^⚙ /, '').split('.').pop()!;
     const qualified = name.replace(/^⚙ /, '');
     for (const cand of qualified === bare ? [bare] : [qualified, bare]) {
       try {
-        sym = await this.ctl.dbgResolve(cand);
+        sym = await this.host.ctl.dbgResolve(cand);
         break;
       } catch {
         /* try the next spelling */
@@ -34,10 +34,10 @@ export abstract class IdeInputSim extends IdeNetworksTasks {
   }
 
   /** force/clear one input binding from the simulation panel. */
-  protected async inputSimForce(b: ProjectBinding, text: string): Promise<void> {
+  async inputSimForce(b: ProjectBinding, text: string): Promise<void> {
     const sym = await this.inputSimResolve(b.name);
     if (!sym) {
-      this.flash(`${b.name}: not in the running program's symmap — deploy first?`);
+      this.host.flash(`${b.name}: not in the running program's symmap — deploy first?`);
       return;
     }
     const size = typeSize(b.type);
@@ -48,33 +48,33 @@ export abstract class IdeInputSim extends IdeNetworksTasks {
     try {
       bytes = codec.encode(text);
     } catch (e) {
-      this.flash(`${b.name}: ${ctlErrText(e)}`);
+      this.host.flash(`${b.name}: ${ctlErrText(e)}`);
       return;
     }
     try {
-      await this.ctl.dbgForce(sym.offset, bytes);
-      this.flash(`${b.name} := ${text} — input forced (clear to release)`);
+      await this.host.ctl.dbgForce(sym.offset, bytes);
+      this.host.flash(`${b.name} := ${text} — input forced (clear to release)`);
     } catch (e) {
-      this.flash(`cannot force ${b.name}: ${ctlErrText(e)}`);
+      this.host.flash(`cannot force ${b.name}: ${ctlErrText(e)}`);
     }
-    this.forces = await this.ctl.dbgForceList().catch(() => this.forces);
-    this.requestUpdate();
+    this.host.forces = await this.host.ctl.dbgForceList().catch(() => this.host.forces);
+    this.host.requestUpdate();
   }
 
-  protected async inputSimClear(b: ProjectBinding): Promise<void> {
+  async inputSimClear(b: ProjectBinding): Promise<void> {
     const sym = await this.inputSimResolve(b.name);
-    if (!sym || !this.forces) return;
-    const hit = this.forces.filter((f) => f.offset === sym.offset);
-    for (const f of hit) await this.ctl.dbgForceClear(f.handle).catch(() => undefined);
-    if (hit.length) this.flash(`${b.name}: force cleared`);
-    this.forces = await this.ctl.dbgForceList().catch(() => this.forces);
-    this.requestUpdate();
+    if (!sym || !this.host.forces) return;
+    const hit = this.host.forces.filter((f) => f.offset === sym.offset);
+    for (const f of hit) await this.host.ctl.dbgForceClear(f.handle).catch(() => undefined);
+    if (hit.length) this.host.flash(`${b.name}: force cleared`);
+    this.host.forces = await this.host.ctl.dbgForceList().catch(() => this.host.forces);
+    this.host.requestUpdate();
   }
 
   /** live value of a binding decoded from the polled image bytes. */
-  protected inputSimLive(b: ProjectBinding): string {
+  inputSimLive(b: ProjectBinding): string {
     const a = parseAt(b.at);
-    const img = a?.region === 'Q' ? this.imgOut : this.imgIn;
+    const img = a?.region === 'Q' ? this.host.imgOut : this.host.imgIn;
     if (!a || !img) return '—';
     if (a.width === 'X') {
       const byte = img[a.byte];
@@ -93,16 +93,16 @@ export abstract class IdeInputSim extends IdeNetworksTasks {
   /** Input simulation — every %I binding as a live row with one-click
       force. This is the no-hardware test loop: toggle inputs here and
       watch the logic react on the canvas/watch pane. */
-  protected inputSimCard(): TemplateResult | typeof nothing {
-    const binds = projectIoBindingsEx(this.project).filter((b) => b.at.startsWith('%I'));
+  inputSimCard(): TemplateResult | typeof nothing {
+    const binds = projectIoBindingsEx(this.host.project).filter((b) => b.at.startsWith('%I'));
     if (!binds.length) return nothing;
     /* resolve once per binding in the background — the map gains a key
        (or null) after the first attempt, so this cannot loop */
-    if (this.ctlOk !== false)
+    if (this.host.ctlOk !== false)
       for (const b of binds)
         if (!this.inputSimSyms.has(b.name))
-          void this.inputSimResolve(b.name).then(() => this.requestUpdate());
-    const forcedOffs = new Set((this.forces ?? []).map((f) => f.offset));
+          void this.inputSimResolve(b.name).then(() => this.host.requestUpdate());
+    const forcedOffs = new Set((this.host.forces ?? []).map((f) => f.offset));
     const row = (b: ProjectBinding) => {
       const sym = this.inputSimSyms.get(b.name);
       const forced = sym ? forcedOffs.has(sym.offset) : false;
@@ -183,7 +183,7 @@ export abstract class IdeInputSim extends IdeNetworksTasks {
   }
 
   /** decode one %I/%Q binding's live value out of the image bytes. */
-  protected ioBindingValue(b: ProjectBinding, bytes?: Uint8Array): string {
+  ioBindingValue(b: ProjectBinding, bytes?: Uint8Array): string {
     const a = parseAt(b.at);
     if (!a || !bytes?.length) return '—';
     const size = a.width === 'X' || a.width === 'B' ? 1 : a.width === 'W' ? 2 : a.width === 'D' ? 4 : 8;
@@ -201,7 +201,7 @@ export abstract class IdeInputSim extends IdeNetworksTasks {
   }
 
   /** human explanation of an AT address for tooltips. */
-  protected atExplain(at: string): string {
+  atExplain(at: string): string {
     const a = parseAt(at);
     if (!a) return at;
     const region =
@@ -223,7 +223,7 @@ export abstract class IdeInputSim extends IdeNetworksTasks {
 
   /** one row per %I/%Q binding — grouped by device/POU, state as a
       scannable ON/OFF chip rather than raw TRUE/FALSE text. */
-  protected ioBindingTable(
+  ioBindingTable(
     region: 'I' | 'Q',
     bytes: Uint8Array | undefined,
     binds: ProjectBinding[],
@@ -274,8 +274,8 @@ export abstract class IdeInputSim extends IdeNetworksTasks {
       image can show outputs ON while a dead pump means nothing reaches
       hardware. Polled with the bus list; only shown when a configured
       bus's heartbeat is stale/dead. */
-  protected wireWarning(): TemplateResult | typeof nothing {
-    const bad = (this.busData?.buses ?? []).filter(
+  wireWarning(): TemplateResult | typeof nothing {
+    const bad = (this.host.busData?.buses ?? []).filter(
       (b) => b.wire === 'dead' || b.wire === 'stale',
     );
     if (!bad.length) return nothing;
@@ -290,11 +290,11 @@ export abstract class IdeInputSim extends IdeNetworksTasks {
     </div>`;
   }
 
-  protected ioImageSection(): TemplateResult {
+  ioImageSection(): TemplateResult {
     const dump = (region: 'I' | 'Q', bytes?: Uint8Array) => {
       if (!bytes?.length)
         return html`<p class="plc-dim">
-          ${this.ctlOk === false ? 'backend offline — no image data' : `no %${region} bytes (size 0?)`}
+          ${this.host.ctlOk === false ? 'backend offline — no image data' : `no %${region} bytes (size 0?)`}
         </p>`;
       const rows: TemplateResult[] = [];
       for (let off = 0; off < bytes.length; off += 16) {
@@ -314,7 +314,7 @@ export abstract class IdeInputSim extends IdeNetworksTasks {
         </tbody>
       </table>`;
     };
-    const binds = projectIoBindingsEx(this.project).filter(
+    const binds = projectIoBindingsEx(this.host.project).filter(
       (b) => b.at.startsWith('%I') || b.at.startsWith('%Q'),
     );
     const region = (
@@ -352,10 +352,10 @@ export abstract class IdeInputSim extends IdeNetworksTasks {
           <b>%QX0.0</b> just names the spot: %Q output memory, byte 0, bit 0 —
           here that's your EL2004's first channel.
         </p>
-        ${this.ctlOk === false ? this.ctlOfflineNote() : nothing} ${this.inputSimCard()}
+        ${this.host.ctlOk === false ? this.host.alarmsEventsCtl.ctlOfflineNote() : nothing} ${this.inputSimCard()}
         ${this.wireWarning()}
-        ${region('I', 'devices → program', this.imgIn, this.imgInSize)}
-        ${region('Q', 'program → devices', this.imgOut, this.imgOutSize)}
+        ${region('I', 'devices → program', this.host.imgIn, this.host.imgInSize)}
+        ${region('Q', 'program → devices', this.host.imgOut, this.host.imgOutSize)}
       </div>
     `;
   }
@@ -363,7 +363,7 @@ export abstract class IdeInputSim extends IdeNetworksTasks {
   /** Simulate — deterministic step-file runs against tether-plc-sim,
       no live target needed. Sources compile through the same path as
       build&deploy; the sim runs server-side via the sim_run meta-op. */
-  protected simulateSection(): TemplateResult {
+  simulateSection(): TemplateResult {
     return html`
       <div class="tile-scroll">
         <h3>
@@ -383,54 +383,54 @@ export abstract class IdeInputSim extends IdeNetworksTasks {
           class="fbd-textarea plc-simsteps"
           rows="10"
           spellcheck="false"
-          .value=${this.simSteps}
-          @input=${(e: Event) => (this.simSteps = (e.target as HTMLTextAreaElement).value)}
+          .value=${this.host.simSteps}
+          @input=${(e: Event) => (this.host.simSteps = (e.target as HTMLTextAreaElement).value)}
         ></textarea>
         <div class="plc-ops">
           <button
             class="chip-btn"
             title="compile the project and replay the step file in tether-plc-sim"
-            ?disabled=${this.simBusy}
+            ?disabled=${this.host.simBusy}
             @click=${() => void this.onSimRun()}
           >
-            ${this.simBusy ? 'running…' : 'compile & run'}
+            ${this.host.simBusy ? 'running…' : 'compile & run'}
           </button>
-          ${this.simOut ? html`<span class="plc-dim">${this.simVerdict()}</span>` : nothing}
+          ${this.host.simOut ? html`<span class="plc-dim">${this.simVerdict()}</span>` : nothing}
         </div>
-        ${this.simOut ? html`<pre class="plc-dim plc-simlog">${this.simOut}</pre>` : nothing}
+        ${this.host.simOut ? html`<pre class="plc-dim plc-simlog">${this.host.simOut}</pre>` : nothing}
       </div>
     `;
   }
 
-  protected simVerdict(): string {
-    const m = /(\d+) pass,\s*(\d+) fail/.exec(this.simOut);
-    if (!m) return this.simOut.includes('exit 0') ? 'passed' : 'see output';
+  simVerdict(): string {
+    const m = /(\d+) pass,\s*(\d+) fail/.exec(this.host.simOut);
+    if (!m) return this.host.simOut.includes('exit 0') ? 'passed' : 'see output';
     return m[2] === '0' ? `✓ ${m[1]} passed` : `✗ ${m[2]} failed / ${m[1]} passed`;
   }
 
-  protected async onSimRun(): Promise<void> {
-    this.simBusy = true;
-    this.simOut = '';
-    this.requestUpdate();
+  async onSimRun(): Promise<void> {
+    this.host.simBusy = true;
+    this.host.simOut = '';
+    this.host.requestUpdate();
     try {
-      await this.ensureLibSources();
-      const { files } = projectSources(this.project);
-      const r = await this.ctl.meta<{ exit: number; output: string; compile?: unknown }>(
+      await this.host.ensureLibSources();
+      const { files } = projectSources(this.host.project);
+      const r = await this.host.ctl.meta<{ exit: number; output: string; compile?: unknown }>(
         'sim_run',
         {
           files,
-          steps: this.simSteps,
-          in: this.mapRows?.inSize ?? 64,
-          out: this.mapRows?.outSize ?? 64,
+          steps: this.host.simSteps,
+          in: this.host.mapRows?.inSize ?? 64,
+          out: this.host.mapRows?.outSize ?? 64,
         },
       );
-      this.simOut = (r.output ?? '(no output)').trimEnd();
-      if (r.exit !== 0 && !this.simOut) this.simOut = `sim exited ${r.exit}`;
+      this.host.simOut = (r.output ?? '(no output)').trimEnd();
+      if (r.exit !== 0 && !this.host.simOut) this.host.simOut = `sim exited ${r.exit}`;
     } catch (e) {
-      this.simOut = `sim_run failed: ${ctlErrText(e)}`;
+      this.host.simOut = `sim_run failed: ${ctlErrText(e)}`;
     } finally {
-      this.simBusy = false;
-      this.requestUpdate();
+      this.host.simBusy = false;
+      this.host.requestUpdate();
     }
   }
 

@@ -56,7 +56,7 @@ export abstract class IdeDeployCtl extends IdeProjectPane {
         this.flash('deploy cancelled — shadow run is the state-preserving path');
         return;
       }
-      this.inputSimSyms.clear();
+      this.inputSimCtl.inputSimSyms.clear();
       this.flash('deploying…');
       this.deployFrac = 0;
       const uuid = await this.ctl.deploy(pkg, 0, (f) => {

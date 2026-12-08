@@ -91,7 +91,7 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
     this.openTab(stem, 'lib');
   }
 
-  protected queueFileSync(key: string): void {
+  queueFileSync(key: string): void {
     this.fileDirty.add(key);
     if (this.fileSyncTimer !== undefined) clearTimeout(this.fileSyncTimer);
     this.fileSyncTimer = window.setTimeout(() => void this.flushFileSync(), 800);
@@ -249,7 +249,7 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
               title="project settings — manifest, files and git live under Configure → Project"
               @click=${() => {
                 this.projPickerOpen = false;
-                this.gotoActivity('configure', 'project');
+                this.alarmsEventsCtl.gotoActivity('configure', 'project');
               }}
             >
               project settings…
@@ -633,7 +633,7 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
         return html`<span
           class="plc-busstat plc-busstat-run"
           title="managed pump pid ${a.pid ?? '?'} — ${a.wire === 'live' ? 'wire heartbeat live, frames reaching hardware' : 'pump alive'}"
-          >${name}: running${this.wireChip(a)}</span
+          >${name}: running${this.busMgmtCtl.wireChip(a)}</span
         >`;
       if (a)
         return html`<span

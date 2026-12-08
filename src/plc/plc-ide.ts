@@ -18,6 +18,13 @@ import { HaCtl } from './ide/ha';
 import { TargetCtl } from './ide/target-discovery';
 import { IfaceVarsCtl } from './ide/iface-vars';
 import { EventsCtl } from './ide/events-core';
+import { NetTasksCtl } from './ide/networks-tasks';
+import { PersistCtl } from './ide/persistence';
+import { InputSimCtl } from './ide/input-sim';
+import { DevicesInsertCtl } from './ide/devices-insert';
+import { AlarmsEventsCtl } from './ide/alarms-events';
+import { EditorsDocsCtl } from './ide/editors-documents';
+import { BusMgmtCtl } from './ide/bus-management';
 
 export type { Activity, BusArtifact, DockTab, Pane, PlcStatePayload } from './ide/types';
 export { SECTIONS } from './ide/config';
@@ -33,6 +40,13 @@ export class TetherPlcIde extends IdeDeployCtl {
   readonly targetCtl = new TargetCtl(this);
   readonly ifaceVarsCtl = new IfaceVarsCtl(this);
   readonly eventsCtl = new EventsCtl(this);
+  readonly netTasksCtl = new NetTasksCtl(this);
+  readonly persistCtl = new PersistCtl(this);
+  readonly inputSimCtl = new InputSimCtl(this);
+  readonly devicesInsertCtl = new DevicesInsertCtl(this);
+  readonly alarmsEventsCtl = new AlarmsEventsCtl(this);
+  readonly editorsDocsCtl = new EditorsDocsCtl(this);
+  readonly busMgmtCtl = new BusMgmtCtl(this);
 }
 
 customElements.define('tether-plc-ide', TetherPlcIde);

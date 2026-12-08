@@ -1,6 +1,7 @@
 /** composition layer: lifecycle, dialogs, templates, history and catalog loading. */
 import { html, nothing } from 'lit';
 import { deleteSnapshot, diffSummary, getSnapshot, historyIndex, pushSnapshot } from '../history';
+import { saveProject, saveProjectRemote } from '../store';
 import {
   blockSource,
   catalogGroups,
@@ -17,18 +18,35 @@ import {
   type ProjectTemplate,
 } from '../templates';
 import { icon } from '../../icons';
-import { TEMPLATE_ICONS } from './config';
+import { SECTIONS, TEMPLATE_ICONS } from './config';
+import type { Activity, Pane } from './types';
 import { IdeCoreState } from './core-state';
 
 export abstract class IdeCoreLifecycle extends IdeCoreState {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
   protected abstract fileSyncTimer?: any;
-  protected abstract flash(...args: any[]): any;
   protected abstract flushFileSync(...args: any[]): any;
   protected abstract refreshCtl(...args: any[]): any;
-  protected abstract save(...args: any[]): any;
-  protected abstract syncHub(...args: any[]): any;
+  protected abstract flushStEditors(...args: any[]): any;
+
+  save(): void {
+    pushSnapshot(this.project, `auto ${new Date().toLocaleTimeString()}`, true);
+    saveProject(this.project);
+    this.localDirty = true;
+    /* persist into the backend project manifest (best-effort,
+       fire-and-forget — no project open / backend down = no-op) */
+    void saveProjectRemote(this.ctl, this.project).catch(() => {});
+    this.requestUpdate();
+  }
+
+  flash(msg: string): void {
+    this.status = msg;
+    setTimeout(() => {
+      this.status = '';
+      this.requestUpdate();
+    }, 3000);
+  }
 
   createRenderRoot(): this {
     return this;
@@ -50,10 +68,40 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
     }
   };
 
+  /** last visible pane per activity — restored when the user
+      switches back (see willUpdate coercion). */
+  lastPane: Partial<Record<Activity, Pane>> = {};
+
+  willUpdate(changed: Map<string, unknown>): void {
+    if (changed.has('hub')) this.persistCtl.syncHub();
+    const oldActivity = changed.get('activity') as Activity | undefined;
+    if (oldActivity && oldActivity !== this.activity) {
+      /* `changed.get('pane')` is the pane that was actually showing under
+         the old activity — gotoActivity may have already overwritten it */
+      const prevPane = (changed.get('pane') as Pane | undefined) ?? this.pane;
+      if (SECTIONS[oldActivity].some((s) => s.id === prevPane))
+        this.lastPane[oldActivity] = prevPane;
+    }
+    /* keep the visible section inside the active activity — the shell
+       drives `activity` and may hand the IDE a pane id from another
+       one (e.g. a deep link from Debug while still on Program) */
+    if (changed.has('activity') || changed.has('pane')) {
+      const valid = SECTIONS[this.activity]?.some((s) => s.id === this.pane);
+      if (!valid) {
+        const remembered = this.lastPane[this.activity];
+        this.pane =
+          remembered && SECTIONS[this.activity].some((s) => s.id === remembered)
+            ? remembered
+            : (SECTIONS[this.activity]?.[0]?.id ?? 'explorer');
+      }
+    }
+    if (changed.has('pane')) this.flushStEditors();
+  }
+
   connectedCallback(): void {
     super.connectedCallback();
     this.addEventListener('keydown', this.onGlobalKey);
-    this.syncHub();
+    this.persistCtl.syncHub();
     void this.loadCatalog();
     /* bring the ctl plane up on load: status, /ws event subscription,
        and the one-shot manifest.ui → project hydrate all live inside
@@ -459,7 +507,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
       — the user never attaches libraries by hand; if a generated or
       dropped block uses `FB_X`, its source silently joins the project
       so the next compile is self-contained. */
-  protected async ensureLibSources(): Promise<void> {
+  async ensureLibSources(): Promise<void> {
     if (!this.catalogLibs?.length) await this.loadCatalog();
     const libs = this.catalogLibs ?? [];
     if (!libs.length) return;
@@ -485,7 +533,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
   }
 
   /** Canvas placed a catalog block — attach its library source. */
-  protected onNeedLibSrc(e: CustomEvent<{ lib: string; file: string }>): void {
+  onNeedLibSrc(e: CustomEvent<{ lib: string; file: string }>): void {
     void this.haCtl.attachLibSrc(e.detail.lib, e.detail.file);
   }
 

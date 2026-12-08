@@ -16,20 +16,19 @@ import { Pou } from '../model';
 import { writeScalar } from '../mon';
 import type { CatalogEntry } from '../../protocol';
 import { codecForSym } from './utils';
-import { IdePersistence } from './persistence';
+import { IdeCoreLifecycle } from './core-lifecycle';
 
-export abstract class IdeStnav extends IdePersistence {
+export abstract class IdeStnav extends IdeCoreLifecycle {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
   protected abstract ctlOp(...args: any[]): any;
-  protected abstract gotoActivity(...args: any[]): any;
   protected abstract refreshCtl(...args: any[]): any;
 
-  protected stNavWorld(): StWorld {
+  stNavWorld(): StWorld {
     return stWorld({ fbd: this.project.fbd, stSources: this.project.stSources });
   }
 
-  protected onStNav(e: CustomEvent<StNavEvent>): void {
+  onStNav(e: CustomEvent<StNavEvent>): void {
     const d = e.detail;
     const pou = this.project.fbd.pous.find((p) => p.id === this.selPou) ?? this.project.fbd.pous[0];
     if (!pou) return;
@@ -44,7 +43,7 @@ export abstract class IdeStnav extends IdePersistence {
   /** gutter lines for an st-editor buffer: line → armed. Memoized — the
       editor reconfigures its gutter whenever the Map identity changes,
       so identical sets must reuse the object. */
-  protected breakLinesFor(pouName: string): Map<number, boolean> {
+  breakLinesFor(pouName: string): Map<number, boolean> {
     const bps = (this.project.srcBreaks ?? []).filter((b) => b.pou === pouName);
     const sig = bps
       .map((b) => `${b.line}:${this.bpHandles.has(`${b.pou}:${b.line}`) ? 1 : 0}`)
@@ -62,7 +61,7 @@ export abstract class IdeStnav extends IdePersistence {
       opens the expression dialog instead of arming the derived
       changed() default — any trigger expression over symmap paths is
       valid (see Debug → Tasks → arm expr). */
-  protected onStBreak(pouName: string, line: number, custom = false, text?: string): void {
+  onStBreak(pouName: string, line: number, custom = false, text?: string): void {
     const bps = this.project.srcBreaks ?? [];
     const idx = bps.findIndex((b) => b.pou === pouName && b.line === line);
     const key = `${pouName}:${line}`;
@@ -295,11 +294,11 @@ export abstract class IdeStnav extends IdePersistence {
     if (pou) {
       this.selPou = pou.id;
       this.selLib = undefined;
-      this.gotoActivity('program', 'st');
+      this.alarmsEventsCtl.gotoActivity('program', 'st');
     } else if (this.project.stSources[pouName]) {
       this.selLib = pouName;
       this.selPou = '';
-      this.gotoActivity('program', 'st');
+      this.alarmsEventsCtl.gotoActivity('program', 'st');
     } else {
       /* lib file whose key differs from the POU name — find the source
          that declares it */
@@ -311,7 +310,7 @@ export abstract class IdeStnav extends IdePersistence {
       if (!key) return false;
       this.selLib = key;
       this.selPou = '';
-      this.gotoActivity('program', 'st');
+      this.alarmsEventsCtl.gotoActivity('program', 'st');
       pouName = key;
     }
     if (off !== undefined) {
@@ -343,7 +342,7 @@ export abstract class IdeStnav extends IdePersistence {
           if (pou) {
             this.selPou = pou.id;
             this.selLib = undefined;
-            this.gotoActivity('program', 'st');
+            this.alarmsEventsCtl.gotoActivity('program', 'st');
           }
         }
         return;
@@ -376,7 +375,7 @@ export abstract class IdeStnav extends IdePersistence {
     }
   }
 
-  protected onUsageClick(u: Usage): void {
+  onUsageClick(u: Usage): void {
     if (!u.where.startsWith('st:')) return;
     void this.openStSource(u.where.slice(3), u.offset);
   }

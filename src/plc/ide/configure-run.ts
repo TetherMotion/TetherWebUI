@@ -2,9 +2,9 @@
 import { html, nothing, TemplateResult } from 'lit';
 import { icon } from '../../icons';
 import { rtSummary } from './utils';
-import { IdeDevicesInsert } from './devices-insert';
+import { IdeExplorer } from './explorer';
 
-export abstract class IdeConfigureRun extends IdeDevicesInsert {
+export abstract class IdeConfigureRun extends IdeExplorer {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
   protected abstract ctlOp(...args: any[]): any;
@@ -66,7 +66,7 @@ export abstract class IdeConfigureRun extends IdeDevicesInsert {
           integration and similar. A service that is not <em>connected</em> here explains why
           nothing arrives on the other side.
         </p>
-        ${this.ctlOk === false ? this.ctlOfflineNote() : nothing} ${this.mqttBrokersCard()}
+        ${this.ctlOk === false ? this.alarmsEventsCtl.ctlOfflineNote() : nothing} ${this.alarmsEventsCtl.mqttBrokersCard()}
       </div>
     `;
   }
@@ -237,7 +237,7 @@ export abstract class IdeConfigureRun extends IdeDevicesInsert {
             refresh
           </button>
         </div>
-        ${this.ctlOk === false ? this.ctlOfflineNote() : nothing}
+        ${this.ctlOk === false ? this.alarmsEventsCtl.ctlOfflineNote() : nothing}
         ${this.ctlErr ? html`<p class="fbd-warn">${this.ctlErr}</p>` : nothing}
         ${this.prog ? this.progTable(this.prog) : nothing} ${this.debugCtl.shadowCard()}
         ${this.retain ? this.retainOd.retainCard(this.retain) : nothing} ${this.retainOd.odCard()}
@@ -257,7 +257,7 @@ export abstract class IdeConfigureRun extends IdeDevicesInsert {
           freeze execution on a condition (trigger), or record per-cycle value history with the
           flight recorder. For simply watching values, the Watch section is the easier tool.
         </p>
-        ${this.ctlOk === false ? this.ctlOfflineNote() : nothing}
+        ${this.ctlOk === false ? this.alarmsEventsCtl.ctlOfflineNote() : nothing}
         ${
           this.dbg
             ? this.debugCtl.debugCard(this.dbg)

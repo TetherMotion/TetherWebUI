@@ -5,52 +5,52 @@ import { ALARM_OPS, buildAlarmPou, defaultRule, type AlarmRule } from '../alarms
 import { codecsForSize, hex } from '../typedval';
 import type { Activity, Pane } from './types';
 import { sparkline } from './utils';
-import { IdeInputSim } from './input-sim';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdeAlarmsEvents extends IdeInputSim {
+export class AlarmsEventsCtl {
+  constructor(private host: TetherPlcIde) {}
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract refreshCtl(...args: any[]): any;
 
-  protected alarmRules(): AlarmRule[] {
-    if (!this.project.alarms) this.project.alarms = [];
-    return this.project.alarms;
+  alarmRules(): AlarmRule[] {
+    if (!this.host.project.alarms) this.host.project.alarms = [];
+    return this.host.project.alarms;
   }
 
-  protected setAlarmRule(i: number, k: keyof AlarmRule, v: string): void {
+  setAlarmRule(i: number, k: keyof AlarmRule, v: string): void {
     const r = this.alarmRules()[i];
     if (!r) return;
     if (k === 'priority')
       (r as unknown as Record<string, number>).priority = Math.max(0, Math.min(3, Number(v) || 0));
     else if (k === 'op') (r as unknown as Record<string, string>).op = v;
     else (r as unknown as Record<string, string>)[k] = v;
-    this.save();
-    this.requestUpdate();
+    this.host.save();
+    this.host.requestUpdate();
   }
 
-  protected addAlarmRule(): void {
+  addAlarmRule(): void {
     const rules = this.alarmRules();
     const id = Math.max(0, ...rules.map((r) => r.id)) + 1;
     rules.push(defaultRule(id));
-    this.save();
-    this.requestUpdate();
+    this.host.save();
+    this.host.requestUpdate();
   }
 
-  protected delAlarmRule(i: number): void {
+  delAlarmRule(i: number): void {
     this.alarmRules().splice(i, 1);
-    this.save();
-    this.requestUpdate();
+    this.host.save();
+    this.host.requestUpdate();
   }
 
   /** (re)generate the AlarmRules FBD program + ensure a task runs it. */
-  protected buildAlarmProgram(): void {
+  buildAlarmProgram(): void {
     const rules = this.alarmRules();
     const pou = buildAlarmPou(rules);
-    const idx = this.project.fbd.pous.findIndex((p) => p.name === 'AlarmRules');
-    if (idx >= 0) this.project.fbd.pous[idx] = pou;
-    else this.project.fbd.pous.push(pou);
+    const idx = this.host.project.fbd.pous.findIndex((p) => p.name === 'AlarmRules');
+    if (idx >= 0) this.host.project.fbd.pous[idx] = pou;
+    else this.host.project.fbd.pous.push(pou);
     /* run it on the first task (create MAIN if none) */
-    const fbd = this.project.fbd;
+    const fbd = this.host.project.fbd;
     if (!fbd.tasks.length) {
       fbd.tasks.push({ name: 'MAIN', period_ns: 100000000, priority: 0, programs: [] } as never);
     }
@@ -58,13 +58,13 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
     t.programs = t.programs ?? [];
     if (!t.programs.includes('p_alarms') && !t.programs.includes('AlarmRules'))
       t.programs.push('p_alarms');
-    this.save();
-    this.flash(`AlarmRules program built (${rules.length} rules)`);
-    this.selPou = pou.id;
+    this.host.save();
+    this.host.flash(`AlarmRules program built (${rules.length} rules)`);
+    this.host.selPou = pou.id;
     this.gotoActivity('program', 'fbd');
   }
 
-  protected alarmRulesEditor(): TemplateResult {
+  alarmRulesEditor(): TemplateResult {
     const rules = this.alarmRules();
     return html`
       <div class="plc-ops">
@@ -85,9 +85,9 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
                 class="chip-btn"
                 title="remove all alarm rules"
                 @click=${() => {
-                  this.project.alarms = [];
-                  this.save();
-                  this.requestUpdate();
+                  this.host.project.alarms = [];
+                  this.host.save();
+                  this.host.requestUpdate();
                 }}
               >
                 clear
@@ -200,9 +200,9 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
        shell's own activity forcing (operate mode drives
        .activity='program' on the hidden IDE) pass as user navigation
        and revert the user's activity choice */
-    this.navIntended = activity;
-    this.activity = activity;
-    this.pane = pane;
+    this.host.navIntended = activity;
+    this.host.activity = activity;
+    this.host.pane = pane;
     if (activity === 'program') this.programNav(pane);
     /* no plc-navigate dispatch here — updated() in shell-state reports
        every effective navigation exactly once per (activity, pane),
@@ -212,24 +212,24 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
 
   /** Program-activity deep links: section ids translate to the tab the
       document opens in ('st' → ST tab of selPou, 'fbd' → FBD tab…). */
-  protected programNav(pane: Pane): void {
+  programNav(pane: Pane): void {
     if (pane === 'st') {
-      if (this.selLib) this.openTab(this.selLib, 'lib');
-      else if (this.selPou && this.selPou !== '__globals' && this.selPou !== '__devices')
-        this.openTab(this.selPou, 'st');
+      if (this.host.selLib) this.host.openTab(this.host.selLib, 'lib');
+      else if (this.host.selPou && this.host.selPou !== '__globals' && this.host.selPou !== '__devices')
+        this.host.openTab(this.host.selPou, 'st');
     } else if (pane === 'fbd' || pane === 'explorer') {
-      if (this.selPou === '__globals') this.openTab('__globals', 'globals');
-      else if (this.selPou === '__devices') this.openTab('__devices', 'devices');
-      else if (this.selPou) this.openTab(this.selPou, 'fbd');
+      if (this.host.selPou === '__globals') this.host.openTab('__globals', 'globals');
+      else if (this.host.selPou === '__devices') this.host.openTab('__devices', 'devices');
+      else if (this.host.selPou) this.host.openTab(this.host.selPou, 'fbd');
     } else if (
       pane === 'curves' &&
-      this.selPou &&
-      this.selPou !== '__globals' &&
-      this.selPou !== '__devices'
+      this.host.selPou &&
+      this.host.selPou !== '__globals' &&
+      this.host.selPou !== '__devices'
     ) {
-      this.openTab(this.selPou, 'curve');
+      this.host.openTab(this.host.selPou, 'curve');
     } else if (pane === 'devices') {
-      this.openTab('__devices', 'devices');
+      this.host.openTab('__devices', 'devices');
     }
   }
 
@@ -237,16 +237,16 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
       the IDE silently degrades to browser-local without it, which read
       as "my project vanished". Shows the probed URL and a jump to the
       Target setting. */
-  protected backendBanner(): TemplateResult {
+  backendBanner(): TemplateResult {
     return html`<div class="plc-offbanner">
       <span class="fbd-warn">● backend unreachable</span>
-      <code>${this.ctl.url}</code>
+      <code>${this.host.ctl.url}</code>
       <span class="plc-dim"
         >— deploy/check/library features need 'tplc serve'; the project stays browser-local until it
         answers.</span
       >
       <span class="spacer"></span>
-      <button class="chip-btn" title="re-probe the backend" @click=${this.refreshCtl}>retry</button>
+      <button class="chip-btn" title="re-probe the backend" @click=${this.host.refreshCtl}>retry</button>
       <button
         class="chip-btn"
         title="open Configure → Target to point at a different backend"
@@ -258,7 +258,7 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
   }
 
   /** Shared "no live target" note with a jump to Debug → Run. */
-  protected ctlOfflineNote(): TemplateResult {
+  ctlOfflineNote(): TemplateResult {
     return html`<p class="plc-dim">
       Can't reach the running PLC — connect to a target on the
       <button
@@ -266,7 +266,7 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
         title="open Debug → Run to connect to a running PLC target"
         @click=${() => {
           this.gotoActivity('debug', 'run');
-          void this.refreshCtl();
+          void this.host.refreshCtl();
         }}
       >
         Debug → Run
@@ -277,7 +277,7 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
 
   /** Historian card — named debug channels → flight-recorder ring
       + sparkline trend. Lives in Debug → Events & Alarms. */
-  protected historianCard(chans: HistChannel[]): TemplateResult {
+  historianCard(chans: HistChannel[]): TemplateResult {
     return html`
       <h4>
         Historian
@@ -288,16 +288,16 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
           class="fbd-in wide"
           list="plc-sig-names"
           placeholder="symbols e.g. temp.sp, pv, cnt"
-          .value=${this.histNamesInput}
-          @input=${(e: Event) => (this.histNamesInput = (e.target as HTMLInputElement).value)}
+          .value=${this.host.histNamesInput}
+          @input=${(e: Event) => (this.host.histNamesInput = (e.target as HTMLInputElement).value)}
           @keydown=${(e: KeyboardEvent) => {
-            if (e.key === 'Enter') void this.eventsCtl.armHist();
+            if (e.key === 'Enter') void this.host.eventsCtl.armHist();
           }}
         />
         <button
           class="chip-btn"
           title="arm the historian: record the listed symbols into the trace ring"
-          @click=${() => void this.eventsCtl.armHist()}
+          @click=${() => void this.host.eventsCtl.armHist()}
         >
           arm
         </button>
@@ -305,7 +305,7 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
           class="chip-btn"
           title="clear the historian flight-recorder ring"
           ?disabled=${!chans.length}
-          @click=${() => void this.ctl.dbgTraceClear().then(() => this.refreshCtl())}
+          @click=${() => void this.host.ctl.dbgTraceClear().then(() => this.host.refreshCtl())}
         >
           clear ring
         </button>
@@ -332,11 +332,11 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
                           <input
                             type="radio"
                             name="trendch"
-                            .checked=${this.trendCh === i}
+                            .checked=${this.host.trendCh === i}
                             @change=${() => {
-                              this.trendCh = i;
-                              this.trendSamples = [];
-                              this.trendLastSeq = 0n;
+                              this.host.trendCh = i;
+                              this.host.trendSamples = [];
+                              this.host.trendLastSeq = 0n;
                             }}
                           />
                         </td>
@@ -347,18 +347,18 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
               </table>
               <div class="plc-ops">
                 <span class="plc-dim">decode</span>
-                ${codecsForSize(chans[this.trendCh]?.len ?? 0).map(
+                ${codecsForSize(chans[this.host.trendCh]?.len ?? 0).map(
                   (c) => html`
                     <button
                       class="chip-btn ${
-                        this.eventsCtl.trendCodecFor(chans[this.trendCh]).label === c.label ? 'active' : ''
+                        this.host.eventsCtl.trendCodecFor(chans[this.host.trendCh]).label === c.label ? 'active' : ''
                       }"
                       title=${`decode channel bytes as ${c.label}`}
                       @click=${() => {
-                        this.trendCodecLabel = c.label;
-                        this.trendSamples = [];
-                        this.trendLastSeq = 0n;
-                        this.requestUpdate();
+                        this.host.trendCodecLabel = c.label;
+                        this.host.trendSamples = [];
+                        this.host.trendLastSeq = 0n;
+                        this.host.requestUpdate();
                       }}
                     >
                       ${c.label}
@@ -367,15 +367,15 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
                 )}
               </div>
               <div class="plc-trend">
-                ${sparkline(this.trendSamples, 320, 48)}
+                ${sparkline(this.host.trendSamples, 320, 48)}
                 <span class="plc-dim">
-                  ${chans[this.trendCh]?.name ?? ''}
+                  ${chans[this.host.trendCh]?.name ?? ''}
                   ${
-                    this.trendSamples.length
-                      ? `= ${this.trendSamples[this.trendSamples.length - 1]}`
+                    this.host.trendSamples.length
+                      ? `= ${this.host.trendSamples[this.host.trendSamples.length - 1]}`
                       : '—'
                   }
-                  (${this.trendSamples.length} samples)
+                  (${this.host.trendSamples.length} samples)
                 </span>
               </div>
             `
@@ -386,11 +386,11 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
 
   // ---- events (MQTT/HA message feed + history) ------------------------
 
-  protected mqttTransportName(t: number): string {
+  mqttTransportName(t: number): string {
     return ['auto', 'tcp', 'ssl', 'ws', 'wss'][t] ?? `t${t}`;
   }
 
-  protected mqttConnLabel(c: MqttConn): string {
+  mqttConnLabel(c: MqttConn): string {
     const scheme =
       c.transport === 3
         ? 'ws'
@@ -407,7 +407,7 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
   }
 
   /** payload as display text: UTF-8 when printable, hex otherwise. */
-  protected mqttPayloadText(p: Uint8Array): string {
+  mqttPayloadText(p: Uint8Array): string {
     if (!p.length) return '—';
     try {
       const s = new TextDecoder('utf-8', { fatal: true }).decode(p);
@@ -418,17 +418,17 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
     }
   }
 
-  protected fmtMs(tsMs: bigint): string {
+  fmtMs(tsMs: bigint): string {
     const d = new Date(Number(tsMs));
     const p = (n: number, w = 2) => String(n).padStart(w, '0');
     return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
   }
 
   /** merged journal view: newest first across all connections. */
-  protected mqttFeed(): { conn: MqttConn; e: MqttJournalEntry }[] {
+  mqttFeed(): { conn: MqttConn; e: MqttJournalEntry }[] {
     const rows: { conn: MqttConn; e: MqttJournalEntry }[] = [];
-    for (const c of this.mqttConns ?? []) {
-      for (const e of this.mqttJournals.get(c.handle)?.entries ?? []) rows.push({ conn: c, e });
+    for (const c of this.host.mqttConns ?? []) {
+      for (const e of this.host.mqttJournals.get(c.handle)?.entries ?? []) rows.push({ conn: c, e });
     }
     rows.sort((a, b) => (a.e.tsMs < b.e.tsMs ? 1 : -1));
     return rows.slice(0, 200);
@@ -436,10 +436,10 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
 
   /** Events & Alarms — the Debug section: rules, live events, the
       merged journal stream, and the historian trend. */
-  protected eventsPane(): TemplateResult {
-    const st = this.alarmStats;
-    const live = this.alarms ?? [];
-    const chans = this.histChans ?? [];
+  eventsPane(): TemplateResult {
+    const st = this.host.alarmStats;
+    const live = this.host.alarms ?? [];
+    const chans = this.host.histChans ?? [];
     return html`
       <div class="tile-scroll">
         <h3>
@@ -453,7 +453,7 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
               : nothing
           }
         </h3>
-        ${this.ctlOk === false ? this.ctlOfflineNote() : nothing}
+        ${this.host.ctlOk === false ? this.ctlOfflineNote() : nothing}
         <h4>Rules <span class="plc-dim">compiled into the AlarmRules program</span></h4>
         ${this.alarmRulesEditor()}
         <h4>Live events</h4>
@@ -477,18 +477,18 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
                       (e) => html`
                         <tr>
                           <td>#${e.id}</td>
-                          <td>${this.eventsCtl.sevName(e.severity)}</td>
-                          <td>${this.eventsCtl.evStateName(e.state)}</td>
+                          <td>${this.host.eventsCtl.sevName(e.severity)}</td>
+                          <td>${this.host.eventsCtl.evStateName(e.state)}</td>
                           <td>cls${e.cls}/evt${e.eventId}</td>
                           <td>${e.text}</td>
-                          <td>${this.eventsCtl.fmtNs(e.raisedNs)}</td>
+                          <td>${this.host.eventsCtl.fmtNs(e.raisedNs)}</td>
                           <td>
                             ${
                               e.state === 1
                                 ? html`<button
                                     class="chip-btn"
                                     title="acknowledge this alarm event"
-                                    @click=${() => void this.eventsCtl.confirmAlarm(e.id)}
+                                    @click=${() => void this.host.eventsCtl.confirmAlarm(e.id)}
                                   >
                                     ack
                                   </button>`
@@ -505,14 +505,14 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
         }
         <h4>Journal <span class="plc-dim">program events + MQTT feed, merged</span></h4>
         ${this.mergedEvents()}
-        ${chans.length || this.histNamesInput ? this.historianCard(chans) : nothing}
+        ${chans.length || this.host.histNamesInput ? this.historianCard(chans) : nothing}
       </div>
     `;
   }
 
   /** Merged journal stream — alarm transitions + MQTT messages, one
       filterable timeline. Shared by the Debug section and the dock. */
-  protected mergedEvents(): TemplateResult {
+  mergedEvents(): TemplateResult {
     interface Row {
       ms: number;
       src: string;
@@ -520,11 +520,11 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
       text: string;
     }
     const rows: Row[] = [
-      ...(this.alarmHist ?? []).map((r) => ({
+      ...(this.host.alarmHist ?? []).map((r) => ({
         ms: Number(r.tsNs / 1_000_000n),
         src: `evt#${r.journalId}`,
-        sev: this.eventsCtl.sevName(r.severity),
-        text: `${this.eventsCtl.evStateName(r.state)} · cls${r.cls}/evt${r.eventId} · ${r.text}`,
+        sev: this.host.eventsCtl.sevName(r.severity),
+        text: `${this.host.eventsCtl.evStateName(r.state)} · cls${r.cls}/evt${r.eventId} · ${r.text}`,
       })),
       ...this.mqttFeed().map(({ conn, e }) => ({
         ms: Number(e.tsMs),
@@ -533,7 +533,7 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
         text: `${e.topic} · ${this.mqttPayloadText(e.payload)}`,
       })),
     ].sort((a, b) => b.ms - a.ms);
-    const q = this.evFilter.trim().toLowerCase();
+    const q = this.host.evFilter.trim().toLowerCase();
     const shown = q
       ? rows.filter((r) => `${r.src} ${r.sev} ${r.text}`.toLowerCase().includes(q))
       : rows;
@@ -541,10 +541,10 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
       <input
         class="fbd-in wide"
         placeholder="filter source / severity / text…"
-        .value=${this.evFilter}
+        .value=${this.host.evFilter}
         @input=${(e: Event) => {
-          this.evFilter = (e.target as HTMLInputElement).value;
-          this.requestUpdate();
+          this.host.evFilter = (e.target as HTMLInputElement).value;
+          this.host.requestUpdate();
         }}
       />
       ${
@@ -577,8 +577,8 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
 
   /** MQTT broker connection table — shared by Debug → Events and
       Configure → Services. */
-  protected mqttBrokersCard(): TemplateResult {
-    const conns = this.mqttConns ?? [];
+  mqttBrokersCard(): TemplateResult {
+    const conns = this.host.mqttConns ?? [];
     return html`
       <h4>MQTT brokers</h4>
       ${
@@ -611,7 +611,7 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
                         <td>
                           ${c.state === 2 ? 'connected' : c.state === 1 ? 'connecting' : 'down'}
                         </td>
-                        <td>${this.mqttJournals.get(c.handle)?.total ?? 0}</td>
+                        <td>${this.host.mqttJournals.get(c.handle)?.total ?? 0}</td>
                       </tr>
                     `,
                   )}
@@ -627,20 +627,20 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
   }
 
   /** ~1.5 s poll while an mqtt-backed section is open. */
-  protected mqttTick = async (): Promise<void> => {
-    if ((this.pane !== 'events' && this.pane !== 'services') || !this.ctlOk) {
-      if (this.mqttTimer !== undefined) {
-        clearInterval(this.mqttTimer);
-        this.mqttTimer = undefined;
+  mqttTick = async (): Promise<void> => {
+    if ((this.host.pane !== 'events' && this.host.pane !== 'services') || !this.host.ctlOk) {
+      if (this.host.mqttTimer !== undefined) {
+        clearInterval(this.host.mqttTimer);
+        this.host.mqttTimer = undefined;
       }
       return;
     }
-    await this.refreshCtl();
+    await this.host.refreshCtl();
   };
 
-  protected ensureMqttTimer(): void {
-    if (this.mqttTimer !== undefined) return;
-    this.mqttTimer = window.setInterval(() => void this.mqttTick(), 1500);
+  ensureMqttTimer(): void {
+    if (this.host.mqttTimer !== undefined) return;
+    this.host.mqttTimer = window.setInterval(() => void this.mqttTick(), 1500);
   }
 
   // ---- deploy --------------------------------------------------------

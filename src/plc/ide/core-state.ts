@@ -60,6 +60,13 @@ import type { HaCtl } from './ha';
 import type { TargetCtl } from './target-discovery';
 import type { IfaceVarsCtl } from './iface-vars';
 import type { EventsCtl } from './events-core';
+import type { NetTasksCtl } from './networks-tasks';
+import type { PersistCtl } from './persistence';
+import type { InputSimCtl } from './input-sim';
+import type { DevicesInsertCtl } from './devices-insert';
+import type { AlarmsEventsCtl } from './alarms-events';
+import type { EditorsDocsCtl } from './editors-documents';
+import type { BusMgmtCtl } from './bus-management';
 import { LitElement } from 'lit';
 
 export abstract class IdeCoreState extends LitElement {
@@ -144,7 +151,7 @@ export abstract class IdeCoreState extends LitElement {
   protected dockTab: DockTab = 'problems';
   protected dockOpen = false;
   /** merged-events stream filter text. */
-  protected evFilter = '';
+  evFilter = '';
   declare status: string;
   declare ctlOk?: boolean;
   declare ctlErr: string;
@@ -156,11 +163,11 @@ export abstract class IdeCoreState extends LitElement {
   declare deployFrac?: number;
   declare diags?: CompileDiag[];
   /** memoized synthetic POU decls from attached library sources. */
-  protected libCache?: { key: string; pous: Pou[] };
+  libCache?: { key: string; pous: Pou[] };
   /** installed-library block catalog (/ws blocks meta-op), fetched once. */
   declare catalogLibs?: CatalogLib[];
   /** memoized palette groups for catalogLibs. */
-  protected catGroups: ReturnType<typeof catalogGroups> = [];
+  catGroups: ReturnType<typeof catalogGroups> = [];
   declare compiling: boolean;
   /** persistent last-compile result — the 3 s flash() toast was too
       easy to miss; this chip stays until the next check/build */
@@ -186,6 +193,13 @@ export abstract class IdeCoreState extends LitElement {
   targetCtl!: TargetCtl;
   ifaceVarsCtl!: IfaceVarsCtl;
   eventsCtl!: EventsCtl;
+  netTasksCtl!: NetTasksCtl;
+  persistCtl!: PersistCtl;
+  inputSimCtl!: InputSimCtl;
+  devicesInsertCtl!: DevicesInsertCtl;
+  alarmsEventsCtl!: AlarmsEventsCtl;
+  editorsDocsCtl!: EditorsDocsCtl;
+  busMgmtCtl!: BusMgmtCtl;
   declare historyOpen: boolean;
   /** modal single-line input — replaces window.prompt so renames stay
       inside the IDE's visual language (and are testable). */
@@ -330,14 +344,14 @@ export abstract class IdeCoreState extends LitElement {
   watchChs: { name: string; off: bigint; len: number }[] = [];
   watchVals = new Map<number, string[]>();
   /* alarms pane: event journal + historian trend state */
-  protected alarms?: EvlogInfo[];
-  protected alarmStats?: EvlogStats;
-  protected alarmHist?: EvlogRecord[];
+  alarms?: EvlogInfo[];
+  alarmStats?: EvlogStats;
+  alarmHist?: EvlogRecord[];
   histChans?: HistChannel[];
   /* events pane: MQTT broker connections + receive journals */
-  protected mqttConns?: MqttConn[];
-  protected mqttJournals = new Map<number, { total: number; entries: MqttJournalEntry[] }>();
-  protected mqttTimer?: number;
+  mqttConns?: MqttConn[];
+  mqttJournals = new Map<number, { total: number; entries: MqttJournalEntry[] }>();
+  mqttTimer?: number;
   histNamesInput = '';
   trendCh = 0;
   trendCodecLabel?: string;
@@ -366,27 +380,27 @@ export abstract class IdeCoreState extends LitElement {
   busDataLoading = false;
   /** Per-bus scan/link drafts — key '' is the default (root) bus,
       '*' the "add bus" form. Named buses key by bus name. */
-  protected busDrafts = new Map<string, BusDraft>();
+  busDrafts = new Map<string, BusDraft>();
   /** name typed into the "add bus" form. */
-  protected busNewName = '';
+  busNewName = '';
   /** iface_list result — host NICs for the raw-NIC select (host-wide,
       shared by every bus's link editor). */
-  protected busIfaces?: { name: string; kind: string; state: string; mac: string; mtu: string }[];
-  protected busIfaceAuto = '';
+  busIfaces?: { name: string; kind: string; state: string; mac: string; mtu: string }[];
+  busIfaceAuto = '';
   busIfacesFetched = false;
   /** why the NIC select fell back to manual entry (iface_list failed). */
-  protected busIfaceErr = '';
+  busIfaceErr = '';
   /** iface_list `raw_capable` — false ⇒ AF_PACKET would EPERM (no
       CAP_NET_RAW), so raw-NIC scans can't work on this host. null =
       backend didn't report (older tplc). */
-  protected busRawCapable: boolean | null = null;
+  busRawCapable: boolean | null = null;
   /** recent UDP peers — filled after each successful scan request. */
-  protected busPeerRecent: string[] = [];
+  busPeerRecent: string[] = [];
   /** Devices doc — target POU for insertions ('' → auto: last-open POU,
       else first program). */
   devTargetPou = sessionStorage.getItem('plc.devTarget') ?? '';
   /** Debug → Simulate: steps text + last run output. */
-  protected simSteps = [
+  simSteps = [
     '# step file — comments start with #',
     '# step <n> time=<ns|us|ms|s> [in <byte>=<hex>] [expect <byte>=<hex>]',
     '# each step is one scan at that sim time; in patches %I bytes,',
@@ -396,8 +410,8 @@ export abstract class IdeCoreState extends LitElement {
     'step 2  time=100ms expect 0=01',
     '',
   ].join('\n');
-  protected simBusy = false;
-  protected simOut = '';
+  simBusy = false;
+  simOut = '';
   stateDiff: DbgStateDiff | undefined;
   odWriteHex: Record<string, string> = {};
   protected evOff?: () => void;
@@ -409,16 +423,16 @@ export abstract class IdeCoreState extends LitElement {
      (unless the user already edited locally); localStorage is the
      offline fallback. */
   protected remoteLoaded = false;
-  protected localDirty = false;
+  localDirty = false;
   /* project pane state */
   protected projInfo?: pa.ProjectInfo;
   protected projFiles: pa.ProjectFile[] = [];
   protected projRecent: string[] = [];
   protected projOpenPath = '';
   /** Block-scoped curve editor dialog (opened from the FBD canvas). */
-  protected curveDlg?: { pou: Pou; netIndex: number; blockId: number; prof: CurveProfile };
+  curveDlg?: { pou: Pou; netIndex: number; blockId: number; prof: CurveProfile };
   /** Block-scoped tune editor dialog (opened from the FBD canvas). */
-  protected tuneDlg?: { pou: Pou; netIndex: number; blockId: number; cfg: TuneCfg };
+  tuneDlg?: { pou: Pou; netIndex: number; blockId: number; cfg: TuneCfg };
 
   /** project/workspace picker overlay (opened from the shell navbar). */
   protected projPickerOpen = false;
@@ -430,8 +444,8 @@ export abstract class IdeCoreState extends LitElement {
   protected gitMsg = '';
   protected gitDiffText?: string | null;
   protected projBusy = false;
-  protected unsubs: (() => void)[] = [];
-  protected bindingRelease?: () => void;
+  unsubs: (() => void)[] = [];
+  bindingRelease?: () => void;
 
   constructor() {
     super();
