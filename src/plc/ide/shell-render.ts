@@ -17,7 +17,6 @@ export abstract class IdeShellRender extends IdeStnav {
   protected abstract explorerTree(...args: any[]): any;
   protected abstract fbdPane(...args: any[]): any;
   protected abstract flushStEditors(...args: any[]): any;
-  protected abstract globalsDetail(...args: any[]): any;
   protected abstract libEditor(...args: any[]): any;
   protected abstract mergedEvents(...args: any[]): any;
   protected abstract onCheck(...args: any[]): any;
@@ -29,7 +28,6 @@ export abstract class IdeShellRender extends IdeStnav {
   protected abstract stEditorArea(...args: any[]): any;
   protected abstract tuneDialog(...args: any[]): any;
   protected abstract tuneEditor(...args: any[]): any;
-  protected abstract watchPane(...args: any[]): any;
 
   render(): TemplateResult {
     const fbd = this.project.fbd;
@@ -144,7 +142,7 @@ export abstract class IdeShellRender extends IdeStnav {
 
   /** Open (or activate) a document tab. `key`: pou.id | '__globals' |
       library source stem; `editor`: which editor the tab shows. */
-  protected openTab(key: string, editor: EditorTab['editor']): void {
+  openTab(key: string, editor: EditorTab['editor']): void {
     const kind: EditorTab['kind'] =
       key === '__globals'
         ? 'globals'
@@ -411,7 +409,7 @@ export abstract class IdeShellRender extends IdeStnav {
       case 'lib':
         return this.libEditor(tab.key);
       case 'globals':
-        return this.globalsDetail();
+        return this.ifaceVarsCtl.globalsDetail();
       case 'devices':
         return this.devicesDoc();
     }
@@ -507,7 +505,7 @@ export abstract class IdeShellRender extends IdeStnav {
           ? this.diagRows()
           : html`<p class="plc-dim">no problems — run check to compile.</p>`;
       case 'watch':
-        return this.watchPane();
+        return this.watchCtl.watchPane();
       case 'events':
         return this.mergedEvents();
     }

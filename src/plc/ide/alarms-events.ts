@@ -191,7 +191,7 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
       (`plc-navigate` bubbles up to tether-shell) and apply locally as
       a fallback when no shell hosts the IDE. Program targets map onto
       editor tabs — 'st'/'fbd'/'curves' open the selected document. */
-  protected gotoActivity(activity: Activity, pane: Pane): void {
+  gotoActivity(activity: Activity, pane: Pane): void {
     /* record the intended target BEFORE the property change —
        updated() tags the plc-navigate echo initiated only when the
        echo's activity actually matches this intent. A bare boolean
@@ -291,13 +291,13 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
           .value=${this.histNamesInput}
           @input=${(e: Event) => (this.histNamesInput = (e.target as HTMLInputElement).value)}
           @keydown=${(e: KeyboardEvent) => {
-            if (e.key === 'Enter') void this.armHist();
+            if (e.key === 'Enter') void this.eventsCtl.armHist();
           }}
         />
         <button
           class="chip-btn"
           title="arm the historian: record the listed symbols into the trace ring"
-          @click=${() => void this.armHist()}
+          @click=${() => void this.eventsCtl.armHist()}
         >
           arm
         </button>
@@ -351,7 +351,7 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
                   (c) => html`
                     <button
                       class="chip-btn ${
-                        this.trendCodecFor(chans[this.trendCh]).label === c.label ? 'active' : ''
+                        this.eventsCtl.trendCodecFor(chans[this.trendCh]).label === c.label ? 'active' : ''
                       }"
                       title=${`decode channel bytes as ${c.label}`}
                       @click=${() => {
@@ -477,18 +477,18 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
                       (e) => html`
                         <tr>
                           <td>#${e.id}</td>
-                          <td>${this.sevName(e.severity)}</td>
-                          <td>${this.evStateName(e.state)}</td>
+                          <td>${this.eventsCtl.sevName(e.severity)}</td>
+                          <td>${this.eventsCtl.evStateName(e.state)}</td>
                           <td>cls${e.cls}/evt${e.eventId}</td>
                           <td>${e.text}</td>
-                          <td>${this.fmtNs(e.raisedNs)}</td>
+                          <td>${this.eventsCtl.fmtNs(e.raisedNs)}</td>
                           <td>
                             ${
                               e.state === 1
                                 ? html`<button
                                     class="chip-btn"
                                     title="acknowledge this alarm event"
-                                    @click=${() => void this.confirmAlarm(e.id)}
+                                    @click=${() => void this.eventsCtl.confirmAlarm(e.id)}
                                   >
                                     ack
                                   </button>`
@@ -523,8 +523,8 @@ export abstract class IdeAlarmsEvents extends IdeInputSim {
       ...(this.alarmHist ?? []).map((r) => ({
         ms: Number(r.tsNs / 1_000_000n),
         src: `evt#${r.journalId}`,
-        sev: this.sevName(r.severity),
-        text: `${this.evStateName(r.state)} · cls${r.cls}/evt${r.eventId} · ${r.text}`,
+        sev: this.eventsCtl.sevName(r.severity),
+        text: `${this.eventsCtl.evStateName(r.state)} · cls${r.cls}/evt${r.eventId} · ${r.text}`,
       })),
       ...this.mqttFeed().map(({ conn, e }) => ({
         ms: Number(e.tsMs),

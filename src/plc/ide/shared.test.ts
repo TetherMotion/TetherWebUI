@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { SECTIONS } from './config';
 import { cleanHaBroker, loadHaInstances, saveHaInstances } from './ha-state';
-import { evalWatchExpr, fmtDur } from './utils';
+import { evalWatchExpr, fmtDur, rtSummary } from './utils';
 
 describe('ide shared contracts', () => {
   beforeEach(() => {
@@ -26,6 +26,25 @@ describe('ide shared contracts', () => {
     expect(fmtDur(42n)).toBe('42 ns');
     expect(fmtDur(1500n)).toBe('1.5 µs');
     expect(fmtDur(2_500_000n)).toBe('2.50 ms');
+  });
+
+  it('summarizes runtime status without raw enum numbers', () => {
+    expect(
+      rtSummary({
+        uptimeS: 3725,
+        progCount: 2,
+        runningCount: 1,
+        masterStatus: 1,
+        plcStatus: 1,
+        version: '0.4.2',
+      }),
+    ).toBe('runtime up 1h 2m · 2 programs (1 running) · master running · plc running · 0.4.2');
+    expect(
+      rtSummary({ uptimeS: 0n, progCount: 0, runningCount: 0, masterStatus: 0, plcStatus: 3 }),
+    ).toBe('runtime up 0s · no programs · master starting · plc stopped');
+    expect(
+      rtSummary({ uptimeS: 90, progCount: 1, runningCount: 0, masterStatus: 9, plcStatus: 9 }),
+    ).toContain('master ? · plc ?');
   });
 
   it('normalizes broker URLs and strips REST tokens from persisted broker state', () => {

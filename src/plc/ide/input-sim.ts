@@ -5,9 +5,9 @@ import { projectSources } from '../build';
 import { parseAt, projectIoBindingsEx, typeSize, type ProjectBinding } from '../deploymap';
 import { defaultCodec, IEC_SCALARS, hex } from '../typedval';
 import { safeDecode } from './utils';
-import { IdeEventsCore } from './events-core';
+import { IdeNetworksTasks } from './networks-tasks';
 
-export abstract class IdeInputSim extends IdeEventsCore {
+export abstract class IdeInputSim extends IdeNetworksTasks {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
   protected abstract ctlOfflineNote(...args: any[]): any;

@@ -1,33 +1,28 @@
 /** composition layer: small configure sections and run/tasks headers. */
 import { html, nothing, TemplateResult } from 'lit';
 import { icon } from '../../icons';
-import { IdeHaLegacy } from './ha-legacy';
+import { rtSummary } from './utils';
+import { IdeDevicesInsert } from './devices-insert';
 
-export abstract class IdeConfigureRun extends IdeHaLegacy {
+export abstract class IdeConfigureRun extends IdeDevicesInsert {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
   protected abstract ctlOp(...args: any[]): any;
-  protected abstract debugCard(...args: any[]): any;
-  protected abstract ioMapCard(...args: any[]): any;
-  protected abstract journalCard(...args: any[]): any;
-  protected abstract odCard(...args: any[]): any;
   protected abstract onBuildDeploy(...args: any[]): any;
   protected abstract onPkgFile(...args: any[]): any;
   protected abstract progTable(...args: any[]): any;
   protected abstract refreshCtl(...args: any[]): any;
-  protected abstract retainCard(...args: any[]): any;
-  protected abstract shadowCard(...args: any[]): any;
 
   /** I/O Mapping — deploy map moved out of the old Deploy pane. */
   protected iomapSection(): TemplateResult {
-    this.ensureBusData();
+    this.targetCtl.ensureBusData();
     return html`
       <div class="tile-scroll">
         <h3>
           I/O Mapping
           <span class="plc-dim">process image ↔ transport channels, saved with the project</span>
         </h3>
-        ${this.ioMapCard()}
+        ${this.ioMapCtl.ioMapCard()}
       </div>
     `;
   }
@@ -102,14 +97,16 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
       <div class="tile-scroll">
         <h3>${name}</h3>
         ${c ? html`<p class="plc-dim">${c.what}</p>` : nothing}
-        ${machineConnected
-          ? html`<div class="plc-tiles"></div>`
-          : html`<div class="plc-empty">
-              <p>
-                Nothing to show yet — ${c?.hint ??
-                'these tools need a machine server connection.'}
-              </p>
-            </div>`}
+        ${
+          machineConnected
+            ? html`<div class="plc-tiles"></div>`
+            : html`<div class="plc-empty">
+                <p>
+                  Nothing to show yet —
+                  ${c?.hint ?? 'these tools need a machine server connection.'}
+                </p>
+              </div>`
+        }
       </div>
     `;
   }
@@ -129,9 +126,10 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
     const startTitle = running
       ? 'program is already running — stop it first, or redeploy to restart it'
       : 'start the deployed program on the target';
-    const stopTitle = p !== undefined && !running
-      ? `program is ${state} — there is nothing to stop`
-      : 'stop the running program on the target';
+    const stopTitle =
+      p !== undefined && !running
+        ? `program is ${state} — there is nothing to stop`
+        : 'stop the running program on the target';
     const retainKb =
       p?.retainDirtyBytes !== undefined
         ? `${(Number(p.retainDirtyBytes) / 1024).toFixed(1)}kB`
@@ -194,12 +192,20 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
         }
         ${
           p?.retainDirtyBytes
-            ? html`<span class="plc-dim" title="retain memory holds values that should survive restarts — this much has changed since the last flush to persistent storage">retain ${retainKb} unsaved</span>`
+            ? html`<span
+                class="plc-dim"
+                title="retain memory holds values that should survive restarts — this much has changed since the last flush to persistent storage"
+                >retain ${retainKb} unsaved</span
+              >`
             : nothing
         }
         ${
           p?.shadowState
-            ? html`<span class="plc-dim" title="a shadow copy of the program is running alongside the live one for comparison">${['', 'shadow: running', 'shadow: paused', 'shadow: faulted'][Math.min(Number(p.shadowState), 3)]}</span>`
+            ? html`<span
+                class="plc-dim"
+                title="a shadow copy of the program is running alongside the live one for comparison"
+                >${['', 'shadow: running', 'shadow: paused', 'shadow: faulted'][Math.min(Number(p.shadowState), 3)]}</span
+              >`
             : nothing
         }
       </div>
@@ -209,6 +215,7 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
   /** Run — program/task detail tables (the old Deploy pane's run
       half; its configuration passengers live under Configure). */
   protected runSection(): TemplateResult {
+    this.targetCtl.ensureBusData();
     return html`
       <div class="tile-scroll">
         <h3>Run <span class="plc-dim">program + task detail</span></h3>
@@ -232,9 +239,9 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
         </div>
         ${this.ctlOk === false ? this.ctlOfflineNote() : nothing}
         ${this.ctlErr ? html`<p class="fbd-warn">${this.ctlErr}</p>` : nothing}
-        ${this.prog ? this.progTable(this.prog) : nothing} ${this.shadowCard()}
-        ${this.retain ? this.retainCard(this.retain) : nothing} ${this.odCard()}
-        ${this.journalCard()}
+        ${this.prog ? this.progTable(this.prog) : nothing} ${this.debugCtl.shadowCard()}
+        ${this.retain ? this.retainOd.retainCard(this.retain) : nothing} ${this.retainOd.odCard()}
+        ${this.ioMapCtl.journalCard()}
         ${this.rt ? html`<p class="plc-dim" title="runtime process status — master: the I/O image owner, plc: the program executor">${rtSummary(this.rt)}</p>` : nothing}
       </div>
     `;
@@ -253,7 +260,7 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
         ${this.ctlOk === false ? this.ctlOfflineNote() : nothing}
         ${
           this.dbg
-            ? this.debugCard(this.dbg)
+            ? this.debugCtl.debugCard(this.dbg)
             : html`<p class="plc-dim">
                 no debug state yet — connect to a running PLC (Debug → Run → refresh).
               </p>`
@@ -263,30 +270,4 @@ export abstract class IdeConfigureRun extends IdeHaLegacy {
   }
 
   /* ---------------- project pane ---------------- */
-}
-
-/** Human one-liner for the runtime status — decoded states, readable
-    uptime, no raw enum numbers. Shared by the Run and Target panes. */
-export function rtSummary(rt: {
-  uptimeS: number | bigint;
-  progCount: number;
-  runningCount: number;
-  masterStatus: number;
-  plcStatus: number;
-  version?: string;
-}): string {
-  const up = Number(rt.uptimeS);
-  const uptime =
-    up >= 3600
-      ? `${Math.floor(up / 3600)}h ${Math.floor((up % 3600) / 60)}m`
-      : up >= 60
-        ? `${Math.floor(up / 60)}m ${up % 60}s`
-        : `${up}s`;
-  const master = ['starting', 'running', 'degraded', 'stopping'][rt.masterStatus] ?? '?';
-  const plc = ['open', 'running', 'faulted', 'stopped', 'safe state'][rt.plcStatus] ?? '?';
-  const progs =
-    rt.progCount === 0
-      ? 'no programs'
-      : `${rt.progCount} program${rt.progCount === 1 ? '' : 's'} (${rt.runningCount} running)`;
-  return `runtime up ${uptime} · ${progs} · master ${master} · plc ${plc}${rt.version ? ` · ${rt.version}` : ''}`;
 }

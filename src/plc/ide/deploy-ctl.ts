@@ -1,11 +1,11 @@
 /** composition layer: build/deploy workflow, ctl event subscription and ctl operation helpers. */
-import {CtlError, ctlErrText, EV, PlcCtl } from '../ctl';
+import { CtlError, ctlErrText, EV, PlcCtl } from '../ctl';
 import { compileProject, injectDeployMap } from '../build';
 import { generateDeployMap } from '../deploymap';
 import { loadRemoteProject, remoteProjectInfo, saveProject } from '../store';
-import { IdeIomapCard } from './iomap-card';
+import { IdeProjectPane } from './project-pane';
 
-export abstract class IdeDeployCtl extends IdeIomapCard {
+export abstract class IdeDeployCtl extends IdeProjectPane {
   protected async onBuildDeploy(): Promise<void> {
     if (this.compiling) return;
     this.compiling = true;
@@ -115,7 +115,7 @@ export abstract class IdeDeployCtl extends IdeIomapCard {
     );
   }
 
-  protected setCtlUrl(url: string): void {
+  setCtlUrl(url: string): void {
     this.evOff?.();
     this.evOff = undefined;
     this.wsOff?.();
@@ -174,8 +174,8 @@ export abstract class IdeDeployCtl extends IdeIomapCard {
       if (e.type === EV.USER && e.payload.length >= 20) {
         const d = new DataView(e.payload.buffer, e.payload.byteOffset);
         this.flash(
-          `event #${d.getUint32(0, true)}: ${this.evStateName(d.getUint32(4, true))} ` +
-            `(${this.sevName(d.getUint32(16, true))} severity)`,
+          `event #${d.getUint32(0, true)}: ${this.eventsCtl.evStateName(d.getUint32(4, true))} ` +
+            `(${this.eventsCtl.sevName(d.getUint32(16, true))} severity)`,
         );
       }
       if (
@@ -193,7 +193,7 @@ export abstract class IdeDeployCtl extends IdeIomapCard {
     });
   }
 
-  protected refreshCtl = async (): Promise<void> => {
+  refreshCtl = async (): Promise<void> => {
     this.ctlOk = await this.ctl.health();
     this.ctlErr = '';
     if (!this.ctlOk) {
@@ -313,7 +313,7 @@ export abstract class IdeDeployCtl extends IdeIomapCard {
     this.requestUpdate();
   };
 
-  protected ctlOp = async (name: string, op: () => Promise<unknown>): Promise<void> => {
+  ctlOp = async (name: string, op: () => Promise<unknown>): Promise<void> => {
     try {
       await op();
       this.ctlErr = '';

@@ -1,22 +1,26 @@
-/** composition layer: watch expressions, history, CSV and dock pane. */
+/** watch expressions feature — controller for TetherPlcIde: expression
+    sampling/history, the Watch dock pane, CSV export. State lives on
+    the host element. */
 import { html, nothing, TemplateResult } from 'lit';
 import { entryWritable } from '../mon';
-import { icon } from '../../icons';
 import { sparkline, evalWatchExpr } from './utils';
-import { IdeNetworksTasks } from './networks-tasks';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdeWatch extends IdeNetworksTasks {
-  protected sampleExprs(): void {
-    const hub = this.hub;
+export class WatchCtl {
+  constructor(private host: TetherPlcIde) {}
+
+  sampleExprs(): void {
+    const host = this.host;
+    const hub = host.hub;
     if (!hub) return;
-    for (const ex of this.watchExprs) {
+    for (const ex of host.watchExprs) {
       const v = evalWatchExpr(ex, (n) => {
         const raw = hub.values.get(n);
         return typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : undefined;
       });
       if (v === undefined || !Number.isFinite(v)) continue;
-      let h = this.exprHistories.get(ex);
-      if (!h) this.exprHistories.set(ex, (h = []));
+      let h = host.exprHistories.get(ex);
+      if (!h) host.exprHistories.set(ex, (h = []));
       if (h[h.length - 1] !== v) {
         h.push(v);
         if (h.length > 120) h.shift();
@@ -24,35 +28,38 @@ export abstract class IdeWatch extends IdeNetworksTasks {
     }
   }
 
-  protected addWatchExpr(): void {
-    const ex = this.watchExprInput.trim();
-    if (!ex || this.watchExprs.includes(ex)) return;
-    this.watchExprs.push(ex);
-    this.watchExprInput = '';
-    this.save();
-    this.requestUpdate();
+  addWatchExpr(): void {
+    const host = this.host;
+    const ex = host.watchExprInput.trim();
+    if (!ex || host.watchExprs.includes(ex)) return;
+    host.watchExprs.push(ex);
+    host.watchExprInput = '';
+    host.save();
+    host.requestUpdate();
   }
 
-  protected removeWatchExpr(i: number): void {
-    const ex = this.watchExprs[i];
-    this.watchExprs.splice(i, 1);
-    if (ex) this.exprHistories.delete(ex);
-    this.save();
-    this.requestUpdate();
+  removeWatchExpr(i: number): void {
+    const host = this.host;
+    const ex = host.watchExprs[i];
+    host.watchExprs.splice(i, 1);
+    if (ex) host.exprHistories.delete(ex);
+    host.save();
+    host.requestUpdate();
   }
 
-  protected moveWatchExpr(i: number, dir: -1 | 1): void {
+  moveWatchExpr(i: number, dir: -1 | 1): void {
+    const host = this.host;
     const j = i + dir;
-    if (j < 0 || j >= this.watchExprs.length) return;
-    const arr = this.watchExprs;
+    if (j < 0 || j >= host.watchExprs.length) return;
+    const arr = host.watchExprs;
     [arr[i], arr[j]] = [arr[j]!, arr[i]!];
-    this.save();
-    this.requestUpdate();
+    host.save();
+    host.requestUpdate();
   }
 
   /** download one expression's sampled history as CSV. */
-  protected exportWatchCsv(ex: string): void {
-    const h = this.exprHistories.get(ex) ?? [];
+  exportWatchCsv(ex: string): void {
+    const h = this.host.exprHistories.get(ex) ?? [];
     const csv = `sample,${ex.replaceAll(',', ';')}\n${h.map((v, k) => `${k},${v}`).join('\n')}\n`;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
@@ -61,13 +68,14 @@ export abstract class IdeWatch extends IdeNetworksTasks {
     URL.revokeObjectURL(a.href);
   }
 
-  protected exprHistory(ex: string): number[] {
-    return this.exprHistories.get(ex) ?? [];
+  exprHistory(ex: string): number[] {
+    return this.host.exprHistories.get(ex) ?? [];
   }
 
-  protected watchPane(): TemplateResult {
-    const hub = this.hub;
-    const q = this.watchCatFilter.trim().toLowerCase();
+  watchPane(): TemplateResult {
+    const host = this.host;
+    const hub = host.hub;
+    const q = host.watchCatFilter.trim().toLowerCase();
     const entries = hub
       ? [...hub.params, ...hub.signals].filter(
           (e) =>
@@ -76,7 +84,7 @@ export abstract class IdeWatch extends IdeNetworksTasks {
         )
       : [];
     /* evaluate watch expressions against live catalog values */
-    const exprRows = this.watchExprs.map((ex, i) => {
+    const exprRows = host.watchExprs.map((ex, i) => {
       const v = hub
         ? evalWatchExpr(ex, (n) => {
             const raw = hub.values.get(n);
@@ -99,9 +107,9 @@ export abstract class IdeWatch extends IdeNetworksTasks {
                   class="fbd-in wide"
                   list="plc-sig-names"
                   placeholder="expression e.g. plc.POU1.sp - plc.POU1.pv"
-                  .value=${this.watchExprInput}
+                  .value=${host.watchExprInput}
                   @input=${(e: Event) =>
-                    (this.watchExprInput = (e.target as HTMLInputElement).value)}
+                    (host.watchExprInput = (e.target as HTMLInputElement).value)}
                   @keydown=${(e: KeyboardEvent) => {
                     if (e.key === 'Enter') this.addWatchExpr();
                   }}
@@ -148,7 +156,7 @@ export abstract class IdeWatch extends IdeNetworksTasks {
                           <button
                             class="chip-btn"
                             title="move down"
-                            ?disabled=${i === this.watchExprs.length - 1}
+                            ?disabled=${i === host.watchExprs.length - 1}
                             @click=${() => this.moveWatchExpr(i, 1)}
                           >
                             ↓
@@ -186,10 +194,10 @@ export abstract class IdeWatch extends IdeNetworksTasks {
                     <input
                       class="fbd-in"
                       placeholder="filter catalog entries…"
-                      .value=${this.watchCatFilter}
+                      .value=${host.watchCatFilter}
                       @input=${(e: Event) => {
-                        this.watchCatFilter = (e.target as HTMLInputElement).value;
-                        this.requestUpdate();
+                        host.watchCatFilter = (e.target as HTMLInputElement).value;
+                        host.requestUpdate();
                       }}
                     />
                     <span class="plc-dim">${entries.length} entries</span>
@@ -214,10 +222,10 @@ export abstract class IdeWatch extends IdeNetworksTasks {
                                 class="chip-btn plc-watch-add"
                                 title="add to the watch expression list"
                                 @click=${() => {
-                                  if (!this.watchExprs.includes(e.name)) {
-                                    this.watchExprs.push(e.name);
-                                    this.save();
-                                    this.requestUpdate();
+                                  if (!host.watchExprs.includes(e.name)) {
+                                    host.watchExprs.push(e.name);
+                                    host.save();
+                                    host.requestUpdate();
                                   }
                                 }}
                               >
@@ -235,7 +243,7 @@ export abstract class IdeWatch extends IdeNetworksTasks {
                                         placeholder="val"
                                         @keydown=${(ev: KeyboardEvent) => {
                                           if (ev.key === 'Enter') {
-                                            this.onForce(e, ev.target as HTMLInputElement);
+                                            host.onForce(e, ev.target as HTMLInputElement);
                                           }
                                         }}
                                       />
@@ -243,11 +251,12 @@ export abstract class IdeWatch extends IdeNetworksTasks {
                                         class="chip-btn"
                                         title="force this variable to the entered value (persists until force-clear)"
                                         @click=${(ev: Event) =>
-                                          this.onForce(
+                                          host.onForce(
                                             e,
                                             (ev.target as HTMLElement)
                                               .previousElementSibling as HTMLInputElement,
                                           )}
+                                        }
                                       >
                                         set
                                       </button>`
@@ -258,7 +267,7 @@ export abstract class IdeWatch extends IdeNetworksTasks {
                                           title="force this channel (BOOL channels only; persists until force-clear)"
                                           @keydown=${(ev: KeyboardEvent) => {
                                             if (ev.key === 'Enter') {
-                                              void this.onImageForce(
+                                              void host.onImageForce(
                                                 e,
                                                 ev.target as HTMLInputElement,
                                               );
@@ -269,11 +278,12 @@ export abstract class IdeWatch extends IdeNetworksTasks {
                                           class="chip-btn"
                                           title="force this %I/%Q channel (BOOL channels only; persists until force-clear)"
                                           @click=${(ev: Event) =>
-                                            void this.onImageForce(
+                                            void host.onImageForce(
                                               e,
                                               (ev.target as HTMLElement)
                                                 .previousElementSibling as HTMLInputElement,
                                             )}
+                                          }
                                         >
                                           force
                                         </button>`
@@ -295,6 +305,4 @@ export abstract class IdeWatch extends IdeNetworksTasks {
       </div>
     `;
   }
-
-  // ---- alarms --------------------------------------------------------
 }

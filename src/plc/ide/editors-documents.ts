@@ -3,6 +3,7 @@ import { html, nothing, TemplateResult } from 'lit';
 import { projectSources } from '../build';
 import { projectIoBindingsEx } from '../deploymap';
 import type { StNavEvent } from '../st-editor';
+import { ensureEditorTag } from '../editors';
 import { Pou } from '../model';
 import { parseStInterfaces } from '../stiface';
 import { catalogPous } from '../catalog';
@@ -16,24 +17,21 @@ import {
   sourceStem,
 } from '../curve';
 import { applyTunerToNet, TuneCfg, tunerCfgFromGroup, tunerFromPou, tuneGroupAt } from '../tune';
-import { IdeEditorsCore } from './editors-core';
+import { IdeExplorer } from './explorer';
 
-export abstract class IdeEditorsDocuments extends IdeEditorsCore {
+export abstract class IdeEditorsDocuments extends IdeExplorer {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract haScanByInstance(...args: any[]): any;
-  protected abstract onFbdHaInsert(...args: any[]): any;
-  protected abstract onFbdHaScan(...args: any[]): any;
 
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
   protected abstract addNetwork(...args: any[]): any;
   protected abstract discoveredDeviceSpecs(...args: any[]): any;
-  protected abstract ensureBusData(...args: any[]): any;
   protected abstract moveNetwork(...args: any[]): any;
   protected abstract queueFileSync(...args: any[]): any;
 
   protected stEditorArea(): TemplateResult {
+    void ensureEditorTag('st-editor');
     const pou = this.project.fbd.pous.find((p) => p.id === this.selPou) ?? this.project.fbd.pous[0];
     if (!pou) return html`<p class="plc-dim">No POU selected.</p>`;
     return html`
@@ -87,6 +85,7 @@ export abstract class IdeEditorsDocuments extends IdeEditorsCore {
 
   /** read/write view of an attached library .st source (no fbd POU). */
   protected libEditor(name: string): TemplateResult {
+    void ensureEditorTag('st-editor');
     const src = this.project.stSources[name] ?? '';
     const mirror = this.project.fileMap?.[name];
     return html`
@@ -118,9 +117,10 @@ export abstract class IdeEditorsDocuments extends IdeEditorsCore {
   // ---- FBD -----------------------------------------------------------
 
   protected fbdPane(): TemplateResult {
-    this.ensureBusData();
+    this.targetCtl.ensureBusData();
     const pou = this.project.fbd.pous.find((p) => p.id === this.selPou);
     const net = pou?.networks[this.selNet];
+    if (net) void ensureEditorTag(net.kind === 'ld' ? 'ld-canvas' : 'fbd-canvas');
     if (!pou || !net) {
       return this.project.fbd.pous.length === 0
         ? html`<p class="plc-dim">
@@ -195,10 +195,10 @@ export abstract class IdeEditorsDocuments extends IdeEditorsCore {
                 .discoveredDevices=${this.discoveredDeviceSpecs()}
                 .haInstances=${this.haInstances.map((i) => ({ id: i.id, name: i.name }))}
                 .haCatalog=${this.project.haSignals ?? []}
-                .haScan=${this.haScanByInstance()}
+                .haScan=${this.haCtl.haScanByInstance()}
                 @change=${() => this.save()}
-                @ha-insert=${(e: CustomEvent) => this.onFbdHaInsert(e)}
-                @ha-scan=${(e: CustomEvent) => this.onFbdHaScan(e)}
+                @ha-insert=${(e: CustomEvent) => this.haCtl.onFbdHaInsert(e)}
+                @ha-scan=${(e: CustomEvent) => this.haCtl.onFbdHaScan(e)}
                 @need-libsrc=${(e: CustomEvent<{ lib: string; file: string }>) => this.onNeedLibSrc(e)}
                 @edit-curve=${(e: CustomEvent<{ pou: Pou; netIndex: number; blockId: number }>) =>
                   this.onBlockEditCurve(e)}
@@ -230,6 +230,7 @@ export abstract class IdeEditorsDocuments extends IdeEditorsCore {
 
   /** Curve editor for the selected POU — workbench 'curve' tab. */
   protected curveEditor(): TemplateResult {
+    void ensureEditorTag('temp-curve');
     const pou = this.project.fbd.pous.find((p) => p.id === this.selPou);
     const key = pou?.name ?? '';
     // saved editor state wins; otherwise recover the profile from the
@@ -278,6 +279,7 @@ export abstract class IdeEditorsDocuments extends IdeEditorsCore {
 
   /** Tune editor for the selected POU — workbench 'tune' tab. */
   protected tuneEditor(): TemplateResult {
+    void ensureEditorTag('temp-tune');
     const pou = this.project.fbd.pous.find((p) => p.id === this.selPou);
     const key = pou?.name ?? '';
     const tune =
@@ -336,6 +338,7 @@ export abstract class IdeEditorsDocuments extends IdeEditorsCore {
   /** Curve editor dialog — every change rewrites the owning block
       group's blocks in place (segment CODE, instances, wiring). */
   protected curveDialog(): TemplateResult {
+    void ensureEditorTag('temp-curve');
     const d = this.curveDlg!;
     return html`
       <div
@@ -377,6 +380,7 @@ export abstract class IdeEditorsDocuments extends IdeEditorsCore {
 
   /** Tune editor dialog — every change rewrites the owning tuner group. */
   protected tuneDialog(): TemplateResult {
+    void ensureEditorTag('temp-tune');
     const d = this.tuneDlg!;
     return html`
       <div

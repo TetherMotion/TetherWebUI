@@ -19,11 +19,6 @@ import { IdeBusManagement } from './bus-management';
 export abstract class IdeDevicesInsert extends IdeBusManagement {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract addAllBusDevices(...args: any[]): any;
-  protected abstract addEntityBlock(...args: any[]): any;
-  protected abstract haBusAddRow(...args: any[]): any;
-  protected abstract haSection(...args: any[]): any;
-  protected abstract jumpToDevice(...args: any[]): any;
 
   protected static ENTITY_LIBS = ENTITY_LIB_RE;
 
@@ -32,7 +27,7 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
       (HomeAssistant, MQTT, IO-Link, …) and the offline terminal
       catalog. Inserts land in the chosen target POU's FBD network. */
   protected devicesDoc(): TemplateResult {
-    this.ensureBusData();
+    this.targetCtl.ensureBusData();
     const pou =
       this.project.fbd.pous.find((p) => p.id === this.devTargetPou) ?? this.busDeviceTarget();
     const entities = this.catGroups.filter((g) =>
@@ -88,7 +83,7 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
                   ? html`<button
                       class="chip-btn"
                       title="wired blocks for every unmapped terminal"
-                      @click=${() => this.addAllBusDevices(unmapped, pou, be.prefix)}
+                      @click=${() => this.haCtl.addAllBusDevices(unmapped, pou, be.prefix)}
                     >
                       + add ${unmapped.length}
                     </button>`
@@ -109,7 +104,7 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
             )}
           </div>`;
         })}
-        ${this.haBusAdded ? this.haSection(pou) : this.haBusAddRow()}
+        ${this.haBusAdded ? this.haCtl.haSection(pou) : this.haCtl.haBusAddRow()}
         ${
           entities.length
             ? html`<div class="plc-dev-sec">
@@ -125,7 +120,7 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
                           html`<button
                             class="chip-btn"
                             title=${i.hint}
-                            @click=${() => this.addEntityBlock(i, pou)}
+                            @click=${() => this.haCtl.addEntityBlock(i, pou)}
                           >
                             + ${i.label}
                           </button>`,
@@ -203,7 +198,7 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
               ? html`<button
                   class="chip-btn plc-busterm-ok"
                   title="endpoint claimed by a device block in ${ref.pouName} — click to open"
-                  @click=${() => this.jumpToDevice(ref)}
+                  @click=${() => this.haCtl.jumpToDevice(ref)}
                 >
                   mapped ✓
                 </button>`
@@ -242,7 +237,7 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
 
   /** Target POU for discovery-add: the open editor's POU, else the
       first program, else the first POU. */
-  protected busDeviceTarget(): Pou | undefined {
+  busDeviceTarget(): Pou | undefined {
     return (
       this.project.fbd.pous.find((p) => p.id === this.selPou) ??
       this.project.fbd.pous.find((p) => p.kind === 'program') ??
@@ -253,7 +248,7 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
   /** Network a device/entity insert lands in: the selected network
       when it's the open FBD one, else the first FBD network (created
       if the POU has none). */
-  protected deviceTargetNet(pou: Pou): number {
+  deviceTargetNet(pou: Pou): number {
     if (pou.id === this.selPou && pou.networks[this.selNet]?.kind === 'fbd') return this.selNet;
     let ni = pou.networks.findIndex((n) => n.kind === 'fbd');
     if (ni < 0) {
@@ -275,12 +270,12 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
   }
 
   /** Swap a pou object so canvas's .pou dirty-check re-renders. */
-  protected commitPou(pou: Pou): void {
+  commitPou(pou: Pou): void {
     const pi = this.project.fbd.pous.findIndex((p) => p === pou);
     if (pi >= 0) this.project.fbd.pous[pi] = { ...pou, networks: [...pou.networks] };
   }
 
-  protected deviceInsertBaseY(net: Network): number {
+  deviceInsertBaseY(net: Network): number {
     const rows = (b: Block): number => {
       if (b.kind === 'variable') return 4;
       if (b.kind === 'device' || b.kind === 'st')
@@ -383,7 +378,7 @@ export abstract class IdeDevicesInsert extends IdeBusManagement {
     return true;
   }
 
-  protected addBusDevice(s: BusSlave, wire = false, pou?: Pou, busPrefix = ''): boolean {
+  addBusDevice(s: BusSlave, wire = false, pou?: Pou, busPrefix = ''): boolean {
     const spec = mkDiscoveredDevice(this.project, s);
     if (!spec) return false;
     /* named buses qualify the endpoint: pdo=<bus>/<endpoint> resolves

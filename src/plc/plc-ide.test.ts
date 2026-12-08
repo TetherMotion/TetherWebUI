@@ -85,6 +85,94 @@ describe('plc-ide tasks pane', () => {
     expect(el.querySelector('h4')?.textContent ?? '').not.toContain('retain store');
     el.remove();
   });
+
+  it('shows program bus health in the Run pane', async () => {
+    seed();
+    const el = await mount();
+    const pou = el.project.fbd.pous[0]!;
+    (pou.networks as unknown[]).push({
+      id: 'n1',
+      kind: 'fbd',
+      label: '',
+      comments: [],
+      assocs: [],
+      labels: [],
+      jumps: [],
+      returns: [],
+      blocks: [
+        {
+          id: 1,
+          kind: 'device',
+          type_ref: 'EL2008',
+          pos: { x: 0, y: 0 },
+          params: {},
+          exec_order: 0,
+          negated: [],
+          comment: '',
+          endpoint: 'fast/el2008.c1',
+          pins: [],
+        },
+        {
+          id: 2,
+          kind: 'device',
+          type_ref: 'EL1004',
+          pos: { x: 0, y: 0 },
+          params: {},
+          exec_order: 0,
+          negated: [],
+          comment: '',
+          endpoint: 'el1004.c1',
+          pins: [],
+        },
+        {
+          id: 3,
+          kind: 'device',
+          type_ref: 'EL1859',
+          pos: { x: 0, y: 0 },
+          params: {},
+          exec_order: 0,
+          negated: [],
+          comment: '',
+          endpoint: 'slow/el1859.c1',
+          pins: [],
+        },
+      ],
+      wires: [],
+    });
+    (el as unknown as { prog: unknown }).prog = {
+      name: 'POU1',
+      state: 1,
+      cycles: 0n,
+      lastFaultCode: 0,
+      forceCount: 0,
+      tasks: [],
+    };
+    (el as unknown as { busData: unknown }).busData = {
+      simdir: '/tmp/x',
+      buses: [
+        {
+          name: 'default',
+          running: true,
+          pid: 42,
+          wire: 'live',
+          state: { cycles: 10, errors: 0, hz: 500 },
+        },
+        { name: 'fast', running: true, wire: 'dead' },
+      ],
+    };
+    el.activity = 'debug';
+    await el.updateComplete;
+    navTo(el, 'Run');
+    await el.updateComplete;
+
+    const txt = el.querySelector('.tile-scroll')!.textContent!;
+    expect(txt).toContain('buses:');
+    expect(txt).toContain('default: running');
+    expect(txt).toContain('fast: running');
+    expect(txt).toContain('wire dead');
+    expect(txt).toContain('slow: missing');
+    el.remove();
+  });
 });
 
 describe('parseDeployMap', () => {
@@ -1340,7 +1428,7 @@ describe('plc-ide Home Assistant panel', () => {
     });
     (el as unknown as { ctl: { meta: typeof meta } }).ctl = { meta };
 
-    await (el as unknown as { haScan(): Promise<void> }).haScan();
+    await (el as unknown as { haCtl: { haScan(): Promise<void> } }).haCtl.haScan();
     await el.updateComplete;
     expect((el as unknown as { haSubtab: string }).haSubtab).toBe('connection');
     expect(el.querySelector('.plc-ha-connwarn')?.textContent).toContain('API scan failed');
@@ -1349,7 +1437,7 @@ describe('plc-ide Home Assistant panel', () => {
       .find((b) => b.textContent?.trim() === 'inputs')!
       .click();
     await el.updateComplete;
-    await (el as unknown as { runHaProbe(): Promise<void> }).runHaProbe();
+    await (el as unknown as { haCtl: { runHaProbe(): Promise<void> } }).haCtl.runHaProbe();
     await el.updateComplete;
     expect((el as unknown as { haSubtab: string }).haSubtab).toBe('connection');
     expect(el.querySelector('.plc-ha-connwarn')?.textContent).toContain('WSS probe failed');
@@ -1656,7 +1744,7 @@ describe('plc-ide Home Assistant panel', () => {
       host: 'broker.lan',
       port: 8883,
     };
-    (el as unknown as { propagateHaInstance: (id: string) => void }).propagateHaInstance('default');
+    (el as unknown as { haCtl: { propagateHaInstance: (id: string) => void } }).haCtl.propagateHaInstance('default');
     await el.updateComplete;
 
     ha = pou().networks[0].blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
@@ -1700,7 +1788,7 @@ describe('plc-ide Home Assistant panel', () => {
       ...(el as unknown as { haBroker: object }).haBroker,
       host: 'newbox.lan',
     };
-    (el as unknown as { propagateHaInstance: (id: string) => void }).propagateHaInstance('default');
+    (el as unknown as { haCtl: { propagateHaInstance: (id: string) => void } }).haCtl.propagateHaInstance('default');
     await el.updateComplete;
 
     const ha = pou().networks[0].blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
@@ -1743,8 +1831,10 @@ describe('plc-ide Home Assistant panel', () => {
 
     expect(scannedUrls).toHaveLength(1);
     const scan = (el as unknown as {
-      haScanByInstance: () => Record<string, { entities?: unknown[]; scanning: boolean }>;
-    }).haScanByInstance();
+      haCtl: {
+        haScanByInstance: () => Record<string, { entities?: unknown[]; scanning: boolean }>;
+      };
+    }).haCtl.haScanByInstance();
     expect(scan.cabin?.entities).toHaveLength(1);
     expect(scan.cabin?.scanning).toBe(false);
     el.remove();
@@ -1850,15 +1940,14 @@ describe('plc-ide Home Assistant panel', () => {
     const el = await openHaTab();
     const api = el as unknown as {
       haInstName: string;
-      addHaInstance(): void;
-      setHaBrokerUrl(v: string): void;
+      haCtl: { addHaInstance(): void; setHaBrokerUrl(v: string): void };
       haInputName: string;
       haInputKind: number;
       haInputAddFbd: boolean;
     };
     api.haInstName = 'Cabin';
-    api.addHaInstance();
-    api.setHaBrokerUrl('mqtts://cabin.example:8883');
+    api.haCtl.addHaInstance();
+    api.haCtl.setHaBrokerUrl('mqtts://cabin.example:8883');
     api.haInputName = 'Cabin switch';
     api.haInputKind = 2;
     api.haInputAddFbd = true;

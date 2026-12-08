@@ -10,14 +10,9 @@ import { IdeShellState } from './shell-state';
 export abstract class IdeExplorer extends IdeShellState {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract addGlobalVar(...args: any[]): any;
-  protected abstract addIfaceVar(...args: any[]): any;
   protected abstract addNetwork(...args: any[]): any;
-  protected abstract delIfaceVar(...args: any[]): any;
   protected abstract delTask(...args: any[]): any;
   protected abstract detachSource(...args: any[]): any;
-  protected abstract editIfaceVar(...args: any[]): any;
-  protected abstract globalsDetail(...args: any[]): any;
   protected abstract gotoActivity(...args: any[]): any;
   protected abstract moveNetwork(...args: any[]): any;
   protected abstract onAttachLibrary(...args: any[]): any;
@@ -301,7 +296,7 @@ export abstract class IdeExplorer extends IdeShellState {
         title: 'open globals and append a new VAR_GLOBAL entry',
         action: () => {
           this.openTab('__globals', 'globals');
-          this.addGlobalVar();
+          this.ifaceVarsCtl.addGlobalVar();
         },
       },
     ]);
@@ -433,7 +428,7 @@ export abstract class IdeExplorer extends IdeShellState {
   }
 
   protected selPouDetail(): TemplateResult {
-    if (this.selPou === '__globals') return this.globalsDetail();
+    if (this.selPou === '__globals') return this.ifaceVarsCtl.globalsDetail();
     const pou = this.project.fbd.pous.find((p) => p.id === this.selPou);
     if (!pou) return html`<p class="plc-dim">Select a POU, or create one.</p>`;
     return html`
@@ -468,7 +463,7 @@ export abstract class IdeExplorer extends IdeShellState {
         <button
           class="chip-btn"
           title="add an interface variable to this POU"
-          @click=${() => this.addIfaceVar(pou)}
+          @click=${() => this.ifaceVarsCtl.addIfaceVar(pou)}
         >
           + var
         </button>
@@ -494,14 +489,14 @@ export abstract class IdeExplorer extends IdeShellState {
                     class="fbd-in"
                     .value=${v.name}
                     @change=${(e: Event) =>
-                      this.editIfaceVar(pou, vi, { name: (e.target as HTMLInputElement).value })}
+                      this.ifaceVarsCtl.editIfaceVar(pou, vi, { name: (e.target as HTMLInputElement).value })}
                   />
                 </td>
                 <td>
                   <select
                     .value=${v.kind}
                     @change=${(e: Event) =>
-                      this.editIfaceVar(pou, vi, {
+                      this.ifaceVarsCtl.editIfaceVar(pou, vi, {
                         kind: (e.target as HTMLSelectElement).value as IfaceKind,
                       })}
                   >
@@ -513,7 +508,7 @@ export abstract class IdeExplorer extends IdeShellState {
                     class="fbd-in"
                     .value=${v.type}
                     @change=${(e: Event) =>
-                      this.editIfaceVar(pou, vi, { type: (e.target as HTMLInputElement).value })}
+                      this.ifaceVarsCtl.editIfaceVar(pou, vi, { type: (e.target as HTMLInputElement).value })}
                   />
                 </td>
                 <td>
@@ -521,7 +516,7 @@ export abstract class IdeExplorer extends IdeShellState {
                     class="fbd-in"
                     .value=${v.init ?? ''}
                     @change=${(e: Event) =>
-                      this.editIfaceVar(pou, vi, { init: (e.target as HTMLInputElement).value })}
+                      this.ifaceVarsCtl.editIfaceVar(pou, vi, { init: (e.target as HTMLInputElement).value })}
                   />
                 </td>
                 <td>
@@ -529,7 +524,7 @@ export abstract class IdeExplorer extends IdeShellState {
                     class="fbd-in"
                     .value=${v.at ?? ''}
                     @change=${(e: Event) =>
-                      this.editIfaceVar(pou, vi, { at: (e.target as HTMLInputElement).value })}
+                      this.ifaceVarsCtl.editIfaceVar(pou, vi, { at: (e.target as HTMLInputElement).value })}
                   />
                 </td>
                 <td>
@@ -537,7 +532,7 @@ export abstract class IdeExplorer extends IdeShellState {
                     type="checkbox"
                     .checked=${v.retain === true}
                     @change=${(e: Event) =>
-                      this.editIfaceVar(pou, vi, {
+                      this.ifaceVarsCtl.editIfaceVar(pou, vi, {
                         retain: (e.target as HTMLInputElement).checked || undefined,
                       })}
                   />
@@ -546,7 +541,7 @@ export abstract class IdeExplorer extends IdeShellState {
                   <button
                     class="chip-btn"
                     title="remove this interface variable"
-                    @click=${() => this.delIfaceVar(pou, vi)}
+                    @click=${() => this.ifaceVarsCtl.delIfaceVar(pou, vi)}
                   >
                     ✕
                   </button>

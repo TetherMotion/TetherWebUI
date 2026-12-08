@@ -55,6 +55,36 @@ function sparkline(samples: number[], w = 90, h = 22): TemplateResult {
   </svg>`;
 }
 
+/** runtime status snapshot shape rtSummary decodes — structural so
+    callers don't have to import the ctl RtStatus type. */
+export interface RtSummaryInput {
+  uptimeS: number | bigint;
+  progCount: number;
+  runningCount: number;
+  masterStatus: number;
+  plcStatus: number;
+  version?: string;
+}
+
+/** Human one-liner for the runtime status — decoded states, readable
+    uptime, no raw enum numbers. Shared by the Run and Target panes. */
+function rtSummary(rt: RtSummaryInput): string {
+  const up = Number(rt.uptimeS);
+  const uptime =
+    up >= 3600
+      ? `${Math.floor(up / 3600)}h ${Math.floor((up % 3600) / 60)}m`
+      : up >= 60
+        ? `${Math.floor(up / 60)}m ${up % 60}s`
+        : `${up}s`;
+  const master = ['starting', 'running', 'degraded', 'stopping'][rt.masterStatus] ?? '?';
+  const plc = ['open', 'running', 'faulted', 'stopped', 'safe state'][rt.plcStatus] ?? '?';
+  const progs =
+    rt.progCount === 0
+      ? 'no programs'
+      : `${rt.progCount} program${rt.progCount === 1 ? '' : 's'} (${rt.runningCount} running)`;
+  return `runtime up ${uptime} · ${progs} · master ${master} · plc ${plc}${rt.version ? ` · ${rt.version}` : ''}`;
+}
+
 /** safe arithmetic evaluator for watch expressions: numbers, plc.*
     identifiers, + - * / % ( ) and unary minus. No eval(). */
 function evalWatchExpr(
@@ -124,4 +154,4 @@ function evalWatchExpr(
   return pos === tokens.length ? r : undefined;
 }
 
-export { codecForSym, safeDecode, fmtDur, sparkline, evalWatchExpr };
+export { codecForSym, safeDecode, fmtDur, sparkline, evalWatchExpr, rtSummary };

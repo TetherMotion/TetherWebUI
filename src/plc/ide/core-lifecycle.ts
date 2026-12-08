@@ -10,8 +10,7 @@ import {
   projectLibRefs,
 } from '../catalog';
 import {
-  instantiateTemplate,
-  PROJECT_TEMPLATES,
+  loadTemplates,
   TPL_PICKER_FOREVER_KEY,
   TPL_PICKER_SESSION_KEY,
   tplPickerWanted,
@@ -24,7 +23,6 @@ import { IdeCoreState } from './core-state';
 export abstract class IdeCoreLifecycle extends IdeCoreState {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract attachLibSrc(...args: any[]): any;
   protected abstract fileSyncTimer?: any;
   protected abstract flash(...args: any[]): any;
   protected abstract flushFileSync(...args: any[]): any;
@@ -85,6 +83,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
       ))
     )
       return;
+    const { instantiateTemplate } = await loadTemplates();
     this.project = instantiateTemplate(t);
     this.project.stSources = {};
     this.selPou = this.project.fbd.pous[0]?.id ?? '';
@@ -159,7 +158,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
   }
 
   /** modal confirm — promise resolves true on ok, false otherwise. */
-  protected confirmModal(
+  confirmModal(
     title: string,
     body: string,
     okLabel = 'ok',
@@ -385,8 +384,16 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
     this.flash(`restored snapshot ${id} (${d} vs current)`);
   }
 
-  /** Template-picker dialog — cards + blank/never-show row. */
+  /** Template-picker dialog — cards + blank/never-show row. The catalog
+      (JSON docs) lazy-loads on first open; until it lands the grid shows
+      a hint instead of cards. */
   protected templatePicker(): unknown {
+    if (!this.tplCatalog) {
+      void loadTemplates().then((m) => {
+        this.tplCatalog = m.PROJECT_TEMPLATES;
+        this.requestUpdate();
+      });
+    }
     return html`
       <div
         class="plc-tpl-overlay"
@@ -398,7 +405,10 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
           <div class="plc-tpl-title">Start a project</div>
           <div class="plc-tpl-sub">Pick a template or start blank.</div>
           <div class="plc-tpl-grid">
-            ${PROJECT_TEMPLATES.map(
+            ${
+              this.tplCatalog === undefined
+                ? html`<p class="plc-dim">loading templates…</p>`
+                : this.tplCatalog.map(
               (t) => html`
                 <button
                   class="plc-tpl-card"
@@ -476,7 +486,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
 
   /** Canvas placed a catalog block — attach its library source. */
   protected onNeedLibSrc(e: CustomEvent<{ lib: string; file: string }>): void {
-    void this.attachLibSrc(e.detail.lib, e.detail.file);
+    void this.haCtl.attachLibSrc(e.detail.lib, e.detail.file);
   }
 
   disconnectedCallback(): void {

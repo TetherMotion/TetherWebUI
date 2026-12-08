@@ -13,14 +13,9 @@ export abstract class IdeShellState extends IdeShellRender {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
   protected abstract ctlOp(...args: any[]): any;
-  protected abstract discoverySection(...args: any[]): any;
-  protected abstract ensureImageTimer(...args: any[]): any;
-  protected abstract ensureLiveTimer(...args: any[]): any;
   protected abstract ensureMqttTimer(...args: any[]): any;
-  protected abstract ensureTrendTimer(...args: any[]): any;
   protected abstract eventsPane(...args: any[]): any;
   protected abstract gotoActivity(...args: any[]): any;
-  protected abstract homeassistantSection(...args: any[]): any;
   protected abstract ioImageSection(...args: any[]): any;
   protected abstract iomapSection(...args: any[]): any;
   protected abstract librariesSection(...args: any[]): any;
@@ -30,11 +25,9 @@ export abstract class IdeShellState extends IdeShellRender {
   protected abstract runSection(...args: any[]): any;
   protected abstract servicesSection(...args: any[]): any;
   protected abstract simulateSection(...args: any[]): any;
-  protected abstract targetSection(...args: any[]): any;
   protected abstract tasksPane(...args: any[]): any;
   protected abstract tasksRtSection(...args: any[]): any;
   protected abstract tilesSection(...args: any[]): any;
-  protected abstract watchPane(...args: any[]): any;
 
   protected diagRows(): TemplateResult {
     return html`
@@ -68,7 +61,7 @@ export abstract class IdeShellState extends IdeShellRender {
 
   protected updated(): void {
     if (this.pane === 'st') this.applyEditorDiags();
-    if (this.activity === 'debug') this.ensureLiveTimer();
+    if (this.activity === 'debug') this.eventsCtl.ensureLiveTimer();
     this.mountSectionTiles();
     if (this.inputDlg && !this._inputDlgFocused) {
       this._inputDlgFocused = true;
@@ -120,14 +113,11 @@ export abstract class IdeShellState extends IdeShellRender {
       this.lastNavKey = navKey;
       const initiated = intended !== undefined && intended === this.activity;
       this.dispatchEvent(
-        new CustomEvent<{ activity: Activity; pane: Pane; initiated: boolean }>(
-          'plc-navigate',
-          {
-            detail: { activity: this.activity, pane: this.pane, initiated },
-            bubbles: true,
-            composed: true,
-          },
-        ),
+        new CustomEvent<{ activity: Activity; pane: Pane; initiated: boolean }>('plc-navigate', {
+          detail: { activity: this.activity, pane: this.pane, initiated },
+          bubbles: true,
+          composed: true,
+        }),
       );
     }
   }
@@ -145,7 +135,7 @@ export abstract class IdeShellState extends IdeShellRender {
 
   /** Publish a `plc-state` summary for the shell status strip —
       emitted whenever the payload actually changes. */
-  protected publishPlcState(): void {
+  publishPlcState(): void {
     const p = this.prog;
     const state: PlcStatePayload = {
       project: this.project.fbd.project,
@@ -329,11 +319,11 @@ export abstract class IdeShellState extends IdeShellRender {
       case 'project':
         return this.projectPane();
       case 'target':
-        return this.targetSection();
+        return this.targetCtl.targetSection();
       case 'discovery':
-        return this.discoverySection();
+        return this.targetCtl.discoverySection();
       case 'homeassistant':
-        return this.homeassistantSection();
+        return this.haCtl.homeassistantSection();
       case 'iomap':
         return this.iomapSection();
       case 'tasks':
@@ -351,16 +341,16 @@ export abstract class IdeShellState extends IdeShellRender {
       case 'tasksrt':
         return this.tasksRtSection();
       case 'watch':
-        return this.watchPane();
+        return this.watchCtl.watchPane();
       case 'events':
       case 'alarms':
         /* 'alarms' folded into 'events' (Events & Alarms) — kept in the
            Pane union so stale lastPane/coerced values still resolve */
         this.ensureMqttTimer();
-        this.ensureTrendTimer();
+        this.eventsCtl.ensureTrendTimer();
         return this.eventsPane();
       case 'ioimage':
-        this.ensureImageTimer();
+        this.eventsCtl.ensureImageTimer();
         return this.ioImageSection();
       case 'diagnostics':
         return this.tilesSection('Diagnostics');

@@ -469,7 +469,7 @@ export abstract class IdeStnav extends IdePersistence {
    * every scan, %Q forces stamp the output image before commit. Only
    * BOOL bindings are forceable; other widths are denied (414).
    */
-  protected async onImageForce(entry: CatalogEntry, input: HTMLInputElement): Promise<void> {
+  async onImageForce(entry: CatalogEntry, input: HTMLInputElement): Promise<void> {
     const hub = this.hub;
     if (!hub) return;
     const m = /^plc\.image\.[IQM]\.ch\.(.+)$/.exec(entry.name);
@@ -514,7 +514,7 @@ export abstract class IdeStnav extends IdePersistence {
   }
 
   /** Write a scalar value to a writable catalog param (the force path). */
-  protected async onForce(entry: CatalogEntry, input: HTMLInputElement): Promise<void> {
+  async onForce(entry: CatalogEntry, input: HTMLInputElement): Promise<void> {
     const hub = this.hub;
     if (!hub) return;
     const text = input.value.trim();

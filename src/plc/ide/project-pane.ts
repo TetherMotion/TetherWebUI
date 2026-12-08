@@ -3,6 +3,7 @@ import { html, nothing, TemplateResult } from 'lit';
 import {ctlErrText, ProgStatus } from '../ctl';
 import { plcProjectFromJson, remoteProjectInfo, saveProject } from '../store';
 import * as pa from '../projectapi';
+import { parseDeployMap } from '../deploymap';
 import { fmtDur } from './utils';
 import { IdeConfigureRun } from './configure-run';
 
@@ -587,8 +588,80 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
           )}
         </tbody>
       </table>
-      ${this.progMeta(p)}
+      ${this.progMeta(p)} ${this.programBuses()}
     `;
+  }
+
+  /** Buses the program's I/O rides on, with pump/wire health — the
+      Run pane's answer to "is the fieldbus actually alive". Sources:
+      device-block `endpoint`s and deploy-map `pdo=` channels; a bare
+      endpoint means the unqualified default bus, `bus/ep` names a
+      managed bus. */
+  protected programBuses(): TemplateResult | typeof nothing {
+    const names = new Set<string>();
+    const busOf = (ep: string) => {
+      const i = ep.indexOf('/');
+      return i > 0 ? ep.slice(0, i) : 'default';
+    };
+    for (const pou of this.project.fbd.pous)
+      for (const net of pou.networks)
+        for (const b of net.blocks)
+          if (b.kind === 'device' && b.endpoint) names.add(busOf(b.endpoint));
+    const draft = this.mapEdit ?? this.genMap?.text ?? this.project.deployMap ?? '';
+    if (draft) for (const c of parseDeployMap(draft).channels) if (c.pdo) names.add(busOf(c.pdo));
+    for (const c of this.ioMap?.channels ?? []) if (c.pdo) names.add(busOf(c.pdo));
+    if (!names.size) return nothing;
+
+    const arts = this.busData?.buses ?? [];
+    const rootArtifacts = !!(
+      this.busData?.topology ||
+      this.busData?.fleet ||
+      this.busData?.bus
+    );
+    const ordered = [...names].sort((a, b) =>
+      a === 'default' ? -1 : b === 'default' ? 1 : a.localeCompare(b),
+    );
+    const chip = (name: string): TemplateResult => {
+      const a = arts.find((b) => b.name === name);
+      if (a?.exit !== undefined)
+        return html`<span
+          class="plc-busstat plc-busstat-exit"
+          title=${a.logtail ? `pump exited:\n${a.logtail}` : `pump exited ${a.exit}`}
+          >${name}: exited ${a.exit}</span
+        >`;
+      if (a?.running)
+        return html`<span
+          class="plc-busstat plc-busstat-run"
+          title="managed pump pid ${a.pid ?? '?'} — ${a.wire === 'live' ? 'wire heartbeat live, frames reaching hardware' : 'pump alive'}"
+          >${name}: running${this.wireChip(a)}</span
+        >`;
+      if (a)
+        return html`<span
+          class="plc-busstat plc-busstat-wirebad"
+          title="the managed pump for this bus is stopped — I/O bound to it is dead"
+          >${name}: stopped</span
+        >`;
+      if (name === 'default')
+        return rootArtifacts
+          ? html`<span
+              class="plc-busstat"
+              title="bus artifacts exist but no buses.json config — an external pump owns them; wire state unknown"
+              >default: external</span
+            >`
+          : html`<span
+              class="plc-busstat plc-busstat-wirebad"
+              title="the program uses default-bus PDO endpoints but no bus artifacts were found — scan the bus first"
+              >default: not scanned</span
+            >`;
+      return html`<span
+        class="plc-busstat plc-busstat-wirebad"
+        title="no artifacts for this bus — it was never scanned or its pump never ran"
+        >${name}: missing</span
+      >`;
+    };
+    return html`<div class="plc-progmeta" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <span class="plc-dim">buses:</span> ${ordered.map(chip)}
+    </div>`;
   }
 
   /** v2+ program metadata: version, deploy time, fault/force/retain

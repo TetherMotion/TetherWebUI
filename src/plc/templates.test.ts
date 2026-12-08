@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { isFbdProject } from './model';
-import {
-  instantiateTemplate,
-  PROJECT_TEMPLATES,
-  tplPickerWanted,
-  TPL_PICKER_FOREVER_KEY,
-  TPL_PICKER_SESSION_KEY,
-} from './templates';
+import { instantiateTemplate, PROJECT_TEMPLATES } from './templates/catalog';
+import { tplPickerWanted, TPL_PICKER_FOREVER_KEY, TPL_PICKER_SESSION_KEY } from './templates';
 
 describe('project templates', () => {
   it('catalog is non-empty with unique ids', () => {
@@ -27,9 +22,7 @@ describe('project templates', () => {
       expect(p.fbd.project).toBe(t.project);
       expect(p.fbd.pous.length).toBeGreaterThan(0);
       /* at least one network with content */
-      const blocks = p.fbd.pous.flatMap((po) =>
-        po.networks.flatMap((n) => n.blocks),
-      );
+      const blocks = p.fbd.pous.flatMap((po) => po.networks.flatMap((n) => n.blocks));
       expect(blocks.length).toBeGreaterThan(0);
     }
   });
@@ -46,11 +39,7 @@ describe('project templates', () => {
       getItem: (k: string) => m[k] ?? null,
     });
     expect(tplPickerWanted(store({}), store({}))).toBe(true);
-    expect(
-      tplPickerWanted(store({ [TPL_PICKER_SESSION_KEY]: '1' }), store({})),
-    ).toBe(false);
-    expect(
-      tplPickerWanted(store({}), store({ [TPL_PICKER_FOREVER_KEY]: '1' })),
-    ).toBe(false);
+    expect(tplPickerWanted(store({ [TPL_PICKER_SESSION_KEY]: '1' }), store({}))).toBe(false);
+    expect(tplPickerWanted(store({}), store({ [TPL_PICKER_FOREVER_KEY]: '1' }))).toBe(false);
   });
 });

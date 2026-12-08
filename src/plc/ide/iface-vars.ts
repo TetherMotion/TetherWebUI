@@ -1,32 +1,33 @@
 /** composition layer: interface/global variable editing. */
 import { html, nothing, TemplateResult } from 'lit';
 import { IfaceVar, Pou } from '../model';
-import { IdeExplorer } from './explorer';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdeEditorsCore extends IdeExplorer {
-  protected addIfaceVar(pou: Pou): void {
+export class IfaceVarsCtl {
+  constructor(private host: TetherPlcIde) {}
+  addIfaceVar(pou: Pou): void {
     let n = pou.interface.length + 1;
     while (pou.interface.some((v) => v.name === `var${n}`)) n++;
     pou.interface.push({ name: `var${n}`, kind: 'var', type: 'INT' });
-    this.save();
+    this.host.save();
   }
 
-  protected delIfaceVar(pou: Pou, i: number): void {
+  delIfaceVar(pou: Pou, i: number): void {
     pou.interface.splice(i, 1);
-    this.save();
+    this.host.save();
   }
 
-  protected editIfaceVar(pou: Pou, i: number, patch: Partial<IfaceVar>): void {
+  editIfaceVar(pou: Pou, i: number, patch: Partial<IfaceVar>): void {
     Object.assign(pou.interface[i]!, patch);
-    this.save();
+    this.host.save();
   }
 
   // ---- globals ---------------------------------------------------------
 
   /** VAR_GLOBAL table — same columns as a POU interface, kind forced
       to var_global; emits a `g.<name>` symbol in the compiled package. */
-  protected globalsDetail(): TemplateResult {
-    const gvars = this.project.fbd.global_vars;
+  globalsDetail(): TemplateResult {
+    const gvars = this.host.project.fbd.global_vars;
     return html`
       <h3>globals <span class="plc-dim">VAR_GLOBAL</span></h3>
       <p class="plc-dim">
@@ -126,23 +127,23 @@ export abstract class IdeEditorsCore extends IdeExplorer {
     `;
   }
 
-  protected addGlobalVar(): void {
-    const gv = this.project.fbd.global_vars;
+  addGlobalVar(): void {
+    const gv = this.host.project.fbd.global_vars;
     let n = gv.length + 1;
     while (gv.some((v) => v.name === `gVar${n}`)) n++;
     gv.push({ name: `gVar${n}`, kind: 'var_global', type: 'INT' });
-    this.save();
+    this.host.save();
   }
 
-  protected delGlobalVar(i: number): void {
-    this.project.fbd.global_vars.splice(i, 1);
-    this.save();
+  delGlobalVar(i: number): void {
+    this.host.project.fbd.global_vars.splice(i, 1);
+    this.host.save();
   }
 
-  protected editGlobalVar(i: number, patch: Partial<IfaceVar>): void {
-    const gv = this.project.fbd.global_vars;
+  editGlobalVar(i: number, patch: Partial<IfaceVar>): void {
+    const gv = this.host.project.fbd.global_vars;
     gv[i] = { ...gv[i]!, ...patch, kind: 'var_global' };
-    this.save();
+    this.host.save();
   }
 
   // ---- ST ------------------------------------------------------------

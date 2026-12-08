@@ -1,15 +1,17 @@
-/** composition layer: retain store and object-dictionary cards/actions. */
+/** retain store + object-dictionary feature — controller for
+    TetherPlcIde. State lives on the host element; this class owns the
+    feature's actions and render fragments so it can be tested against a
+    stub host without the rest of the IDE. */
 import { html, nothing, TemplateResult } from 'lit';
-import {ctlErrText, OdEntry, RetainStatus } from '../ctl';
+import { ctlErrText, OdEntry, RetainStatus } from '../ctl';
 import { defaultCodec, hex, odDecode, odEncode, odTypeName, parseHex } from '../typedval';
-import { IdeDebugControl } from './debug-control';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdeRetainOd extends IdeDebugControl {
-  /* forward composition contracts — later layers implement these
-     members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract ctlOp(...args: any[]): any;
+export class RetainOdCtl {
+  constructor(private host: TetherPlcIde) {}
 
-  protected retainCard(r: RetainStatus): TemplateResult {
+  retainCard(r: RetainStatus): TemplateResult {
+    const host = this.host;
     return html`
       <h4>
         retain store
@@ -22,14 +24,14 @@ export abstract class IdeRetainOd extends IdeDebugControl {
         <button
           class="chip-btn"
           title="flush dirty retain bytes to the retain store now"
-          @click=${() => this.ctlOp('retain flush', () => this.ctl.retainFlush())}
+          @click=${() => host.ctlOp('retain flush', () => host.ctl.retainFlush())}
         >
           flush
         </button>
         <button
           class="chip-btn"
           title="clear the retain store"
-          @click=${() => this.ctlOp('retain clear', () => this.ctl.retainClear())}
+          @click=${() => host.ctlOp('retain clear', () => host.ctl.retainClear())}
         >
           clear
         </button>
@@ -48,27 +50,29 @@ export abstract class IdeRetainOd extends IdeDebugControl {
   }
 
   /** download the raw retain region as a .bin file. */
-  protected async onRetainDump(): Promise<void> {
+  async onRetainDump(): Promise<void> {
+    const host = this.host;
     try {
-      const bytes = await this.ctl.retainDump();
+      const bytes = await host.ctl.retainDump();
       const url = URL.createObjectURL(
         new Blob([bytes as BlobPart], { type: 'application/octet-stream' }),
       );
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${this.prog?.name ?? 'retain'}-dump.bin`;
+      a.download = `${host.prog?.name ?? 'retain'}-dump.bin`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
-      this.ctlErr = ctlErrText(e);
+      host.ctlErr = ctlErrText(e);
     }
   }
 
   // ---- object dictionary ----------------------------------------------
 
-  protected odCard(): TemplateResult {
-    const entries = this.odEntries ?? [];
-    const vals = this.odVals ?? {};
+  odCard(): TemplateResult {
+    const host = this.host;
+    const entries = host.odEntries ?? [];
+    const vals = host.odVals ?? {};
     return html`
       <h4>
         object dictionary
@@ -108,7 +112,7 @@ export abstract class IdeRetainOd extends IdeDebugControl {
                 ${entries.map((e) => {
                   const key = `${e.index}.${e.sub}`;
                   const acc = ['ro', 'rw', 'wo'][e.access] ?? '?';
-                  const odTy = this.odTypes?.[key];
+                  const odTy = host.odTypes?.[key];
                   return html`<tr>
                     <td class="plc-dim">0x${e.index.toString(16).padStart(4, '0')}</td>
                     <td>${e.sub}</td>
@@ -123,9 +127,9 @@ export abstract class IdeRetainOd extends IdeDebugControl {
                               class="fbd-in plc-force-in"
                               placeholder=${odTy !== undefined ? odTypeName(odTy) : 'hex'}
                               title=${odTy !== undefined ? `write as ${odTypeName(odTy)}` : 'write as hex'}
-                              .value=${this.odWriteHex[key] ?? ''}
+                              .value=${host.odWriteHex[key] ?? ''}
                               @input=${(ev: Event) =>
-                                (this.odWriteHex[key] = (ev.target as HTMLInputElement).value)}
+                                (host.odWriteHex[key] = (ev.target as HTMLInputElement).value)}
                             />`
                           : nothing
                       }
@@ -159,39 +163,42 @@ export abstract class IdeRetainOd extends IdeDebugControl {
     `;
   }
 
-  protected async onOdList(): Promise<void> {
+  async onOdList(): Promise<void> {
+    const host = this.host;
     try {
-      this.odEntries = await this.ctl.odList();
-      this.odVals = {};
-      this.ctlErr = '';
+      host.odEntries = await host.ctl.odList();
+      host.odVals = {};
+      host.ctlErr = '';
     } catch (e) {
-      this.ctlErr = `object dictionary: ${ctlErrText(e)}`;
+      host.ctlErr = `object dictionary: ${ctlErrText(e)}`;
     }
-    this.requestUpdate();
+    host.requestUpdate();
   }
 
-  protected async onOdRead(e: OdEntry): Promise<void> {
+  async onOdRead(e: OdEntry): Promise<void> {
+    const host = this.host;
     try {
-      const v = await this.ctl.odRead(e.index, e.sub);
-      this.odVals = { ...(this.odVals ?? {}), [`${e.index}.${e.sub}`]: odDecode(v) };
-      this.odRaw = { ...(this.odRaw ?? {}), [`${e.index}.${e.sub}`]: v.data };
-      this.odTypes = { ...(this.odTypes ?? {}), [`${e.index}.${e.sub}`]: v.type };
-      this.ctlErr = '';
+      const v = await host.ctl.odRead(e.index, e.sub);
+      host.odVals = { ...(host.odVals ?? {}), [`${e.index}.${e.sub}`]: odDecode(v) };
+      host.odRaw = { ...(host.odRaw ?? {}), [`${e.index}.${e.sub}`]: v.data };
+      host.odTypes = { ...(host.odTypes ?? {}), [`${e.index}.${e.sub}`]: v.type };
+      host.ctlErr = '';
     } catch (err) {
-      this.ctlErr = `object dictionary read: ${ctlErrText(err)}`;
+      host.ctlErr = `object dictionary read: ${ctlErrText(err)}`;
     }
-    this.requestUpdate();
+    host.requestUpdate();
   }
 
-  protected async onOdRefreshAll(): Promise<void> {
-    const entries = this.odEntries ?? [];
+  async onOdRefreshAll(): Promise<void> {
+    const host = this.host;
+    const entries = host.odEntries ?? [];
     const vals: Record<string, string> = {};
     const raws: Record<string, Uint8Array> = {};
     const types: Record<string, number> = {};
     for (const e of entries) {
       if (e.access === 2) continue; // write-only has nothing to read
       try {
-        const v = await this.ctl.odRead(e.index, e.sub);
+        const v = await host.ctl.odRead(e.index, e.sub);
         vals[`${e.index}.${e.sub}`] = odDecode(v);
         raws[`${e.index}.${e.sub}`] = v.data;
         types[`${e.index}.${e.sub}`] = v.type;
@@ -199,25 +206,26 @@ export abstract class IdeRetainOd extends IdeDebugControl {
         /* per-row read failure leaves the cell blank */
       }
     }
-    this.odVals = vals;
-    this.odRaw = raws;
-    this.odTypes = types;
-    this.requestUpdate();
+    host.odVals = vals;
+    host.odRaw = raws;
+    host.odTypes = types;
+    host.requestUpdate();
   }
 
-  protected async onOdWrite(e: OdEntry): Promise<void> {
+  async onOdWrite(e: OdEntry): Promise<void> {
+    const host = this.host;
     const key = `${e.index}.${e.sub}`;
-    const text = (this.odWriteHex[key] ?? '').trim();
+    const text = (host.odWriteHex[key] ?? '').trim();
     if (!text) {
-      this.ctlErr = 'object dictionary: enter a value first';
+      host.ctlErr = 'object dictionary: enter a value first';
       return;
     }
     /* declared OD_T_* type wins (learned on read); write-only objects
        fall back to the length-codec/hex path */
     let bytes: Uint8Array;
-    const raw = this.odRaw?.[key];
+    const raw = host.odRaw?.[key];
     const declaredLen = e.len || raw?.length || 0;
-    const odType = this.odTypes?.[key];
+    const odType = host.odTypes?.[key];
     const codec = declaredLen > 0 ? defaultCodec(declaredLen) : undefined;
     try {
       if (odType !== undefined) bytes = odEncode(odType, text);
@@ -228,34 +236,26 @@ export abstract class IdeRetainOd extends IdeDebugControl {
         else bytes = parseHex(text);
       }
     } catch (err) {
-      this.ctlErr = `object dictionary write: ${ctlErrText(err)}`;
+      host.ctlErr = `object dictionary write: ${ctlErrText(err)}`;
       return;
     }
     /* length check applies to fixed-width types only — for STR/BYTES
        the listed len is the *current* value size, not a capacity */
     const fixedWidth = odType === undefined || odType <= 4;
     if (fixedWidth && declaredLen && bytes.length !== declaredLen) {
-      this.ctlErr = `object dictionary: value is ${bytes.length} B but the object declares ${declaredLen} B`;
+      host.ctlErr = `object dictionary: value is ${bytes.length} B but the object declares ${declaredLen} B`;
       return;
     }
     try {
-      const ok = await this.ctl.odWrite(e.index, e.sub, bytes);
-      this.ctlErr = ok
+      const ok = await host.ctl.odWrite(e.index, e.sub, bytes);
+      host.ctlErr = ok
         ? ''
         : `object dictionary write refused (0x${e.index.toString(16)}/sub${e.sub})`;
-      delete this.odWriteHex[key];
+      delete host.odWriteHex[key];
       await this.onOdRead(e);
     } catch (err) {
-      this.ctlErr = `object dictionary write: ${ctlErrText(err)}`;
+      host.ctlErr = `object dictionary write: ${ctlErrText(err)}`;
     }
-    this.requestUpdate();
+    host.requestUpdate();
   }
-
-  // ---- io map ---------------------------------------------------------
-
-  /** process-image layout — the package's DEPLOY_MAP section in
-      bridge format: `image in=N out=M`, `in|out off= size= key=
-      [pdo=] [type=] [safe=]`, `bind <at> <key>`, `safety <key>`,
-      `hash <sha>`. */
-  /** parse the current draft into editable channel/binding rows. */
 }

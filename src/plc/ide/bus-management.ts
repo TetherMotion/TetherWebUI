@@ -9,18 +9,15 @@ import {
   type DiscoveredDeviceSpec,
 } from '../deploymap';
 import type { BusArtifact, BusDraft } from './types';
-import { IdeTargetDiscovery } from './target-discovery';
+import { IdeAlarmsEvents } from './alarms-events';
 import { ctlErrText } from '../ctl';
 
-export abstract class IdeBusManagement extends IdeTargetDiscovery {
+export abstract class IdeBusManagement extends IdeAlarmsEvents {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract addAllBusDevices(...args: any[]): any;
-  protected abstract busCatalogTable(...args: any[]): any;
   protected abstract busTermRow(...args: any[]): any;
-  protected abstract jumpToDevice(...args: any[]): any;
 
-  protected async refreshBus(): Promise<void> {
+  async refreshBus(): Promise<void> {
     try {
       const r = await fetch(`${this.ctl.url}/bus`);
       if (!r.ok) return;
@@ -34,7 +31,7 @@ export abstract class IdeBusManagement extends IdeTargetDiscovery {
   /** `iface_list` meta-op — host NICs for the raw-NIC select. Applies the
       sole-physical-NIC auto-pick (same rule the Tether examples use) as
       the transport default only while the user hasn't picked one. */
-  protected async refreshIfaces(): Promise<void> {
+  async refreshIfaces(): Promise<void> {
     this.busIfacesFetched = true;
     try {
       const r = await this.ctl.meta<{
@@ -103,7 +100,7 @@ export abstract class IdeBusManagement extends IdeTargetDiscovery {
   /** The default (root) bus card — unqualified endpoints, artifacts
       in simdir directly. Can be configured + pump-managed like any
       named bus ('default' in buses.json). */
-  protected busDefaultCard(): TemplateResult | typeof nothing {
+  busDefaultCard(): TemplateResult | typeof nothing {
     const def = (this.busData?.buses ?? []).find((b) => b.name === 'default');
     const d = def ? this.busDraftFor(def) : this.busDraft('');
     const managed = def?.configured !== false && !!def;
@@ -236,7 +233,7 @@ export abstract class IdeBusManagement extends IdeTargetDiscovery {
       fields (scan tests them, save persists them as the bus config),
       lifecycle buttons, and that bus's terminal tree with
       bus-qualified endpoints. */
-  protected busCard(b: BusArtifact): TemplateResult {
+  busCard(b: BusArtifact): TemplateResult {
     const d = this.busDraftFor(b);
     const managed = b.configured !== false;
     const linkDesc =
@@ -327,7 +324,7 @@ export abstract class IdeBusManagement extends IdeTargetDiscovery {
           ? html`<details class="plc-busraw">
               <summary class="plc-dim">raw artifacts — .fleet · .bus</summary>
               ${b.fleet ? html`<pre class="plc-dim plc-simlog">${b.fleet}</pre>` : nothing}
-              ${b.bus ? this.busCatalogTable(b.bus) : nothing}
+              ${b.bus ? this.haCtl.busCatalogTable(b.bus) : nothing}
             </details>`
           : nothing
       }
@@ -336,7 +333,7 @@ export abstract class IdeBusManagement extends IdeTargetDiscovery {
 
   /** "+ bus" row — name + link fields + hz, saved via bus_save. A
       matching artifact dir is adopted (becomes managed). */
-  protected busAddRow(): TemplateResult {
+  busAddRow(): TemplateResult {
     const d = this.busDraft('*');
     const name = this.busNewName.trim();
     const nameOk = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(name);
@@ -379,7 +376,7 @@ export abstract class IdeBusManagement extends IdeTargetDiscovery {
 
   /** Project endpoints claimed by device blocks but present on no
       bus — the cross-bus version of the old per-tree stale list. */
-  protected staleEndpointBlock(): TemplateResult | typeof nothing {
+  staleEndpointBlock(): TemplateResult | typeof nothing {
     const claimed = this.deviceEndpointMap();
     if (!claimed.size) return nothing;
     const stale = [...claimed.entries()].filter(([k]) => !this.endpointOnBus(k));
@@ -394,7 +391,7 @@ export abstract class IdeBusManagement extends IdeTargetDiscovery {
             <button
               class="chip-btn"
               title="open the block claiming this endpoint"
-              @click=${() => this.jumpToDevice(ref)}
+              @click=${() => this.haCtl.jumpToDevice(ref)}
             >
               open
             </button>
@@ -738,7 +735,7 @@ export abstract class IdeBusManagement extends IdeTargetDiscovery {
             ? html`<button
                 class="chip-btn"
                 title="create device blocks for every unmapped terminal — auto %I/%Q allocation + PDO endpoint"
-                @click=${() => this.addAllBusDevices(unmapped, undefined, prefix)}
+                @click=${() => this.haCtl.addAllBusDevices(unmapped, undefined, prefix)}
               >
                 + add ${unmapped.length} unmapped
               </button>`

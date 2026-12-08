@@ -1,24 +1,16 @@
 /** composition layer: target card and fieldbus discovery entry points. */
 import { html, nothing, TemplateResult } from 'lit';
-import { IdeAlarmsEvents } from './alarms-events';
-import { rtSummary } from './configure-run';
+import { rtSummary } from './utils';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdeTargetDiscovery extends IdeAlarmsEvents {
+export class TargetCtl {
+  constructor(private host: TetherPlcIde) {}
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract busAddRow(...args: any[]): any;
-  protected abstract busCard(...args: any[]): any;
-  protected abstract busCatalogTable(...args: any[]): any;
-  protected abstract busDefaultCard(...args: any[]): any;
-  protected abstract refreshBus(...args: any[]): any;
-  protected abstract refreshCtl(...args: any[]): any;
-  protected abstract refreshIfaces(...args: any[]): any;
-  protected abstract setCtlUrl(...args: any[]): any;
-  protected abstract staleEndpointBlock(...args: any[]): any;
 
-  protected targetSection(): TemplateResult {
-    const ctl = this.ctl;
-    const hubState = this.hub?.client.state ?? 'disconnected';
+  targetSection(): TemplateResult {
+    const ctl = this.host.ctl;
+    const hubState = this.host.hub?.client.state ?? 'disconnected';
     return html`
       <div class="tile-scroll">
         <h3>Target <span class="plc-dim">compile/deploy backend + machine connection</span></h3>
@@ -28,34 +20,37 @@ export abstract class IdeTargetDiscovery extends IdeAlarmsEvents {
             class="fbd-in wide"
             title="URL of the tplc serve backend on the PLC host"
             .value=${ctl.url}
-            @change=${(e: Event) => this.setCtlUrl((e.target as HTMLInputElement).value)}
+            @change=${(e: Event) => this.host.setCtlUrl((e.target as HTMLInputElement).value)}
           />
           <button
             class="chip-btn"
             title="re-probe the backend and refresh connection status"
-            @click=${this.refreshCtl}
+            @click=${this.host.refreshCtl}
           >
             refresh
           </button>
           ${
-            this.ctlOk === undefined
+            this.host.ctlOk === undefined
               ? nothing
-              : html`<span class="${this.ctlOk ? 'plc-ok' : 'fbd-warn'}"
-                  >${this.ctlOk ? 'connected' : 'unreachable'}</span
+              : html`<span class="${this.host.ctlOk ? 'plc-ok' : 'fbd-warn'}"
+                  >${this.host.ctlOk ? 'connected' : 'unreachable'}</span
                 >`
           }
         </div>
-        ${this.ctlErr ? html`<p class="fbd-warn">${this.ctlErr}</p>` : nothing}
+        ${this.host.ctlErr ? html`<p class="fbd-warn">${this.host.ctlErr}</p>` : nothing}
         <p class="plc-dim">
           Deploy works through the <code>tplc serve</code> backend on the PLC host — the same
           service this page was loaded from.
         </p>
         <h4>machine connection</h4>
-        <p class="plc-dim">${this.hub?.prefs.url ?? '—'} · ${hubState}</p>
+        <p class="plc-dim">${this.host.hub?.prefs.url ?? '—'} · ${hubState}</p>
         ${
-          this.rt
-            ? html`<p class="plc-dim" title="runtime process status — master: the I/O image owner, plc: the program executor">
-                ${rtSummary(this.rt)}
+          this.host.rt
+            ? html`<p
+                class="plc-dim"
+                title="runtime process status — master: the I/O image owner, plc: the program executor"
+              >
+                ${rtSummary(this.host.rt)}
               </p>`
             : nothing
         }
@@ -64,10 +59,10 @@ export abstract class IdeTargetDiscovery extends IdeAlarmsEvents {
   }
 
   /** Discovery — what the project talks to + bus-scan status. */
-  protected discoverySection(): TemplateResult {
+  discoverySection(): TemplateResult {
     this.ensureBusData();
-    if (!this.busIfacesFetched) void this.refreshIfaces();
-    const devices = this.project.fbd.pous.flatMap((p) =>
+    if (!this.host.busIfacesFetched) void this.host.refreshIfaces();
+    const devices = this.host.project.fbd.pous.flatMap((p) =>
       p.networks.flatMap((n) =>
         n.blocks.filter((b) => b.kind === 'device').map((b) => ({ pou: p.name, b })),
       ),
@@ -119,42 +114,42 @@ export abstract class IdeTargetDiscovery extends IdeAlarmsEvents {
         <h4>
           live buses
           <span class="plc-dim">
-            ecpump artifacts in ${this.busData?.simdir ?? '…'} — named buses qualify endpoints as
+            ecpump artifacts in ${this.host.busData?.simdir ?? '…'} — named buses qualify endpoints as
             <code>pdo=&lt;bus&gt;/&lt;endpoint&gt;</code>
           </span>
         </h4>
-        ${this.busDefaultCard()}
-        ${(this.busData?.buses ?? [])
+        ${this.host.busDefaultCard()}
+        ${(this.host.busData?.buses ?? [])
           .filter((b) => b.name !== 'default')
-          .map((b) => this.busCard(b))}
-        ${this.busAddRow()} ${this.staleEndpointBlock()}
+          .map((b) => this.host.busCard(b))}
+        ${this.host.busAddRow()} ${this.host.staleEndpointBlock()}
         ${
-          this.busData?.fleet ||
-          this.busData?.bus ||
-          (this.busData?.buses ?? []).some((b) => b.fleet || b.bus)
+          this.host.busData?.fleet ||
+          this.host.busData?.bus ||
+          (this.host.busData?.buses ?? []).some((b) => b.fleet || b.bus)
             ? html`<details class="plc-busraw">
                 <summary class="plc-dim">
                   raw artifacts — .fleet (pump --fleet input) · .bus (pdo= endpoint catalog,
                   bus-qualified)
                 </summary>
                 ${
-                  this.busData?.fleet
-                    ? html`<pre class="plc-dim plc-simlog">${this.busData.fleet}</pre>`
+                  this.host.busData?.fleet
+                    ? html`<pre class="plc-dim plc-simlog">${this.host.busData.fleet}</pre>`
                     : nothing
                 }
-                ${this.busData?.bus ? this.busCatalogTable(this.busData.bus) : nothing}
+                ${this.host.busData?.bus ? this.host.haCtl.busCatalogTable(this.host.busData.bus) : nothing}
               </details>`
             : nothing
         }
         ${
-          !this.busData?.topology &&
-          !this.busData?.fleet &&
-          !this.busData?.bus &&
-          !(this.busData?.buses ?? []).length
+          !this.host.busData?.topology &&
+          !this.host.busData?.fleet &&
+          !this.host.busData?.bus &&
+          !(this.host.busData?.buses ?? []).length
             ? html`<p class="plc-dim">
                 nothing discovered yet — press <strong>scan bus</strong> above to probe the
-                fieldbus, or add a bus and the pump starts itself. Once slaves answer,
-                their terminals appear here for wiring into your program.
+                fieldbus, or add a bus and the pump starts itself. Once slaves answer, their
+                terminals appear here for wiring into your program.
               </p>`
             : nothing
         }
@@ -162,11 +157,11 @@ export abstract class IdeTargetDiscovery extends IdeAlarmsEvents {
     `;
   }
 
-  protected ensureBusData(): void {
-    if (this.busData || this.busDataLoading) return;
-    this.busDataLoading = true;
-    void this.refreshBus().finally(() => {
-      this.busDataLoading = false;
+  ensureBusData(): void {
+    if (this.host.busData || this.host.busDataLoading) return;
+    this.host.busDataLoading = true;
+    void this.host.refreshBus().finally(() => {
+      this.host.busDataLoading = false;
     });
   }
 

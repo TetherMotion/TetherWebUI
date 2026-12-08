@@ -1,9 +1,4 @@
 /** composition layer: reactive state, constructor and lit property contract. */
-import '../fbd-canvas';
-import '../ld-canvas';
-import '../st-editor';
-import '../tempcurve';
-import '../temp-tune';
 import { DataHub } from '../../data/hub';
 import {
   DbgBreak,
@@ -57,6 +52,14 @@ import type {
 } from './types';
 import { sparkline } from './utils';
 import { loadHaBroker, haTokenKey, loadHaInstances } from './ha-state';
+import type { RetainOdCtl } from './retain-od';
+import type { IoMapCtl } from './iomap';
+import type { WatchCtl } from './watch';
+import type { DebugCtl } from './debug';
+import type { HaCtl } from './ha';
+import type { TargetCtl } from './target-discovery';
+import type { IfaceVarsCtl } from './iface-vars';
+import type { EventsCtl } from './events-core';
 import { LitElement } from 'lit';
 
 export abstract class IdeCoreState extends LitElement {
@@ -171,6 +174,18 @@ export abstract class IdeCoreState extends LitElement {
   declare traceLines?: string[];
   /** project-template picker overlay (auto-opened on fresh projects). */
   declare tplPicker: boolean;
+  /** lazily-loaded template catalog (templates/catalog.ts chunk). */
+  tplCatalog?: readonly import('../templates').ProjectTemplate[];
+  /** feature controllers — instantiated on TetherPlcIde, declared here
+      so chain layers can reach them through `this`. */
+  retainOd!: RetainOdCtl;
+  ioMapCtl!: IoMapCtl;
+  watchCtl!: WatchCtl;
+  debugCtl!: DebugCtl;
+  haCtl!: HaCtl;
+  targetCtl!: TargetCtl;
+  ifaceVarsCtl!: IfaceVarsCtl;
+  eventsCtl!: EventsCtl;
   declare historyOpen: boolean;
   /** modal single-line input — replaces window.prompt so renames stay
       inside the IDE's visual language (and are testable). */
@@ -191,8 +206,8 @@ export abstract class IdeCoreState extends LitElement {
   protected confirmDlgResolve?: (v: boolean) => void;
   /** session-scoped "don't ask again" skips, keyed by skipKey */
   protected confirmSkips = new Set<string>();
-  protected traceFrames: DbgTraceFrame[] = [];
-  protected traceFrameLen = 0;
+  traceFrames: DbgTraceFrame[] = [];
+  traceFrameLen = 0;
   declare watches?: DbgWatchEntry[];
   declare journal?: string[];
   declare odEntries?: OdEntry[];
@@ -242,12 +257,12 @@ export abstract class IdeCoreState extends LitElement {
   declare haBroker: HaBroker;
   /** last mqtt_probe result for the active instance's broker. */
   declare haProbe: HaProbeState;
-  protected haProbeTimer?: number;
-  protected haProbeSeq = 0;
+  haProbeTimer?: number;
+  haProbeSeq = 0;
   /** last ha_probe result for the active instance's REST API. */
   declare haApiProbe: HaApiProbeState;
-  protected haApiProbeTimer?: number;
-  protected haApiProbeSeq = 0;
+  haApiProbeTimer?: number;
+  haApiProbeSeq = 0;
   /** named HA instances; the scalar haUrl/haBroker/scan fields above
       are the active instance's working copy. */
   declare haInstances: HaInstanceConfig[];
@@ -262,7 +277,7 @@ export abstract class IdeCoreState extends LitElement {
   declare haOutputKind: number;
   declare haOutputAddFbd: boolean;
   /** per-instance scan/selection snapshots while switching instance tabs. */
-  protected haSnapshots = new Map<
+  haSnapshots = new Map<
     string,
     {
       token: string;
@@ -276,79 +291,79 @@ export abstract class IdeCoreState extends LitElement {
     }
   >();
 
-  protected ctl = new PlcCtl();
-  protected dbgSymName = '';
-  protected dbgSymShadow = false;
-  protected dbgWriteHex = '';
-  protected dbgMaskHex = '';
-  protected dbgCodec = ''; // ScalarCodec.label for the resolved sym
-  protected dbgTypedVal = ''; // typed text input alongside hex
-  protected dbgTypedDirty = false; // user edited typed field → it wins over hex
-  protected dbgRawVal = ''; // decoded typed display of last read
-  protected brkTask = '0';
-  protected brkCmp = '4';
-  protected brkVal = '';
-  protected brkExpr = '';
-  protected brkKind = '0';
+  ctl = new PlcCtl();
+  dbgSymName = '';
+  dbgSymShadow = false;
+  dbgWriteHex = '';
+  dbgMaskHex = '';
+  dbgCodec = ''; // ScalarCodec.label for the resolved sym
+  dbgTypedVal = ''; // typed text input alongside hex
+  dbgTypedDirty = false; // user edited typed field → it wins over hex
+  dbgRawVal = ''; // decoded typed display of last read
+  brkTask = '0';
+  brkCmp = '4';
+  brkVal = '';
+  brkExpr = '';
+  brkKind = '0';
   /* client-side force expiry — the ctl ABI has no TTL, so the IDE
      records when IT set each force and auto-clears on refresh */
-  protected forceExpiry = new Map<number, number>();
-  protected dbgForceTtl = '0'; // minutes; '0' = until force-clear
-  protected traceChs: { name: string; off: bigint; len: number }[] = [];
-  protected watchExprInput = '';
-  protected watchCatFilter = '';
+  forceExpiry = new Map<number, number>();
+  dbgForceTtl = '0'; // minutes; '0' = until force-clear
+  traceChs: { name: string; off: bigint; len: number }[] = [];
+  watchExprInput = '';
+  watchCatFilter = '';
   /** runtime handles of armed source breakpoints, keyed `pou:line` —
       session state reconciled against DBG_BREAK_LIST by expr text */
   protected bpHandles = new Map<string, number>();
   protected bpLinesMemo = new Map<string, { sig: string; lines: Map<number, boolean> }>();
   /** watch expressions live in the project document — they persist
       across reloads and ride along into manifest.ui. */
-  protected get watchExprs(): string[] {
+  get watchExprs(): string[] {
     if (!this.project.watchExprs) this.project.watchExprs = [];
     return this.project.watchExprs;
   }
 
   /** sparkline sample history keyed by expression text — immune to
       reorder/remove index drift and project switches. */
-  protected exprHistories = new Map<string, number[]>();
-  protected traceNoFreeze = false;
-  protected watchChs: { name: string; off: bigint; len: number }[] = [];
-  protected watchVals = new Map<number, string[]>();
+  exprHistories = new Map<string, number[]>();
+  traceNoFreeze = false;
+  watchChs: { name: string; off: bigint; len: number }[] = [];
+  watchVals = new Map<number, string[]>();
   /* alarms pane: event journal + historian trend state */
   protected alarms?: EvlogInfo[];
   protected alarmStats?: EvlogStats;
   protected alarmHist?: EvlogRecord[];
-  protected histChans?: HistChannel[];
+  histChans?: HistChannel[];
   /* events pane: MQTT broker connections + receive journals */
   protected mqttConns?: MqttConn[];
   protected mqttJournals = new Map<number, { total: number; entries: MqttJournalEntry[] }>();
   protected mqttTimer?: number;
-  protected histNamesInput = '';
-  protected trendCh = 0;
-  protected trendCodecLabel?: string;
-  protected trendSamples: number[] = [];
-  protected trendLastSeq = 0n;
-  protected trendTimer?: number;
-  protected imageTimer?: number;
+  histNamesInput = '';
+  trendCh = 0;
+  trendCodecLabel?: string;
+  trendSamples: number[] = [];
+  trendLastSeq = 0n;
+  trendTimer?: number;
+  imageTimer?: number;
   /** universal live-state poll (prog/rt/forces/dbg) while Debug is open. */
-  protected liveTimer?: number;
+  liveTimer?: number;
   /** live %I/%Q image bytes for the I/O Image section. */
-  protected imgIn?: Uint8Array;
-  protected imgOut?: Uint8Array;
+  imgIn?: Uint8Array;
+  imgOut?: Uint8Array;
   /** live image region sizes from IMAGE_STATS (deploy-map sized). */
-  protected imgInSize?: number;
-  protected imgOutSize?: number;
+  imgInSize?: number;
+  imgOutSize?: number;
   /** Discovery: GET /bus artifacts — root fields are the default bus
       (.topology/.fleet/.bus in simdir); `buses` holds one entry per
       named bus (<simdir>/<name>/ artifacts + pump status). */
-  protected busData?: {
+  busData?: {
     simdir: string;
     topology?: string;
     fleet?: string;
     bus?: string;
     buses?: BusArtifact[];
   };
-  protected busDataLoading = false;
+  busDataLoading = false;
   /** Per-bus scan/link drafts — key '' is the default (root) bus,
       '*' the "add bus" form. Named buses key by bus name. */
   protected busDrafts = new Map<string, BusDraft>();
@@ -358,7 +373,7 @@ export abstract class IdeCoreState extends LitElement {
       shared by every bus's link editor). */
   protected busIfaces?: { name: string; kind: string; state: string; mac: string; mtu: string }[];
   protected busIfaceAuto = '';
-  protected busIfacesFetched = false;
+  busIfacesFetched = false;
   /** why the NIC select fell back to manual entry (iface_list failed). */
   protected busIfaceErr = '';
   /** iface_list `raw_capable` — false ⇒ AF_PACKET would EPERM (no
@@ -369,7 +384,7 @@ export abstract class IdeCoreState extends LitElement {
   protected busPeerRecent: string[] = [];
   /** Devices doc — target POU for insertions ('' → auto: last-open POU,
       else first program). */
-  protected devTargetPou = sessionStorage.getItem('plc.devTarget') ?? '';
+  devTargetPou = sessionStorage.getItem('plc.devTarget') ?? '';
   /** Debug → Simulate: steps text + last run output. */
   protected simSteps = [
     '# step file — comments start with #',
@@ -383,13 +398,13 @@ export abstract class IdeCoreState extends LitElement {
   ].join('\n');
   protected simBusy = false;
   protected simOut = '';
-  protected stateDiff: DbgStateDiff | undefined;
-  protected odWriteHex: Record<string, string> = {};
+  stateDiff: DbgStateDiff | undefined;
+  odWriteHex: Record<string, string> = {};
   protected evOff?: () => void;
   protected evTimer?: number;
   protected wsOff?: () => void;
 
-  protected project: PlcProject = loadProject();
+  project: PlcProject = loadProject();
   /* backend project persistence: remote doc wins once per session
      (unless the user already edited locally); localStorage is the
      offline fallback. */

@@ -1,26 +1,23 @@
 /** composition layer: event/alarm formatting, historian trends and process-image polling. */
-import {CtlError, ctlErrText, HistChannel } from '../ctl';
+import { CtlError, ctlErrText, HistChannel } from '../ctl';
 import { codecsForSize, defaultCodec, type ScalarCodec } from '../typedval';
-import { IdeWatch } from './watch';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdeEventsCore extends IdeWatch {
-  /* forward composition contracts — later layers implement these
-     members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract ctlOp(...args: any[]): any;
-  protected abstract refreshCtl(...args: any[]): any;
+export class EventsCtl {
+  constructor(private host: TetherPlcIde) {}
 
-  protected static readonly SEV_NAMES = ['verbose', 'info', 'warning', 'error', 'critical'];
-  protected static readonly EV_STATE = ['?', 'raised', 'cleared', 'confirmed'];
+  readonly SEV_NAMES = ['verbose', 'info', 'warning', 'error', 'critical'];
+  readonly EV_STATE = ['?', 'raised', 'cleared', 'confirmed'];
 
-  protected sevName(sev: number): string {
-    return IdeEventsCore.SEV_NAMES[sev] ?? `sev${sev}`;
+  sevName(sev: number): string {
+    return this.SEV_NAMES[sev] ?? `sev${sev}`;
   }
 
-  protected evStateName(st: number): string {
-    return IdeEventsCore.EV_STATE[st] ?? `st${st}`;
+  evStateName(st: number): string {
+    return this.EV_STATE[st] ?? `st${st}`;
   }
 
-  protected fmtNs(ns: bigint): string {
+  fmtNs(ns: bigint): string {
     const ms = Number(ns / 1000000n);
     const s = Math.floor(ms / 1000);
     const m = Math.floor(s / 60);
@@ -29,49 +26,49 @@ export abstract class IdeEventsCore extends IdeWatch {
     return `${pad(h)}:${pad(m % 60)}:${pad(s % 60)}.${String(ms % 1000).padStart(3, '0')}`;
   }
 
-  protected confirmAlarm = async (id: number): Promise<void> => {
-    await this.ctlOp(`ack #${id}`, () => this.ctl.evlogConfirm(id));
-    void this.refreshCtl();
+  confirmAlarm = async (id: number): Promise<void> => {
+    await this.host.ctlOp(`ack #${id}`, () => this.host.ctl.evlogConfirm(id));
+    void this.host.refreshCtl();
   };
 
-  protected armHist = async (): Promise<void> => {
-    const names = this.histNamesInput
+  armHist = async (): Promise<void> => {
+    const names = this.host.histNamesInput
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
       .slice(0, 8);
     if (!names.length) {
-      this.flash('historian: enter up to 8 symbol names, comma-separated');
+      this.host.flash('historian: enter up to 8 symbol names, comma-separated');
       return;
     }
     try {
-      const total = await this.ctl.histConf(names);
-      this.trendSamples = [];
-      this.trendLastSeq = 0n;
-      this.trendCh = 0;
-      await this.refreshCtl();
-      this.flash(`historian recording ${names.length} channel(s) — ${total} B per frame`);
+      const total = await this.host.ctl.histConf(names);
+      this.host.trendSamples = [];
+      this.host.trendLastSeq = 0n;
+      this.host.trendCh = 0;
+      await this.host.refreshCtl();
+      this.host.flash(`historian recording ${names.length} channel(s) — ${total} B per frame`);
     } catch (e) {
-      this.ctlErr = `historian: ${ctlErrText(e)}`;
-      this.requestUpdate();
+      this.host.ctlErr = `historian: ${ctlErrText(e)}`;
+      this.host.requestUpdate();
     }
   };
 
   /** byte range of channel i inside a packed trace frame. */
-  protected trendChanRange(): { off: number; len: number } | undefined {
-    const chs = this.histChans;
+  trendChanRange(): { off: number; len: number } | undefined {
+    const chs = this.host.histChans;
     if (!chs?.length) return undefined;
-    const i = Math.min(this.trendCh, chs.length - 1);
+    const i = Math.min(this.host.trendCh, chs.length - 1);
     let off = 0;
     for (let k = 0; k < i; k++) off += chs[k]!.len;
     return { off, len: chs[i]!.len };
   }
 
-  protected trendCodecFor(ch: HistChannel | undefined): ScalarCodec {
+  trendCodecFor(ch: HistChannel | undefined): ScalarCodec {
     if (!ch) return defaultCodec(4);
     const opts = codecsForSize(ch.len);
-    if (this.trendCodecLabel) {
-      const pick = opts.find((c) => c.label === this.trendCodecLabel);
+    if (this.host.trendCodecLabel) {
+      const pick = opts.find((c) => c.label === this.host.trendCodecLabel);
       if (pick) return pick;
     }
     /* prefer a float codec for 4/8-byte channels — historian feeds
@@ -81,48 +78,48 @@ export abstract class IdeEventsCore extends IdeWatch {
   }
 
   /** poll TRACE_READ for new frames; decode the selected channel. */
-  protected trendTick = async (): Promise<void> => {
-    if (this.pane !== 'alarms' || !this.histChans?.length || !this.ctlOk) {
-      if (this.trendTimer !== undefined) {
-        clearInterval(this.trendTimer);
-        this.trendTimer = undefined;
+  trendTick = async (): Promise<void> => {
+    if (this.host.pane !== 'alarms' || !this.host.histChans?.length || !this.host.ctlOk) {
+      if (this.host.trendTimer !== undefined) {
+        clearInterval(this.host.trendTimer);
+        this.host.trendTimer = undefined;
       }
       return;
     }
     const range = this.trendChanRange();
     if (!range) return;
     try {
-      const r = await this.ctl.dbgTraceRead(this.trendLastSeq, 256);
+      const r = await this.host.ctl.dbgTraceRead(this.host.trendLastSeq, 256);
       if (!r.frames.length) {
-        this.requestUpdate();
+        this.host.requestUpdate();
         return;
       }
-      const codec = this.trendCodecFor(this.histChans[this.trendCh]);
+      const codec = this.trendCodecFor(this.host.histChans[this.host.trendCh]);
       for (const f of r.frames) {
-        this.trendLastSeq = f.seq + 1n;
+        this.host.trendLastSeq = f.seq + 1n;
         if (f.data.length < range.off + range.len) continue;
         const bytes = f.data.slice(range.off, range.off + range.len);
         const v = Number(codec.decode(bytes));
         if (Number.isFinite(v)) {
-          this.trendSamples.push(v);
-          if (this.trendSamples.length > 240) this.trendSamples.shift();
+          this.host.trendSamples.push(v);
+          if (this.host.trendSamples.length > 240) this.host.trendSamples.shift();
         }
       }
-      this.requestUpdate();
+      this.host.requestUpdate();
     } catch {
       /* transient ctl error — next tick retries */
     }
   };
 
-  protected ensureTrendTimer(): void {
-    if (this.trendTimer !== undefined) return;
-    this.trendTimer = window.setInterval(() => void this.trendTick(), 700);
+  ensureTrendTimer(): void {
+    if (this.host.trendTimer !== undefined) return;
+    this.host.trendTimer = window.setInterval(() => void this.trendTick(), 700);
   }
 
-  protected ensureImageTimer(): void {
-    if (this.imageTimer !== undefined) return;
+  ensureImageTimer(): void {
+    if (this.host.imageTimer !== undefined) return;
     void this.imageTick();
-    this.imageTimer = window.setInterval(() => void this.imageTick(), 700);
+    this.host.imageTimer = window.setInterval(() => void this.imageTick(), 700);
   }
 
   /** Universal live-state tick: program state, rt heartbeat, forces and
@@ -130,27 +127,34 @@ export abstract class IdeEventsCore extends IdeWatch {
       program, a crash halts it, force expiry clears entries) — without
       a poll the Debug panes silently show stale truth. Runs whenever
       the debug activity is open; cheap observer-role ops only. */
-  protected ensureLiveTimer(): void {
-    if (this.liveTimer !== undefined) return;
+  ensureLiveTimer(): void {
+    if (this.host.liveTimer !== undefined) return;
     void this.liveTick();
-    this.liveTimer = window.setInterval(() => void this.liveTick(), 1500);
+    this.host.liveTimer = window.setInterval(() => void this.liveTick(), 1500);
   }
 
-  protected async liveTick(): Promise<void> {
-    if (this.activity !== 'debug' || !this.ctlOk) {
-      if (this.liveTimer !== undefined) {
-        clearInterval(this.liveTimer);
-        this.liveTimer = undefined;
+  async liveTick(): Promise<void> {
+    if (this.host.activity !== 'debug' || !this.host.ctlOk) {
+      if (this.host.liveTimer !== undefined) {
+        clearInterval(this.host.liveTimer);
+        this.host.liveTimer = undefined;
       }
       return;
     }
+    /* bus wire-state at a slower cadence — the Run pane's program-bus
+       chips read busData, and the pump heartbeat is the only proof
+       frames reach hardware (imageTick only runs on the I/O Image pane) */
+    if (Date.now() - this.lastLiveBusPoll > 4000) {
+      this.lastLiveBusPoll = Date.now();
+      void this.host.refreshBus();
+    }
     try {
       const [prog, rt, forces, dbg, watches] = await Promise.all([
-        this.ctl.progStatus().catch(() => undefined),
-        this.ctl.rtStatus().catch(() => undefined),
-        this.ctl.dbgForceList().catch(() => undefined),
-        this.ctl.dbgState().catch(() => undefined),
-        this.ctl.dbgWatchList().catch(() => undefined),
+        this.host.ctl.progStatus().catch(() => undefined),
+        this.host.ctl.rtStatus().catch(() => undefined),
+        this.host.ctl.dbgForceList().catch(() => undefined),
+        this.host.ctl.dbgState().catch(() => undefined),
+        this.host.ctl.dbgWatchList().catch(() => undefined),
       ]);
       let changed = false;
       /* bigint-safe compare — prog/rt carry ns timestamps */
@@ -163,15 +167,15 @@ export abstract class IdeEventsCore extends IdeWatch {
         }
         return cur;
       };
-      this.prog = set(this.prog, prog);
-      this.rt = set(this.rt, rt);
-      this.forces = set(this.forces, forces);
-      this.dbg = set(this.dbg, dbg);
-      this.watches = set(this.watches, watches);
+      this.host.prog = set(this.host.prog, prog);
+      this.host.rt = set(this.host.rt, rt);
+      this.host.forces = set(this.host.forces, forces);
+      this.host.dbg = set(this.host.dbg, dbg);
+      this.host.watches = set(this.host.watches, watches);
       if (changed) {
-        this.requestUpdate();
+        this.host.requestUpdate();
         /* prog state feeds the shell status strip (run state, force count) */
-        this.publishPlcState();
+        this.host.publishPlcState();
       }
     } catch {
       /* transient ctl error — next tick retries */
@@ -183,29 +187,29 @@ export abstract class IdeEventsCore extends IdeWatch {
       1 B), and IMAGE_READ range-errors on an over-large request. */
   /* implemented in bus-management.ts — the chain is linear so it
      lands on the final class, but TS needs the forward declaration */
-  protected abstract refreshBus(): Promise<void>;
 
   private lastBusPoll = 0;
+  private lastLiveBusPoll = 0;
 
-  protected async imageTick(): Promise<void> {
+  async imageTick(): Promise<void> {
     /* bus wire-state piggybacks here at a slower cadence — the I/O
        Image warning and the Discovery chips both read busData, and
        the pump heartbeat is the only proof frames reach hardware */
     if (Date.now() - this.lastBusPoll > 5000) {
       this.lastBusPoll = Date.now();
-      void this.refreshBus();
+      void this.host.refreshBus();
     }
     try {
-      const st = await this.ctl.imageStats();
+      const st = await this.host.ctl.imageStats();
       const inSz = Math.min(st.inSize, 4096);
       const outSz = Math.min(st.outSize, 4096);
-      this.imgInSize = inSz;
-      this.imgOutSize = outSz;
-      [this.imgIn, this.imgOut] = await Promise.all([
-        inSz ? this.ctl.imageRead(0, 0, inSz) : Promise.resolve(new Uint8Array(0)),
-        outSz ? this.ctl.imageRead(1, 0, outSz) : Promise.resolve(new Uint8Array(0)),
+      this.host.imgInSize = inSz;
+      this.host.imgOutSize = outSz;
+      [this.host.imgIn, this.host.imgOut] = await Promise.all([
+        inSz ? this.host.ctl.imageRead(0, 0, inSz) : Promise.resolve(new Uint8Array(0)),
+        outSz ? this.host.ctl.imageRead(1, 0, outSz) : Promise.resolve(new Uint8Array(0)),
       ]);
-      this.requestUpdate();
+      this.host.requestUpdate();
     } catch {
       /* backend down — keep last bytes */
     }

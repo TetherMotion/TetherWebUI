@@ -1,7 +1,6 @@
 /** composition layer: hub synchronization, project persistence, import/export and POU creation. */
 import { html, nothing } from 'lit';
 import { Pou } from '../model';
-import { exportPlcopenXml, importPlcopenXml } from '../plcopen';
 import { exportFbdJson, importFbdJson, saveProject, saveProjectRemote } from '../store';
 import { pushSnapshot } from '../history';
 import type { Activity, Pane } from './types';
@@ -15,7 +14,6 @@ export abstract class IdePersistence extends IdeCoreLifecycle {
   protected abstract ctlOp(...args: any[]): any;
   protected abstract flushStEditors(...args: any[]): any;
   protected abstract openTab(...args: any[]): any;
-  protected abstract sampleExprs(...args: any[]): any;
 
   protected lastPane: Partial<Record<Activity, Pane>> = {};
 
@@ -59,7 +57,7 @@ export abstract class IdePersistence extends IdeCoreLifecycle {
     );
     this.unsubs.push(
       this.hub.on('values', () => {
-        this.sampleExprs();
+        this.watchCtl.sampleExprs();
         this.requestUpdate();
       }),
     );
@@ -78,7 +76,7 @@ export abstract class IdePersistence extends IdeCoreLifecycle {
     if (keys.length) this.bindingRelease = hub.acquireBindings(keys);
   }
 
-  protected save(): void {
+  save(): void {
     pushSnapshot(this.project, `auto ${new Date().toLocaleTimeString()}`, true);
     saveProject(this.project);
     this.localDirty = true;
@@ -88,7 +86,7 @@ export abstract class IdePersistence extends IdeCoreLifecycle {
     this.requestUpdate();
   }
 
-  protected flash(msg: string): void {
+  flash(msg: string): void {
     this.status = msg;
     setTimeout(() => {
       this.status = '';
@@ -134,6 +132,7 @@ export abstract class IdePersistence extends IdeCoreLifecycle {
         const text = await file.text();
         let notes: string[] = [];
         if (/\.xml$/i.test(file.name) || /^\s*<\?xml|^\s*<project/.test(text)) {
+          const { importPlcopenXml } = await import('../plcopen');
           const res = importPlcopenXml(text);
           this.project = { fbd: res.project, stSources: {} };
           notes = res.notes;
@@ -159,7 +158,8 @@ export abstract class IdePersistence extends IdeCoreLifecycle {
     URL.revokeObjectURL(a.href);
   }
 
-  protected onExportXml(): void {
+  protected async onExportXml(): Promise<void> {
+    const { exportPlcopenXml } = await import('../plcopen');
     const blob = new Blob([exportPlcopenXml(this.project.fbd)], {
       type: 'application/xml',
     });

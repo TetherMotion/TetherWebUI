@@ -45,7 +45,25 @@ export default defineConfig({
              own, so folding it into a feature group would drag that
              group into every tile load. */
           const file = id.match(/\/src\/plc\/([^/]+)\.ts$/)?.[1];
-          if (!file) return;
+          if (!file) {
+            /* IDE composition layers — one chunk per module so the
+               god-component splits along the same lines as the source
+               instead of folding into a single plc-ide blob. */
+            const ide = id.match(/\/src\/plc\/ide\/([^/]+)\.ts$/)?.[1];
+            if (ide) return `ide-${ide}`;
+            /* Remaining plc modules that would otherwise fold into the
+               plc-ide entry: control channel, HA helpers, service layer.
+               templates/catalog stays out — it is dynamic-import only. */
+            if (/\/src\/plc\/(ctl|ws)\.ts$/.test(id)) return 'plc-ctl';
+            if (id.endsWith('/src/plc/ha.ts')) return 'plc-ha';
+            if (
+              /\/src\/plc\/(build|store|history|projectapi|catalog|typedval|normalize|alarms|templates|editors)\.ts$/.test(
+                id,
+              )
+            )
+              return 'plc-svc';
+            return;
+          }
           if (file === 'mon') return 'plc-mon';
           if (['model', 'sigs', 'types', 'palette', 'stiface'].includes(file)) return 'plc-core';
           if (['fbd-canvas', 'ld-canvas', 'block-doc'].includes(file)) return 'plc-canvas';
