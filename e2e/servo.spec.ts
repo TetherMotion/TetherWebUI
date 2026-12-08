@@ -555,4 +555,61 @@ test.describe('servo magician', () => {
     // Display-only disclaimer is shown.
     await expect(report).toContainText('Display-only');
   });
+
+  test('analysis builds a workspace heatmap over sealed runs', async ({ page }) => {
+    test.setTimeout(120_000);
+    await openServo(page);
+    await connectAsAdmin(page);
+    await page.locator('.servo-nav-btn', { hasText: 'Test library' }).click();
+    await expect(page.locator('.servo-test-item').first()).toBeVisible({ timeout: 15_000 });
+    await leaseForTests(page);
+    // Seal a fresh TWO-axis run on axes 1+2 (axis 0's gearing was mutated
+    // by the setup test) — the YZ heatmap needs finite samples on both
+    // plane axes; single-axis runs leave the other axis NaN.
+    await page.locator('.servo-test-item', { hasText: 'Sinusoid' }).click();
+    await page.locator('.servo-check', { hasText: 'axis0' }).locator('input').uncheck();
+    await page.locator('.servo-check', { hasText: 'axis1' }).locator('input').check();
+    await page.locator('.servo-check', { hasText: 'axis2' }).locator('input').check();
+    const fields = page.locator('.servo-param-grid .servo-field');
+    await fields.nth(0).locator('input').fill('2'); // amplitudeMm
+    await fields.nth(1).locator('input').fill('0.4'); // frequencyHz
+    await fields.nth(2).locator('input').fill('2'); // cycles → 5 s
+    await page.locator('button', { hasText: 'Run this test' }).click();
+    await expect(page.locator('servo-run')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('.servo-state-badge')).toContainText('running', {
+      timeout: 15_000,
+    });
+    await expect(page.locator('.servo-state-badge')).toContainText('completed', {
+      timeout: 30_000,
+    });
+
+    await page.locator('.servo-nav-btn', { hasText: 'Analysis' }).click();
+    const card = page.locator('.servo-heatcard');
+    await expect(card).toBeVisible({ timeout: 15_000 });
+    // YZ plane — the fresh run moved axes 1+2; older retained runs may be
+    // single-axis and leave a plane axis all-NaN.
+    await card.locator('.servo-heat-controls select').nth(0).selectOption('2');
+    const build = card.locator('button', { hasText: 'build heatmap' });
+    await build.click();
+
+    // Grid meta reports cells/samples/runs once heatmap.build returns.
+    const meta = card.locator('.servo-heat-meta');
+    await expect(meta).toBeVisible({ timeout: 30_000 });
+    await expect(meta).toContainText('cells');
+    await expect(meta).toContainText('samples');
+    await expect(meta).toContainText('runs');
+    // XY plane over axis-1-only data still yields a valid strip.
+    await expect(meta).toContainText('valid cells');
+
+    // The plot canvas mounts once the WASM bundle loads (WebGPU may be
+    // unavailable headless — the element itself is the honest check).
+    await expect(card.locator('.servo-heat-plot servo-vplot canvas')).toBeVisible({
+      timeout: 30_000,
+    });
+
+    // Rebuild on a different metric — meta line must refresh to mm/s.
+    await card.locator('.servo-heat-controls select').nth(1).selectOption('2');
+    await build.click();
+    await expect(meta).toContainText('mm/s', { timeout: 30_000 });
+  });
 });

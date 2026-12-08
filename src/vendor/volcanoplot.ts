@@ -23,6 +23,9 @@ export interface VolcanoPlotCanvas {
   spectrum(signal: ArrayLike<number>, fs?: number): number;
   psd(signal: ArrayLike<number>, fs?: number): number;
   specgram(signal: ArrayLike<number>, fs?: number): number;
+  heatmap(values: ArrayLike<number>, w: number, h: number, cmap?: string): number;
+  contour(values: ArrayLike<number>, w: number, h: number, levels?: number, cmap?: string): number;
+  surface(values: ArrayLike<number>, w: number, h: number, elev?: number, azim?: number): number;
   bar(heights: ArrayLike<number>, labels?: string[], color?: string): number;
   groupedBar(heights: ArrayLike<number>[]): number;
   errorbar(

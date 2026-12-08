@@ -30,6 +30,8 @@ import {
   encodeTestConfig,
   encodeAxesConfigureRequest,
   encodeCompareRequest,
+  encodeHeatmapRequest,
+  decodeHeatmapGrid,
   decodeRunSamples,
   RUN_SAMPLE_BYTES,
   ServoState,
@@ -236,6 +238,57 @@ describe('request encoders', () => {
   it('encodeCompareRequest wraps run ids in field 1', () => {
     const f = parseTagged(encodeCompareRequest([4, 7]));
     expect(parseArray(f.get(1)!).map((b) => readU64(b))).toEqual([4n, 7n]);
+  });
+
+  it('encodeHeatmapRequest emits plane/metric/resolution fields', () => {
+    const f = parseTagged(
+      encodeHeatmapRequest({ runIds: [3], plane: 1, metric: 2, resolutionMm: 2.5 }),
+    );
+    expect(parseArray(f.get(1)!).map((b) => readU64(b))).toEqual([3n]);
+    expect(readU64(f.get(2)!)).toBe(1n);
+    expect(readU64(f.get(3)!)).toBe(2n);
+    expect(readF64(f.get(4)!)).toBe(2.5);
+    expect(f.has(5)).toBe(false);
+    const withMax = parseTagged(encodeHeatmapRequest({ maxSamples: 1000 }));
+    expect(readU64(withMax.get(5)!)).toBe(1000n);
+    // Defaults: empty run list + zeroed scalars, field 5 omitted.
+    const d = parseTagged(encodeHeatmapRequest({}));
+    expect(d.get(1)).toHaveLength(1); // empty dyn array header
+    expect(readU64(d.get(2)!)).toBe(0n);
+  });
+
+  it('decodeHeatmapGrid round-trips the HeatmapGridV1 layout', () => {
+    const values = [1.5, NaN, 2.5, 3.5];
+    const wire = tagged([
+      [1, u64Field(0)],
+      [2, u64Field(1)],
+      [3, u64Field(2)],
+      [4, u64Field(2)],
+      [5, f64Field(-10)],
+      [6, f64Field(10)],
+      [7, f64Field(-5)],
+      [8, f64Field(5)],
+      [9, f64ArrayField(values)],
+      [10, u64Field(40)],
+      [11, u64Field(3)],
+      [12, u64Field(2)],
+    ]);
+    const g = decodeHeatmapGrid(wire);
+    expect(g).toMatchObject({
+      plane: 0,
+      metric: 1,
+      rows: 2,
+      cols: 2,
+      minU: -10,
+      maxU: 10,
+      minV: -5,
+      maxV: 5,
+      samplesUsed: 40,
+      cellsValid: 3,
+      runCount: 2,
+    });
+    expect(g.values).toEqual(values);
+    expect(Number.isNaN(g.values[1]!)).toBe(true);
   });
 
   it('field helpers produce the scalar layouts C++ expects', () => {

@@ -5314,3 +5314,57 @@ tile-frame {
 .servo-tune-text strong {
   color: var(--text);
 }
+
+/* M7 stretch — workspace heatmap */
+.servo-analysis-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.servo-analysis-wrap .servo-analysis {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+.servo-heatcard {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-bg, rgba(255, 255, 255, 0.02));
+  max-height: 46%;
+  overflow: auto;
+}
+.servo-heat-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.servo-heat-controls .servo-subhead {
+  margin: 0 8px 0 0;
+  align-self: center;
+}
+.servo-heat-controls .servo-field {
+  min-width: 90px;
+}
+.servo-heat-meta {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.servo-heat-plot {
+  min-height: 220px;
+  flex: 1 1 auto;
+}
+.servo-heat-plot servo-vplot {
+  height: 100%;
+  min-height: 220px;
+}

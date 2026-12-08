@@ -14,6 +14,7 @@ import { DataHub } from '../../data/hub';
 import { icon } from '../../icons';
 import {
   ServoExecStatus,
+  ServoHeatmapGrid,
   ServoRunInfo,
   ServoRunListEntry,
   ServoRunSample,
@@ -115,6 +116,18 @@ export class ServoAnalysis extends LitElement {
   private specsLoaded = false;
   private detailPlots: DetailPlot[] = [];
   private detailHost?: HTMLElement;
+
+  // Workspace heatmap card (machine.servo.heatmap.build)
+  private heatPlane = 0;
+  private heatMetric = 0;
+  private heatScope: 'all' | 'selected' = 'all';
+  private heatRes = 0;
+  private heatView: 'heatmap' | 'contour' | 'surface' = 'heatmap';
+  private heatGrid?: ServoHeatmapGrid;
+  private heatBusy = false;
+  private heatMessage = '';
+  private heatHost?: HTMLElement;
+  private heatPlotEl?: ServoVPlot;
 
   createRenderRoot(): this {
     return this;
@@ -333,6 +346,189 @@ export class ServoAnalysis extends LitElement {
     const host = this.querySelector<HTMLElement>('.servo-detail-plots');
     if (host !== this.detailHost) this.detailHost = host ?? undefined;
     if (this.info && this.detailHost && !this.detailPlots.length) this.buildDetailPlots();
+    // Heatmap plot host — mount a fresh canvas whenever a grid arrives.
+    const hhost = this.querySelector<HTMLElement>('.servo-heat-plot');
+    if (hhost !== this.heatHost) {
+      this.heatHost = hhost ?? undefined;
+      this.heatPlotEl = undefined;
+    }
+    if (this.heatHost && this.heatGrid && !this.heatPlotEl) this.mountHeatPlot();
+  }
+
+  // ---- workspace heatmap ---------------------------------------------------------
+
+  private planeNames(plane: number): [string, string] {
+    return plane === 1 ? ['X', 'Z'] : plane === 2 ? ['Y', 'Z'] : ['X', 'Y'];
+  }
+
+  private metricUnit(metric: number): string {
+    return metric === 2 ? 'mm/s' : 'mm';
+  }
+
+  private metricName(metric: number): string {
+    return metric === 2
+      ? 'achieved speed'
+      : metric === 1
+        ? 'max tracking error'
+        : 'mean tracking error';
+  }
+
+  private async buildHeatmap(): Promise<void> {
+    const servo = this.servo;
+    if (!servo || this.heatBusy) return;
+    const runIds = this.heatScope === 'selected' && this.selectedId ? [this.selectedId] : [];
+    this.heatBusy = true;
+    this.heatMessage = '';
+    try {
+      const grid = await servo.heatmapBuild({
+        runIds,
+        plane: this.heatPlane,
+        metric: this.heatMetric,
+        resolutionMm: this.heatRes > 0 ? this.heatRes : 0,
+      });
+      // Fresh canvas per build — heatmap layers accumulate otherwise.
+      this.heatPlotEl?.remove();
+      this.heatPlotEl = undefined;
+      this.heatGrid = grid;
+      this.requestUpdate();
+    } catch (e) {
+      this.heatMessage = e instanceof Error ? e.message : String(e);
+    } finally {
+      this.heatBusy = false;
+      this.requestUpdate();
+    }
+  }
+
+  private mountHeatPlot(): void {
+    const host = this.heatHost;
+    if (!host) return;
+    const el = document.createElement('servo-vplot') as ServoVPlot;
+    el.title = `Workspace ${this.metricName(this.heatMetric)}`;
+    el.addEventListener('ready', () => this.drawHeatmap(el));
+    host.appendChild(el);
+    this.heatPlotEl = el;
+  }
+
+  private drawHeatmap(el: ServoVPlot): void {
+    const plot = el.plot;
+    const g = this.heatGrid;
+    if (!plot || !g) return;
+    const w = g.cols;
+    const h = g.rows;
+    if (!w || !h || g.values.length !== w * h) return;
+    const [un, vn] = this.planeNames(g.plane);
+    try {
+      if (this.heatView === 'surface') {
+        plot.surface(g.values, w, h, 30, -60);
+      } else if (this.heatView === 'contour') {
+        plot.contour(g.values, w, h, 12, 'viridis');
+      } else {
+        plot.heatmap(g.values, w, h, 'viridis');
+        plot.contour(g.values, w, h, 12, 'inferno');
+      }
+      plot.xlabel(`${un} (mm)`);
+      plot.ylabel(`${vn} (mm)`);
+      plot.grid(false);
+    } catch {
+      /* leave blank rather than crash */
+    }
+    plot.render();
+  }
+
+  private renderHeatmap(): TemplateResult {
+    const g = this.heatGrid;
+    return html`<div class="servo-heatcard">
+      <div class="servo-heat-controls">
+        <h4 class="servo-subhead">Workspace heatmap</h4>
+        <label class="servo-field">
+          <span>plane</span>
+          <select
+            .value=${String(this.heatPlane)}
+            @change=${(e: Event) => {
+              this.heatPlane = Number((e.target as HTMLSelectElement).value);
+            }}
+          >
+            <option value="0">XY</option>
+            <option value="1">XZ</option>
+            <option value="2">YZ</option>
+          </select>
+        </label>
+        <label class="servo-field">
+          <span>metric</span>
+          <select
+            .value=${String(this.heatMetric)}
+            @change=${(e: Event) => {
+              this.heatMetric = Number((e.target as HTMLSelectElement).value);
+            }}
+          >
+            <option value="0">mean tracking error</option>
+            <option value="1">max tracking error</option>
+            <option value="2">achieved speed</option>
+          </select>
+        </label>
+        <label class="servo-field">
+          <span>runs</span>
+          <select
+            .value=${this.heatScope}
+            @change=${(e: Event) => {
+              this.heatScope = (e.target as HTMLSelectElement).value as 'all' | 'selected';
+            }}
+          >
+            <option value="all">all retained</option>
+            <option value="selected" ?disabled=${!this.selectedId}>selected run</option>
+          </select>
+        </label>
+        <label class="servo-field">
+          <span>cell mm</span>
+          <input
+            type="number"
+            min="0"
+            step="any"
+            .value=${String(this.heatRes)}
+            @change=${(e: Event) => {
+              this.heatRes = Math.max(0, Number((e.target as HTMLInputElement).value) || 0);
+            }}
+          />
+        </label>
+        <label class="servo-field">
+          <span>view</span>
+          <select
+            .value=${this.heatView}
+            @change=${(e: Event) => {
+              const v = (e.target as HTMLSelectElement).value;
+              this.heatView = v === 'contour' || v === 'surface' ? v : 'heatmap';
+              // View change only affects rendering — redraw on the same grid.
+              this.heatPlotEl?.remove();
+              this.heatPlotEl = undefined;
+              this.requestUpdate();
+            }}
+          >
+            <option value="heatmap">heatmap + contours</option>
+            <option value="contour">contours</option>
+            <option value="surface">3-D surface</option>
+          </select>
+        </label>
+        <button
+          class="chip-btn"
+          ?disabled=${this.heatBusy}
+          @click=${() => void this.buildHeatmap()}
+        >
+          ${this.heatBusy ? 'building…' : 'build heatmap'}
+        </button>
+      </div>
+      ${
+        g
+          ? html`<p class="servo-heat-meta">
+              ${g.rows}×${g.cols} cells · ${g.samplesUsed.toLocaleString()} samples · ${g.runCount}
+              run${g.runCount === 1 ? '' : 's'} · ${g.cellsValid.toLocaleString()} valid cells · u
+              [${g.minU.toFixed(1)}, ${g.maxU.toFixed(1)}] mm · v [${g.minV.toFixed(1)},
+              ${g.maxV.toFixed(1)}] mm · ${this.metricUnit(g.metric)}
+            </p>`
+          : nothing
+      }
+      ${this.heatMessage ? html`<p class="servo-error">${this.heatMessage}</p>` : nothing}
+      <div class="servo-heat-plot"></div>
+    </div>`;
   }
 
   private runPlotData(): RunPlotData {
@@ -865,7 +1061,10 @@ export class ServoAnalysis extends LitElement {
   protected render(): TemplateResult | typeof nothing {
     const servo = this.servo;
     if (!servo) return nothing;
-    return html`<div class="servo-analysis">${this.renderRunList()} ${this.renderDetail()}</div>`;
+    return html`<div class="servo-analysis-wrap">
+      <div class="servo-analysis">${this.renderRunList()} ${this.renderDetail()}</div>
+      ${this.renderHeatmap()}
+    </div>`;
   }
 }
 

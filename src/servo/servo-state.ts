@@ -479,6 +479,23 @@ export interface ServoTuneReport {
   texts: ServoMetricText[];
 }
 
+/** machine.servo.heatmap.build — workspace performance grid (M7 stretch). */
+export interface ServoHeatmapGrid {
+  plane: number; // 0=XY 1=XZ 2=YZ
+  metric: number; // 0=mean tracking error 1=max tracking error 2=speed
+  rows: number;
+  cols: number;
+  minU: number;
+  maxU: number;
+  minV: number;
+  maxV: number;
+  /** Row-major cell values; NaN = fewer than 3 samples in the cell. */
+  values: number[];
+  samplesUsed: number;
+  cellsValid: number;
+  runCount: number;
+}
+
 // ---- RunSample row codec (144-byte fixed stride, RunRecord.hpp) --------------
 
 export const RUN_SAMPLE_BYTES = 144;
@@ -764,6 +781,24 @@ function decodeTuneReport(b: Uint8Array): ServoTuneReport {
   };
 }
 
+export function decodeHeatmapGrid(b: Uint8Array): ServoHeatmapGrid {
+  const f = parseTagged(b);
+  return {
+    plane: readU64(field(f, 1)),
+    metric: readU64(field(f, 2)),
+    rows: readU64(field(f, 3)),
+    cols: readU64(field(f, 4)),
+    minU: readF64(field(f, 5)),
+    maxU: readF64(field(f, 6)),
+    minV: readF64(field(f, 7)),
+    maxV: readF64(field(f, 8)),
+    values: readScalarArray(field(f, 9), readF64),
+    samplesUsed: readU64(field(f, 10)),
+    cellsValid: readU64(field(f, 11)),
+    runCount: readU64(field(f, 12)),
+  };
+}
+
 function decodeRunExport(b: Uint8Array): ServoRunExport {
   const f = parseTagged(b);
   return {
@@ -871,6 +906,24 @@ export function encodeAxesConfigureRequest(
 /** CompareRequestV1 {run_ids u64[]}. */
 export function encodeCompareRequest(runIds: number[]): Uint8Array {
   return tagged([[1, u64ArrayField(runIds)]]);
+}
+
+/** HeatmapRequestV1 payload for machine.servo.heatmap.build. */
+export function encodeHeatmapRequest(opts: {
+  runIds?: number[];
+  plane?: number;
+  metric?: number;
+  resolutionMm?: number;
+  maxSamples?: number;
+}): Uint8Array {
+  const fields: [number, Uint8Array][] = [
+    [1, u64ArrayField(opts.runIds ?? [])],
+    [2, u64Field(opts.plane ?? 0)],
+    [3, u64Field(opts.metric ?? 0)],
+    [4, f64Field(opts.resolutionMm ?? 0)],
+  ];
+  if (opts.maxSamples) fields.push([5, u64Field(opts.maxSamples)]);
+  return tagged(fields);
 }
 
 // ---------------------------------------------------------------------------
@@ -1110,6 +1163,19 @@ export class ServoState extends EventTarget {
     return this.invokeDecoded('machine.servo.tune.analyze', decodeTuneReport, [
       { key: 1, value: u64Field(runId) },
       { key: 2, value: u64Field(axis) },
+    ]);
+  }
+
+  /** Aggregate sealed runs into a workspace performance grid (observer role). */
+  async heatmapBuild(opts: {
+    runIds?: number[];
+    plane?: number;
+    metric?: number;
+    resolutionMm?: number;
+    maxSamples?: number;
+  }): Promise<ServoHeatmapGrid> {
+    return this.invokeDecoded('machine.servo.heatmap.build', decodeHeatmapGrid, [
+      { key: 1, value: encodeHeatmapRequest(opts) },
     ]);
   }
 
