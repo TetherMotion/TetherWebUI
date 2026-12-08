@@ -10,16 +10,47 @@
  * volcanoplot.js,volcanoplot.wasm,volcanoplot.data} here.
  */
 
-/** Subset of the VolcanoCanvas API used by the dashboard. */
+/** Subset of the VolcanoCanvas API used by the dashboard + Servo Magician. */
 export interface VolcanoPlotCanvas {
   line(xs: ArrayLike<number>, ys: ArrayLike<number>, color?: string): number;
+  scatter(xs: ArrayLike<number>, ys: ArrayLike<number>, color?: string): number;
+  fillBetween(
+    xs: ArrayLike<number>,
+    y1: ArrayLike<number>,
+    y2: ArrayLike<number>,
+    color?: string,
+  ): number;
   spectrum(signal: ArrayLike<number>, fs?: number): number;
+  psd(signal: ArrayLike<number>, fs?: number): number;
   setData(handle: number, xs: ArrayLike<number>, ys: ArrayLike<number>): void;
+  subplot(nrows: number, ncols: number, index: number): number;
+  axes(i: number): void;
+  plot3d(
+    xs: ArrayLike<number>,
+    ys: ArrayLike<number>,
+    zs: ArrayLike<number>,
+    elev?: number,
+    azim?: number,
+  ): number;
+  scatter3d(
+    xs: ArrayLike<number>,
+    ys: ArrayLike<number>,
+    zs: ArrayLike<number>,
+    elev?: number,
+    azim?: number,
+  ): number;
+  navcube(elev?: number, azim?: number, corner?: string, mode?: string): number;
+  axhline(y: number, color?: string, width?: number): void;
+  axvline(x: number, color?: string, width?: number): void;
+  axhspan(y1: number, y2: number, color?: string): void;
+  axvspan(x1: number, x2: number, color?: string): void;
+  text(x: number, y: number, txt: string, coords?: 'data' | 'axes' | 'figure'): void;
   xlim(lo: number, hi: number): void;
   ylim(lo: number, hi: number): void;
   xscale(scale: string): void;
   yscale(scale: string): void;
   title(text: string): void;
+  suptitle(text: string): void;
   xlabel(text: string): void;
   ylabel(text: string): void;
   grid(on?: boolean): void;

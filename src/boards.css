@@ -4147,4 +4147,316 @@ tile-frame {
   color: var(--text-muted);
   font-size: 11px;
   margin: 6px 0;
+/* ---- Servo Magician (src/servo/) ---------------------------------------------- */
+
+.servo-magician {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 6px;
+}
+
+.servo-nav {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--glass-border);
+  padding-bottom: 6px;
+  flex-wrap: wrap;
+}
+
+.servo-nav-btn {
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.servo-nav-btn .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.servo-nav-btn:hover {
+  color: var(--text);
+}
+
+.servo-nav-btn.active {
+  color: var(--mint);
+  background: var(--accent-glow);
+}
+
+.servo-soon {
+  font-size: 9px;
+  color: var(--text-muted);
+  border: 1px solid var(--glass-border);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.servo-main {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.servo-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 2px;
+}
+
+.servo-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.servo-section-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.servo-subhead {
+  margin: 10px 0 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.servo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px 10px;
+}
+
+.servo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.servo-field > span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.servo-field em {
+  font-style: normal;
+  color: var(--text-muted);
+}
+
+.servo-field .fbd-in {
+  width: 100%;
+}
+
+.servo-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.servo-axis-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 10px;
+}
+
+.servo-axis-card {
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--glass-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.servo-axis-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.servo-axis-state {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  color: var(--text-muted);
+}
+
+.servo-axis-state.ok {
+  color: var(--mint);
+  border-color: var(--mint);
+}
+
+.servo-axis-state.fault {
+  color: var(--state-bad, #ff8292);
+  border-color: var(--state-bad, #ff8292);
+}
+
+.servo-derived {
+  font-size: 11px;
+  margin: 4px 0;
+}
+
+.servo-limits {
+  border-top: 1px dashed var(--glass-border);
+  padding-top: 6px;
+  margin-top: 6px;
+}
+
+.servo-limits > summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.servo-stall {
+  margin-top: 6px;
+}
+
+.servo-stall > summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.servo-ack {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--warn, #fc6);
+  margin-top: 8px;
+  cursor: pointer;
+}
+
+.servo-ack input {
+  margin-top: 2px;
+}
+
+.servo-apply-limits {
+  border-color: var(--warn, #fc6);
+}
+
+.servo-footnote {
+  font-size: 11px;
+  margin-top: 8px;
+}
+
+.servo-envelope-plot,
+.servo-geo-plot {
+  width: 100%;
+  height: 320px;
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  background: var(--glass-bg);
+}
+
+.servo-geo-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .servo-geo-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.servo-vplot {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 200px;
+}
+
+.servo-vplot canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.servo-vplot-unavailable {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.servo-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 48px 16px;
+  text-align: center;
+  color: var(--text-muted);
+  height: 100%;
+}
+
+.servo-placeholder-icon .icon {
+  width: 40px;
+  height: 40px;
+  opacity: 0.5;
+}
+
+.servo-placeholder h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.servo-lease {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  padding: 6px 8px;
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  background: var(--glass-bg);
+}
+
+.servo-lease-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+}
+
+.servo-lease-state .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.servo-lease-state.held {
+  color: var(--mint);
+}
+
+.servo-lease-actions {
+  display: inline-flex;
+  gap: 4px;
 }

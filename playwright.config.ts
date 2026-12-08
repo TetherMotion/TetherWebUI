@@ -66,6 +66,12 @@ const plcE2E = existsSync(webDashboard) && existsSync(tplc) && existsSync(tplcc)
 /* live-runtime stack: real tether-plc + tplc serve on :8090 (plc-live.spec) */
 const liveE2E = plcE2E && existsSync(tetherPlc) && existsSync(tplcImage) && existsSync(tplcIo);
 const autoRtE2E = plcE2E && existsSync(tetherPlc) && existsSync(tplcImage);
+/* Servo Magician e2e: the servo-enabled example build (TETHER_BUILD_SERVO)
+   on :8100 with a simulated 3-axis machine (servo.spec.ts) */
+const servoExample = abs(
+  process.env.SERVO_EXAMPLE ?? '../../Tether/build-servo/bin/web_dashboard_example',
+);
+const servoE2E = existsSync(servoExample);
 
 export default defineConfig({
   testDir: './e2e',
@@ -119,6 +125,18 @@ export default defineConfig({
             command: `TPLC_ROOT=${tplcRoot} TPLC=${tplc} TPLC_HOST=${tetherPlc} TPLC_IMAGE=${tplcImage} TPLC_IO=${tplcIo} TPLCC=${tplcc} TPLC_LIBDIRS=${process.env.TPLC_LIBDIRS ?? ''} bash ${repoRoot}e2e/live-stack.sh`,
             url: 'http://127.0.0.1:8090/health',
             timeout: 30_000,
+            reuseExistingServer: !process.env.CI,
+          },
+        ]
+      : []),
+    ...(servoE2E
+      ? [
+          {
+            /* simulated 3-axis servo machine — the spec skips when this
+               server isn't up (binary built without TETHER_BUILD_SERVO). */
+            command: `${servoExample} --port 8100 --web-root ${repoRoot}dist --axes 3 --servo-data-dir /tmp/tether-servo-e2e`,
+            url: 'http://127.0.0.1:8100/',
+            timeout: 20_000,
             reuseExistingServer: !process.env.CI,
           },
         ]

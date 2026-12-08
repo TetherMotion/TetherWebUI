@@ -52,6 +52,7 @@ import {
 } from '../domain/machine-control';
 import { AppProfile, findAppProfileEntry, readAppProfile } from '../domain/app-profile';
 import { CatalogEntry, FunctionEntry, StreamRow } from '../protocol';
+import { ServoState } from '../servo/servo-state';
 import { DriveSnapshotRecord } from '../views/drives';
 import { CommandAxisOption, HomingStage } from '../views/motion';
 import { parseBaselineFile, serializeBaseline, txnStateLabel } from '../views/commissioning';
@@ -69,6 +70,7 @@ export type HubTopic =
   | 'lease'
   | 'services'
   | 'receipt'
+  | 'servo'
   | 'toast';
 
 export interface LeaseState {
@@ -101,6 +103,10 @@ export class DataHub extends EventTarget {
   eventService: EventServiceAvailability = { available: false };
   control?: MachineControlClient;
   appProfile?: AppProfile;
+  /** Servo Magician facade — present only when the server advertises
+      `machine.servo.capabilities` (absent service → views show an
+      empty state, same pattern as other optional services). */
+  servo?: ServoState;
 
   // ---- Live machine data -----------------------------------------------------
   machineDescriptor?: MachineDescriptorView;
@@ -316,6 +322,7 @@ export class DataHub extends EventTarget {
       this.lease = undefined;
       this.heldJogs.clear();
       this.homingStages.clear();
+      this.servo?.stopLive();
       void this.invalidateStream();
       this.emit('connection');
       this.emit('lease');
@@ -409,6 +416,11 @@ export class DataHub extends EventTarget {
         this.appProfile = undefined;
       }
     }
+    // Servo Magician: rebuild the facade whenever catalogs resync — the
+    // service may appear/disappear across reconnects.
+    this.servo?.stopLive();
+    this.servo = ServoState.detect(this.client, this.functions, this.signals);
+    this.emit('servo');
     this.emit('catalog');
   }
 
@@ -641,8 +653,7 @@ export class DataHub extends EventTarget {
        slower than the poll interval — overlapping cycles would pile
        requests onto the serial io session until reads start timing
        out, so a still-running sweep simply skips this tick */
-    if (!this.connected || !this.boundKeys.size || this.pollingBounds)
-      return;
+    if (!this.connected || !this.boundKeys.size || this.pollingBounds) return;
     this.pollingBounds = true;
     try {
       await this.sweepBoundValues();
@@ -667,8 +678,7 @@ export class DataHub extends EventTarget {
       let best: CatalogEntry | undefined;
       for (const e of entries) {
         const en = e.name.toLowerCase();
-        if (k.startsWith(en + '.') && (!best || e.name.length > best.name.length))
-          best = e;
+        if (k.startsWith(en + '.') && (!best || e.name.length > best.name.length)) best = e;
       }
       return best ? { entry: best, field: key.slice(best.name.length + 1) } : {};
     };
@@ -727,10 +737,7 @@ export class DataHub extends EventTarget {
            but catalog-consistency errors mean the entry list is behind
            the server's schema epoch and every typed read will keep
            failing, so schedule one catalog reload to heal it */
-        if (
-          error instanceof Error &&
-          error.message.includes('stale schema epoch')
-        ) {
+        if (error instanceof Error && error.message.includes('stale schema epoch')) {
           this.reloadCatalogsDebounced();
         }
       }
@@ -1516,5 +1523,3 @@ export class DataHub extends EventTarget {
     }
   }
 }
-
-

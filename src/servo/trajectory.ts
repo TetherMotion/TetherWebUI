@@ -261,19 +261,19 @@ function makeSegmented(
   const total = segs.reduce((s, x) => s + x.durationSec, 0);
   if (total <= 0) return null;
   const cum: number[] = [0];
-  for (const s of segs) cum.push(cum[cum.length - 1] + s.durationSec);
+  for (const s of segs) cum.push(cum[cum.length - 1]! + s.durationSec);
   return makeFuncTrajectory(total, 1 << axis, (t, pos, vel) => {
     let lo = 0;
     let hi = segs.length;
     while (lo + 1 < hi) {
       const mid = (lo + hi) >> 1;
-      if (cum[mid] <= t) lo = mid;
+      if (cum[mid]! <= t) lo = mid;
       else hi = mid;
     }
-    const s = segs[lo];
+    const s = segs[lo]!;
     const f =
       s.durationSec > 0
-        ? Math.min(1, Math.max(0, (t - cum[lo]) / s.durationSec))
+        ? Math.min(1, Math.max(0, (t - cum[lo]!) / s.durationSec))
         : 0;
     pos[axis] = center + s.posStartMm + f * (s.posEndMm - s.posStartMm);
     vel[axis] = s.durationSec > 0 ? (s.posEndMm - s.posStartMm) / s.durationSec : 0;
@@ -493,11 +493,13 @@ function evalSquare(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
     const sideIdx = Math.floor(tc / timePerSide);
     const prog = (tc % timePerSide) / timePerSide;
     const next = (sideIdx + 1) % 4;
-    pos[u] = c0 + corners[sideIdx][0] + prog * (corners[next][0] - corners[sideIdx][0]);
-    pos[v] = c1 + corners[sideIdx][1] + prog * (corners[next][1] - corners[sideIdx][1]);
+    const cur = corners[sideIdx]!;
+    const nxt = corners[next]!;
+    pos[u] = c0 + cur[0] + prog * (nxt[0] - cur[0]);
+    pos[v] = c1 + cur[1] + prog * (nxt[1] - cur[1]);
     pos[w] = c2;
-    vel[u] = (corners[next][0] - corners[sideIdx][0]) / timePerSide;
-    vel[v] = (corners[next][1] - corners[sideIdx][1]) / timePerSide;
+    vel[u] = (nxt[0] - cur[0]) / timePerSide;
+    vel[v] = (nxt[1] - cur[1]) / timePerSide;
     vel[w] = 0;
   });
 }
@@ -583,7 +585,7 @@ function evalDiagonalBox(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
     [h, -h],
   ];
   const edges: [number, number][] = corners.map((c, i) => {
-    const n = corners[(i + 1) % 4];
+    const n = corners[(i + 1) % 4]!;
     const dx = n[0] - c[0];
     const dy = n[1] - c[1];
     const len = Math.hypot(dx, dy);
@@ -595,20 +597,19 @@ function evalDiagonalBox(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const pushPt = (cornerIdx: number, post: boolean) => {
     const eIdx = post ? cornerIdx : (cornerIdx + 3) % 4;
     const sgn = post ? 1 : -1;
-    pts.push([
-      corners[cornerIdx][0] + sgn * chamfer * edges[eIdx][0],
-      corners[cornerIdx][1] + sgn * chamfer * edges[eIdx][1],
-    ]);
+    const c = corners[cornerIdx]!;
+    const e = edges[eIdx]!;
+    pts.push([c[0] + sgn * chamfer * e[0], c[1] + sgn * chamfer * e[1]]);
   };
   for (let i = 0; i < 4; ++i) {
     pushPt(i, true);
     pushPt((i + 1) % 4, false);
   }
-  pts.push(pts[0]);
+  pts.push(pts[0]!);
   const cum: number[] = [0];
   for (let i = 1; i <= 8; ++i) {
     cum.push(
-      cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]),
+      cum[i - 1]! + Math.hypot(pts[i]![0] - pts[i - 1]![0], pts[i]![1] - pts[i - 1]![1]),
     );
   }
 
@@ -618,19 +619,21 @@ function evalDiagonalBox(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
     if (dist < 0) dist += perimeter;
     let seg = 0;
     for (let i = 1; i < 8; ++i) {
-      if (cum[i] <= dist) seg = i;
+      if (cum[i]! <= dist) seg = i;
       else break;
     }
-    const segLen = cum[seg + 1] - cum[seg];
-    const f = segLen > 0 ? (dist - cum[seg]) / segLen : 0;
-    const px = pts[seg][0] + f * (pts[seg + 1][0] - pts[seg][0]);
-    const py = pts[seg][1] + f * (pts[seg + 1][1] - pts[seg][1]);
+    const segLen = cum[seg + 1]! - cum[seg]!;
+    const f = segLen > 0 ? (dist - cum[seg]!) / segLen : 0;
+    const p0 = pts[seg]!;
+    const p1 = pts[seg + 1]!;
+    const px = p0[0] + f * (p1[0] - p0[0]);
+    const py = p0[1] + f * (p1[1] - p0[1]);
     pos[u] = c0 + px;
     pos[v] = c1 + py;
     pos[w] = c2;
     if (segLen > 0) {
-      vel[u] = (feedVel * (pts[seg + 1][0] - pts[seg][0])) / segLen;
-      vel[v] = (feedVel * (pts[seg + 1][1] - pts[seg][1])) / segLen;
+      vel[u] = (feedVel * (p1[0] - p0[0])) / segLen;
+      vel[v] = (feedVel * (p1[1] - p0[1])) / segLen;
     } else {
       vel[u] = 0;
       vel[v] = 0;

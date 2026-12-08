@@ -15,7 +15,7 @@ import {
   type TrajectoryVectorsFile,
 } from "./trajectory";
 
-const vectors = vectorsJson as TrajectoryVectorsFile;
+const vectors = vectorsJson as unknown as TrajectoryVectorsFile;
 const TOL_POS = 1e-9;
 const TOL_VEL = 1e-9;
 
@@ -46,9 +46,9 @@ describe("trajectory mirror parity with C++", () => {
       for (const s of entry.samples) {
         traj.evaluate(s.tau, pos, vel);
         for (let a = 0; a < 9; ++a) {
-          expect(pos[a], `pos[${a}] tau=${s.tau}`).toBeCloseTo(s.pos[a], 9);
-          expect(Math.abs(pos[a] - s.pos[a])).toBeLessThanOrEqual(TOL_POS);
-          expect(Math.abs(vel[a] - s.vel[a])).toBeLessThanOrEqual(TOL_VEL);
+          expect(pos[a], `pos[${a}] tau=${s.tau}`).toBeCloseTo(s.pos[a]!, 9);
+          expect(Math.abs(pos[a]! - s.pos[a]!)).toBeLessThanOrEqual(TOL_POS);
+          expect(Math.abs(vel[a]! - s.vel[a]!)).toBeLessThanOrEqual(TOL_VEL);
         }
       }
     });

@@ -29,15 +29,17 @@ type Drawer = 'alarms' | 'events' | undefined;
 type Overlay = 'settings' | 'connect' | undefined;
 
 /** Workflow activities — Configure/Program/Debug host the PLC IDE in
-    section mode; Operate is the board/tile dashboards (TODO-UI-CONCEPT). */
-type ShellActivity = 'configure' | 'program' | 'debug' | 'operate';
-type PlcActivity = Exclude<ShellActivity, 'operate'>;
+    section mode; Operate is the board/tile dashboards (TODO-UI-CONCEPT);
+    Servo is the Servo Magician testbench (ServoMagigianPlan §3.1). */
+type ShellActivity = 'configure' | 'program' | 'debug' | 'operate' | 'servo';
+type PlcActivity = 'configure' | 'program' | 'debug';
 
 const ACTIVITIES: { id: ShellActivity; label: string; icon: string }[] = [
   { id: 'configure', label: 'Configure', icon: 'sliders-horizontal' },
   { id: 'program', label: 'Program', icon: 'square-pen' },
   { id: 'debug', label: 'Debug', icon: 'play' },
   { id: 'operate', label: 'Operate', icon: 'gauge' },
+  { id: 'servo', label: 'Servo Magician', icon: 'wand' },
 ];
 
 interface Toast {
@@ -54,6 +56,8 @@ export class TetherShell extends TileElement {
   private activity: ShellActivity = 'program';
   /** the lazy plc-ide module — SECTIONS lives there for ⌘K section jumps. */
   private plcMod?: typeof import('../plc/plc-ide');
+  /** the lazy servo-magician module — SERVO_SECTIONS for ⌘K deep links. */
+  private servoMod?: typeof import('../servo/servo-magician');
   /** last `plc-state` payload from the IDE — drives the strip's PLC items. */
   private plcState?: PlcStatePayload;
   private drawer?: Drawer;
@@ -91,6 +95,13 @@ export class TetherShell extends TileElement {
   /** the mounted PLC IDE — status strip + palette deep-link into it. */
   private ide(): TetherPlcIde | null {
     return this.querySelector<TetherPlcIde>('tether-plc-ide');
+  }
+
+  /** the mounted Servo Magician — palette deep-links into its sections. */
+  private servoMagician(): (HTMLElement & { navigate?: (section: string) => void }) | null {
+    return this.querySelector<HTMLElement & { navigate?: (section: string) => void }>(
+      'tether-servo-magician',
+    );
   }
 
   // ---- Lifecycle -----------------------------------------------------------------
@@ -166,6 +177,11 @@ export class TetherShell extends TileElement {
        so the engineering chunk loads in parallel with first paint */
     void import('../plc/plc-ide').then((m) => {
       this.plcMod = m;
+      this.requestUpdate();
+    });
+    /* Servo Magician — same lazy pattern; its chunk loads on demand */
+    void import('../servo/servo-magician').then((m) => {
+      this.servoMod = m;
       this.requestUpdate();
     });
     this.boards = ensureBuiltinBoards(loadBoards());
@@ -409,6 +425,17 @@ export class TetherShell extends TileElement {
             run: () => ide()?.navigate(act, s.id),
           });
       }
+    for (const s of this.servoMod?.SERVO_SECTIONS ?? [])
+      items.push({
+        icon: s.icon,
+        title: `servo → ${s.label}`,
+        sub: `section · ${s.milestone}`,
+        run: () => {
+          this.activity = 'servo';
+          this.servoMagician()?.navigate?.(s.id);
+          this.requestUpdate();
+        },
+      });
     const editorIcons = { fbd: 'workflow', st: 'code', curve: 'chart-line', tune: 'sliders-horizontal' } as const;
     for (const p of this.plcState?.pous ?? [])
       for (const [ed, tag] of [
@@ -661,6 +688,12 @@ export class TetherShell extends TileElement {
         go('debug', 'run'),
       )}
     </span>`;
+  }
+
+  /** The PLC IDE's Activity union excludes 'servo'/'operate' — map shell
+      activities onto it (hidden anyway while servo/operate is active). */
+  private ideActivity(): PlcActivity {
+    return this.activity === 'configure' || this.activity === 'debug' ? this.activity : 'program';
   }
 
   private toggleTheme(): void {
@@ -1311,11 +1344,12 @@ export class TetherShell extends TileElement {
                 : nothing
             }
             <!-- the IDE stays mounted across activity switches — its
-                 project/ctl state must survive Configure→Debug hops -->
+                 project/ctl state must survive Configure→Debug hops; it
+                 hides while Servo Magician or Operate is active -->
             <tether-plc-ide
               .hub=${this.hub}
-              .activity=${operate ? 'program' : this.activity}
-              ?hidden=${operate}
+              .activity=${this.ideActivity()}
+              ?hidden=${operate || this.activity === 'servo'}
               @plc-navigate=${(e: CustomEvent<{ activity: PlcActivity; pane?: Pane; initiated?: boolean }>) => {
                 /* only user/deep-link-initiated navigation may move the
                    shell — echoes of the shell's own activity forcing
@@ -1332,6 +1366,12 @@ export class TetherShell extends TileElement {
                 this.requestUpdate();
               }}
             ></tether-plc-ide>
+            <!-- Servo Magician — same stay-mounted pattern so run state
+                 and section survive activity hops -->
+            <tether-servo-magician
+              .hub=${this.hub}
+              ?hidden=${this.activity !== 'servo'}
+            ></tether-servo-magician>
           </main>
           ${this.gallery()} ${this.drawerPanel()}
         </div>
