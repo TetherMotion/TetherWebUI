@@ -52,11 +52,7 @@ type EvalFn = (t: number, pos: number[], vel: number[]) => void;
 
 const DT_EPS = 1e-12;
 
-function makeFuncTrajectory(
-  durationSec: number,
-  mask: number,
-  fn: EvalFn,
-): ServoTrajectory {
+function makeFuncTrajectory(durationSec: number, mask: number, fn: EvalFn): ServoTrajectory {
   return {
     durationSec: () => durationSec,
     axisMask: () => mask,
@@ -69,8 +65,7 @@ function makeFuncTrajectory(
   };
 }
 
-const p = (cfg: ServoTrajectoryConfig, key: string, def = 0): number =>
-  cfg.params[key] ?? def;
+const p = (cfg: ServoTrajectoryConfig, key: string, def = 0): number => cfg.params[key] ?? def;
 
 // ---------------------------------------------------------------------------
 // Single-axis evaluators (port of AnalyticTrajectories.cpp / catalog kinds)
@@ -80,11 +75,11 @@ function evalStep(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const a = cfg.axes[0];
   if (a === undefined || a >= 9) return null;
   const duration = cfg.durationSec;
-  const cycles = Math.max(1, Math.round(p(cfg, "cycles", 10)));
+  const cycles = Math.max(1, Math.round(p(cfg, 'cycles', 10)));
   const stepTime = duration / cycles / 2;
   if (stepTime <= 0) return null;
   const center = cfg.centerMm[a < 3 ? a : 0] ?? 0;
-  const amp = p(cfg, "amplitudeMm", 10);
+  const amp = p(cfg, 'amplitudeMm', 10);
   return makeFuncTrajectory(duration, 1 << a, (t, pos, vel) => {
     const n = Math.floor(t / stepTime);
     pos[a] = center + (n % 2 === 0 ? 0 : amp);
@@ -95,8 +90,8 @@ function evalStep(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
 function evalRamp(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const a = cfg.axes[0];
   if (a === undefined || a >= 9) return null;
-  const vel = p(cfg, "velocityMmMin", 1000) / 60;
-  const amp = p(cfg, "amplitudeMm", 50);
+  const vel = p(cfg, 'velocityMmMin', 1000) / 60;
+  const amp = p(cfg, 'amplitudeMm', 50);
   if (vel <= 0 || amp === 0) return null;
   const duration = Math.abs(amp) / vel;
   const dir = amp >= 0 ? 1 : -1;
@@ -110,12 +105,12 @@ function evalRamp(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
 function evalSinusoid(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const a = cfg.axes[0];
   if (a === undefined || a >= 9) return null;
-  const freq = p(cfg, "frequencyHz", 1);
-  const cycles = Math.max(1, Math.round(p(cfg, "cycles", 5)));
+  const freq = p(cfg, 'frequencyHz', 1);
+  const cycles = Math.max(1, Math.round(p(cfg, 'cycles', 5)));
   if (freq <= 0) return null;
   const duration = cycles / freq;
   const omega = 2 * Math.PI * freq;
-  const amp = p(cfg, "amplitudeMm", 10);
+  const amp = p(cfg, 'amplitudeMm', 10);
   const center = cfg.centerMm[a < 3 ? a : 0] ?? 0;
   return makeFuncTrajectory(duration, 1 << a, (t, pos, v) => {
     pos[a] = center + amp * Math.sin(omega * t);
@@ -126,11 +121,11 @@ function evalSinusoid(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
 function evalTriangular(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const a = cfg.axes[0];
   if (a === undefined || a >= 9) return null;
-  const freq = p(cfg, "frequencyHz", 0.5);
+  const freq = p(cfg, 'frequencyHz', 0.5);
   const duration = cfg.durationSec;
   if (freq <= 0 || duration <= 0) return null;
   const period = 1 / freq;
-  const amp = p(cfg, "amplitudeMm", 20);
+  const amp = p(cfg, 'amplitudeMm', 20);
   const center = cfg.centerMm[a < 3 ? a : 0] ?? 0;
   return makeFuncTrajectory(duration, 1 << a, (t, pos, v) => {
     const phase = (t % period) / period;
@@ -144,10 +139,10 @@ function evalTriangular(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
 function evalTrapezoidal(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const a = cfg.axes[0];
   if (a === undefined || a >= 9) return null;
-  const accel = p(cfg, "accelerationMmSec2", 1000);
-  const amp = p(cfg, "amplitudeMm", 50);
+  const accel = p(cfg, 'accelerationMmSec2', 1000);
+  const amp = p(cfg, 'amplitudeMm', 50);
   if (accel <= 0 || amp <= 0) return null;
-  let velMax = p(cfg, "velocityMmMin", 3000) / 60;
+  let velMax = p(cfg, 'velocityMmMin', 3000) / 60;
   if (velMax <= 0) return null;
 
   let tAccel = velMax / accel;
@@ -174,12 +169,7 @@ function evalTrapezoidal(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
       v[a] = velMax;
     } else {
       const td = t - tAccel - tCruise;
-      pos[a] =
-        center +
-        distAccel +
-        distCruiseFinal +
-        velMax * td -
-        0.5 * accel * td * td;
+      pos[a] = center + distAccel + distCruiseFinal + velMax * td - 0.5 * accel * td * td;
       v[a] = velMax - accel * td;
     }
   });
@@ -188,10 +178,10 @@ function evalTrapezoidal(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
 function evalSCurve(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const a = cfg.axes[0];
   if (a === undefined || a >= 9) return null;
-  const jerk = p(cfg, "jerkMmSec3", 10000);
-  const accel = p(cfg, "accelerationMmSec2", 1000);
-  const velMax = p(cfg, "velocityMmMin", 3000) / 60;
-  const amp = p(cfg, "amplitudeMm", 50);
+  const jerk = p(cfg, 'jerkMmSec3', 10000);
+  const accel = p(cfg, 'accelerationMmSec2', 1000);
+  const velMax = p(cfg, 'velocityMmMin', 3000) / 60;
+  const amp = p(cfg, 'amplitudeMm', 50);
   if (jerk <= 0 || accel <= 0 || velMax <= 0 || amp === 0) return null;
 
   const ta = accel / jerk;
@@ -199,8 +189,7 @@ function evalSCurve(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   let tcv = (velMax - 2 * va) / accel;
   if (tcv < 0) tcv = 0;
   const totalTime = 4 * ta + 2 * tcv;
-  const distAccel =
-    velMax * (2 * ta + tcv) - 0.5 * accel * (2 * ta + tcv) * (2 * ta + tcv);
+  const distAccel = velMax * (2 * ta + tcv) - 0.5 * accel * (2 * ta + tcv) * (2 * ta + tcv);
   let tcruise = (amp - 2 * distAccel) / velMax;
   if (tcruise < 0) tcruise = 0;
   const duration = 2 * totalTime + tcruise;
@@ -230,9 +219,9 @@ function evalChirp(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const a = cfg.axes[0];
   if (a === undefined || a >= 9) return null;
   const duration = cfg.durationSec;
-  const f0 = p(cfg, "startFreqHz", 0.5);
-  const f1 = p(cfg, "endFreqHz", 50);
-  const amp = p(cfg, "amplitudeMm", 5);
+  const f0 = p(cfg, 'startFreqHz', 0.5);
+  const f1 = p(cfg, 'endFreqHz', 50);
+  const amp = p(cfg, 'amplitudeMm', 5);
   if (duration <= 0 || f0 <= 0 || f1 <= 0 || amp === 0) return null;
   const sweep = (f1 - f0) / duration;
   const center = cfg.centerMm[a < 3 ? a : 0] ?? 0;
@@ -252,11 +241,7 @@ interface SweepSegment {
   posEndMm: number;
 }
 
-function makeSegmented(
-  axis: number,
-  center: number,
-  segs: SweepSegment[],
-): ServoTrajectory | null {
+function makeSegmented(axis: number, center: number, segs: SweepSegment[]): ServoTrajectory | null {
   if (segs.length === 0) return null;
   const total = segs.reduce((s, x) => s + x.durationSec, 0);
   if (total <= 0) return null;
@@ -271,10 +256,7 @@ function makeSegmented(
       else hi = mid;
     }
     const s = segs[lo]!;
-    const f =
-      s.durationSec > 0
-        ? Math.min(1, Math.max(0, (t - cum[lo]!) / s.durationSec))
-        : 0;
+    const f = s.durationSec > 0 ? Math.min(1, Math.max(0, (t - cum[lo]!) / s.durationSec)) : 0;
     pos[axis] = center + s.posStartMm + f * (s.posEndMm - s.posStartMm);
     vel[axis] = s.durationSec > 0 ? (s.posEndMm - s.posStartMm) / s.durationSec : 0;
   });
@@ -283,13 +265,12 @@ function makeSegmented(
 function evalFrictionSweep(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const a = cfg.axes[0];
   if (a === undefined || a >= 9) return null;
-  const levels = Math.round(p(cfg, "levels", 10));
-  const vMin = p(cfg, "velocityMinMmMin", 60) / 60;
-  const vMax = p(cfg, "velocityMaxMmMin", 6000) / 60;
-  const dist = p(cfg, "distanceMm", 50);
-  const settle = p(cfg, "settleSec", 0.5);
-  if (levels < 1 || vMax <= 0 || dist <= 0 || settle < 0 || vMin < 0)
-    return null;
+  const levels = Math.round(p(cfg, 'levels', 10));
+  const vMin = p(cfg, 'velocityMinMmMin', 60) / 60;
+  const vMax = p(cfg, 'velocityMaxMmMin', 6000) / 60;
+  const dist = p(cfg, 'distanceMm', 50);
+  const settle = p(cfg, 'settleSec', 0.5);
+  if (levels < 1 || vMax <= 0 || dist <= 0 || settle < 0 || vMin < 0) return null;
 
   const segs: SweepSegment[] = [];
   let pos = 0;
@@ -311,10 +292,10 @@ function evalFrictionSweep(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
 function evalReversal(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const a = cfg.axes[0];
   if (a === undefined || a >= 9) return null;
-  const amp = p(cfg, "amplitudeMm", 10);
-  const vel = p(cfg, "velocityMmMin", 3000) / 60;
-  const cycles = Math.round(p(cfg, "cycles", 10));
-  const settle = p(cfg, "settleSec", 0.2);
+  const amp = p(cfg, 'amplitudeMm', 10);
+  const vel = p(cfg, 'velocityMmMin', 3000) / 60;
+  const cycles = Math.round(p(cfg, 'cycles', 10));
+  const settle = p(cfg, 'settleSec', 0.2);
   if (amp <= 0 || vel <= 0 || cycles < 1 || settle < 0) return null;
 
   const segs: SweepSegment[] = [];
@@ -323,8 +304,7 @@ function evalReversal(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
     for (let dir = 0; dir < 2; ++dir) {
       const target = dir === 0 ? amp : -amp;
       const dist = Math.abs(target - pos);
-      if (dist > 0)
-        segs.push({ durationSec: dist / vel, posStartMm: pos, posEndMm: target });
+      if (dist > 0) segs.push({ durationSec: dist / vel, posStartMm: pos, posEndMm: target });
       pos = target;
       segs.push({ durationSec: settle, posStartMm: pos, posEndMm: pos });
     }
@@ -351,14 +331,13 @@ function multiMask(cfg: ServoTrajectoryConfig): number {
 function evalCircle(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const [u, v] = cfg.axes;
   const w = cfg.axes[2] ?? 2;
-  if (u === undefined || v === undefined || u >= 9 || v >= 9 || w >= 9)
-    return null;
-  const feedVel = p(cfg, "feedMmMin", 1000) / 60;
-  const ru = p(cfg, "radiusMm", 25);
+  if (u === undefined || v === undefined || u >= 9 || v >= 9 || w >= 9) return null;
+  const feedVel = p(cfg, 'feedMmMin', 1000) / 60;
+  const ru = p(cfg, 'radiusMm', 25);
   const rv = ru; // circle: radiusV == radiusU (C++ falls back the same way)
-  const rev = Math.max(1, Math.round(p(cfg, "revolutions", 5)));
+  const rev = Math.max(1, Math.round(p(cfg, 'revolutions', 5)));
   if (feedVel <= 0 || ru === 0 || rev <= 0) return null;
-  const duration = ((2 * PI * ru) * rev) / feedVel;
+  const duration = (2 * PI * ru * rev) / feedVel;
   if (!(duration > 0) || !Number.isFinite(duration)) return null;
   const omega = feedVel / ru;
   const [c0, c1, c2] = [cfg.centerMm[0] ?? 0, cfg.centerMm[1] ?? 0, cfg.centerMm[2] ?? 0];
@@ -378,18 +357,17 @@ function evalCircle(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
 function evalEllipse(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const [u, v] = cfg.axes;
   const w = cfg.axes[2] ?? 2;
-  if (u === undefined || v === undefined || u >= 9 || v >= 9 || w >= 9)
-    return null;
-  const feedVel = p(cfg, "feedMmMin", 1000) / 60;
-  const a = p(cfg, "radiusUMm", 30);
-  const b = p(cfg, "radiusVMm", 20);
-  const rev = Math.max(1, Math.round(p(cfg, "revolutions", 5)));
+  if (u === undefined || v === undefined || u >= 9 || v >= 9 || w >= 9) return null;
+  const feedVel = p(cfg, 'feedMmMin', 1000) / 60;
+  const a = p(cfg, 'radiusUMm', 30);
+  const b = p(cfg, 'radiusVMm', 20);
+  const rev = Math.max(1, Math.round(p(cfg, 'revolutions', 5)));
   if (feedVel <= 0 || rev <= 0 || (a === 0 && b === 0)) return null;
   const circ = PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)));
   const duration = (circ * rev) / feedVel;
   if (!(duration > 0) || !Number.isFinite(duration)) return null;
   const omega = (2 * PI * rev) / duration;
-  const rot = (p(cfg, "rotationDeg", 0) * PI) / 180;
+  const rot = (p(cfg, 'rotationDeg', 0) * PI) / 180;
   const cosR = Math.cos(rot);
   const sinR = Math.sin(rot);
   const [c0, c1, c2] = [cfg.centerMm[0] ?? 0, cfg.centerMm[1] ?? 0, cfg.centerMm[2] ?? 0];
@@ -414,15 +392,14 @@ function evalHelix(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   // circle in (u,v) + linear ramp in w — same timing as circle.
   const [u, v] = cfg.axes;
   const w = cfg.axes[2] ?? 2;
-  if (u === undefined || v === undefined || u >= 9 || v >= 9 || w >= 9)
-    return null;
-  const feedVel = p(cfg, "feedMmMin", 1000) / 60;
-  const ru = p(cfg, "radiusMm", 25);
+  if (u === undefined || v === undefined || u >= 9 || v >= 9 || w >= 9) return null;
+  const feedVel = p(cfg, 'feedMmMin', 1000) / 60;
+  const ru = p(cfg, 'radiusMm', 25);
   const rv = ru;
-  const rev = Math.max(1, Math.round(p(cfg, "revolutions", 5)));
-  const pitch = p(cfg, "pitchMm", 2);
+  const rev = Math.max(1, Math.round(p(cfg, 'revolutions', 5)));
+  const pitch = p(cfg, 'pitchMm', 2);
   if (feedVel <= 0 || ru === 0 || rev <= 0) return null;
-  const duration = ((2 * PI * ru) * rev) / feedVel;
+  const duration = (2 * PI * ru * rev) / feedVel;
   if (!(duration > 0) || !Number.isFinite(duration)) return null;
   const omega = feedVel / ru;
   const totalHeight = pitch * rev;
@@ -444,16 +421,15 @@ function evalHelix(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
 function evalLissajous(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const [u, v] = cfg.axes;
   const w = cfg.axes[2] ?? 2;
-  if (u === undefined || v === undefined || u >= 9 || v >= 9 || w >= 9)
-    return null;
+  if (u === undefined || v === undefined || u >= 9 || v >= 9 || w >= 9) return null;
   const duration = cfg.durationSec;
-  const rev = Math.max(1, Math.round(p(cfg, "revolutions", 3)));
+  const rev = Math.max(1, Math.round(p(cfg, 'revolutions', 3)));
   if (duration <= 0 || rev <= 0) return null;
-  const omegaU = (2 * PI * p(cfg, "freqRatioU", 1) * rev) / duration;
-  const omegaV = (2 * PI * p(cfg, "freqRatioV", 2) * rev) / duration;
-  const phase = (p(cfg, "phaseDeg", 90) * PI) / 180;
-  const ru = p(cfg, "radiusUMm", 25);
-  const rv = p(cfg, "radiusVMm", 15);
+  const omegaU = (2 * PI * p(cfg, 'freqRatioU', 1) * rev) / duration;
+  const omegaV = (2 * PI * p(cfg, 'freqRatioV', 2) * rev) / duration;
+  const phase = (p(cfg, 'phaseDeg', 90) * PI) / 180;
+  const ru = p(cfg, 'radiusUMm', 25);
+  const rv = p(cfg, 'radiusVMm', 15);
   const [c0, c1, c2] = [cfg.centerMm[0] ?? 0, cfg.centerMm[1] ?? 0, cfg.centerMm[2] ?? 0];
   return makeFuncTrajectory(duration, multiMask(cfg), (t, pos, vel) => {
     const tu = omegaU * t;
@@ -470,14 +446,13 @@ function evalLissajous(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
 function evalSquare(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const [u, v] = cfg.axes;
   const w = cfg.axes[2] ?? 2;
-  if (u === undefined || v === undefined || u >= 9 || v >= 9 || w >= 9)
-    return null;
-  const feedVel = p(cfg, "feedMmMin", 1000) / 60;
-  const h = p(cfg, "halfSizeMm", 25);
-  const rev = Math.max(1, Math.round(p(cfg, "revolutions", 5)));
+  if (u === undefined || v === undefined || u >= 9 || v >= 9 || w >= 9) return null;
+  const feedVel = p(cfg, 'feedMmMin', 1000) / 60;
+  const h = p(cfg, 'halfSizeMm', 25);
+  const rev = Math.max(1, Math.round(p(cfg, 'revolutions', 5)));
   if (feedVel <= 0 || h <= 0 || rev <= 0) return null;
   const side = 2 * h;
-  const duration = ((4 * side) * rev) / feedVel;
+  const duration = (4 * side * rev) / feedVel;
   if (!(duration > 0) || !Number.isFinite(duration)) return null;
   const corners: [number, number][] = [
     [h, h],
@@ -507,16 +482,15 @@ function evalSquare(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
 function evalRoundedSquare(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const [u, v] = cfg.axes;
   const w = cfg.axes[2] ?? 2;
-  if (u === undefined || v === undefined || u >= 9 || v >= 9 || w >= 9)
-    return null;
-  const feedVel = p(cfg, "feedMmMin", 1000) / 60;
-  const h = p(cfg, "halfSizeMm", 25);
-  const r = p(cfg, "cornerRadiusMm", 5);
-  const rev = Math.max(1, Math.round(p(cfg, "revolutions", 5)));
+  if (u === undefined || v === undefined || u >= 9 || v >= 9 || w >= 9) return null;
+  const feedVel = p(cfg, 'feedMmMin', 1000) / 60;
+  const h = p(cfg, 'halfSizeMm', 25);
+  const r = p(cfg, 'cornerRadiusMm', 5);
+  const rev = Math.max(1, Math.round(p(cfg, 'revolutions', 5)));
   const sideLen = 2 * h - 2 * r;
   if (feedVel <= 0 || r <= 0 || sideLen <= 0 || rev <= 0) return null;
   const arcLen = 0.5 * PI * r;
-  const duration = ((4 * (sideLen + arcLen)) * rev) / feedVel;
+  const duration = (4 * (sideLen + arcLen) * rev) / feedVel;
   if (!(duration > 0) || !Number.isFinite(duration)) return null;
   const timePerSide = sideLen / feedVel;
   const timePerArc = arcLen / feedVel;
@@ -528,9 +502,7 @@ function evalRoundedSquare(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
     const segment = Math.floor(tc / segmentTime);
     const segProgress = tc % segmentTime;
     const inArc = segProgress > timePerSide;
-    const localT = inArc
-      ? (segProgress - timePerSide) / timePerArc
-      : segProgress / timePerSide;
+    const localT = inArc ? (segProgress - timePerSide) / timePerArc : segProgress / timePerSide;
     const angle = (segment * PI) / 2;
     const cosA = Math.cos(angle);
     const sinA = Math.sin(angle);
@@ -562,12 +534,11 @@ function evalRoundedSquare(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
 function evalDiagonalBox(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   const [u, v] = cfg.axes;
   const w = cfg.axes[2] ?? 2;
-  if (u === undefined || v === undefined || u >= 9 || v >= 9 || w >= 9)
-    return null;
-  const feedVel = p(cfg, "feedMmMin", 1000) / 60;
-  const h = p(cfg, "halfSizeMm", 25);
-  const cornerRadius = p(cfg, "chamferMm", 5);
-  const rev = Math.max(1, Math.round(p(cfg, "revolutions", 5)));
+  if (u === undefined || v === undefined || u >= 9 || v >= 9 || w >= 9) return null;
+  const feedVel = p(cfg, 'feedMmMin', 1000) / 60;
+  const h = p(cfg, 'halfSizeMm', 25);
+  const cornerRadius = p(cfg, 'chamferMm', 5);
+  const rev = Math.max(1, Math.round(p(cfg, 'revolutions', 5)));
   if (feedVel <= 0 || h <= 0 || cornerRadius <= 0 || rev <= 0) return null;
   const chamfer = Math.min(cornerRadius, 0.49 * h);
   const side = 2 * h;
@@ -608,9 +579,7 @@ function evalDiagonalBox(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   pts.push(pts[0]!);
   const cum: number[] = [0];
   for (let i = 1; i <= 8; ++i) {
-    cum.push(
-      cum[i - 1]! + Math.hypot(pts[i]![0] - pts[i - 1]![0], pts[i]![1] - pts[i - 1]![1]),
-    );
+    cum.push(cum[i - 1]! + Math.hypot(pts[i]![0] - pts[i - 1]![0], pts[i]![1] - pts[i - 1]![1]));
   }
 
   const [c0, c1, c2] = [cfg.centerMm[0] ?? 0, cfg.centerMm[1] ?? 0, cfg.centerMm[2] ?? 0];
@@ -648,37 +617,37 @@ function evalDiagonalBox(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
 
 export function makeTrajectory(cfg: ServoTrajectoryConfig): ServoTrajectory | null {
   switch (cfg.kind) {
-    case "step":
+    case 'step':
       return evalStep(cfg);
-    case "ramp":
+    case 'ramp':
       return evalRamp(cfg);
-    case "sinusoid":
+    case 'sinusoid':
       return evalSinusoid(cfg);
-    case "triangular":
+    case 'triangular':
       return evalTriangular(cfg);
-    case "trapezoidal":
+    case 'trapezoidal':
       return evalTrapezoidal(cfg);
-    case "scurve":
+    case 'scurve':
       return evalSCurve(cfg);
-    case "chirp":
+    case 'chirp':
       return evalChirp(cfg);
-    case "friction-sweep":
+    case 'friction-sweep':
       return evalFrictionSweep(cfg);
-    case "reversal":
+    case 'reversal':
       return evalReversal(cfg);
-    case "circle":
+    case 'circle':
       return evalCircle(cfg);
-    case "ellipse":
+    case 'ellipse':
       return evalEllipse(cfg);
-    case "helix":
+    case 'helix':
       return evalHelix(cfg);
-    case "lissajous":
+    case 'lissajous':
       return evalLissajous(cfg);
-    case "square":
+    case 'square':
       return evalSquare(cfg);
-    case "rounded-square":
+    case 'rounded-square':
       return evalRoundedSquare(cfg);
-    case "diagonal-box":
+    case 'diagonal-box':
       return evalDiagonalBox(cfg);
     default:
       return null;

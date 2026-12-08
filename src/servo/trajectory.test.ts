@@ -7,20 +7,20 @@
  * trajectory.ts when the C++ evaluators change.
  */
 
-import { describe, expect, it } from "vitest";
-import vectorsJson from "../../test-fixtures/servo/trajectory-vectors.json";
+import { describe, expect, it } from 'vitest';
+import vectorsJson from '../../test-fixtures/servo/trajectory-vectors.json';
 import {
   makeTrajectory,
   type ServoTrajectoryConfig,
   type TrajectoryVectorsFile,
-} from "./trajectory";
+} from './trajectory';
 
 const vectors = vectorsJson as unknown as TrajectoryVectorsFile;
 const TOL_POS = 1e-9;
 const TOL_VEL = 1e-9;
 
-describe("trajectory mirror parity with C++", () => {
-  it("covers every catalog kind", () => {
+describe('trajectory mirror parity with C++', () => {
+  it('covers every catalog kind', () => {
     const kinds = new Set(vectors.vectors.map((v) => v.kind));
     expect(kinds.size).toBe(vectors.vectors.length);
     expect(kinds.size).toBeGreaterThanOrEqual(16);
