@@ -1,5 +1,5 @@
 /** composition layer: lifecycle, dialogs, templates, history and catalog loading. */
-import { html, nothing } from 'lit';
+import { html, nothing, TemplateResult } from 'lit';
 import { deleteSnapshot, diffSummary, getSnapshot, historyIndex, pushSnapshot } from '../history';
 import { saveProject, saveProjectRemote } from '../store';
 import {
@@ -18,17 +18,16 @@ import {
   type ProjectTemplate,
 } from '../templates';
 import { icon } from '../../icons';
-import { SECTIONS, TEMPLATE_ICONS } from './config';
-import type { Activity, Pane } from './types';
+import { CTL_REFRESH_PANES, SECTIONS, TEMPLATE_ICONS } from './config';
+import type { Activity, EditorTab, Pane } from './types';
 import { IdeCoreState } from './core-state';
 
 export abstract class IdeCoreLifecycle extends IdeCoreState {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract fileSyncTimer?: any;
-  protected abstract flushFileSync(...args: any[]): any;
-  protected abstract refreshCtl(...args: any[]): any;
   protected abstract flushStEditors(...args: any[]): any;
+  protected abstract onCheck(...args: any[]): any;
+  protected abstract paneBody(...args: any[]): any;
 
   save(): void {
     pushSnapshot(this.project, `auto ${new Date().toLocaleTimeString()}`, true);
@@ -47,6 +46,140 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
       this.requestUpdate();
     }, 3000);
   }
+
+  render(): TemplateResult {
+    const fbd = this.project.fbd;
+    return html`
+      <div class="plc-ide">
+        <datalist id="plc-sig-names">
+          ${this.stnavCtl.sigNameOptions().map((n) => html`<option value=${n}></option>`)}
+        </datalist>
+        <div class="plc-toolbar">
+          <span class="plc-brand">TetherPLC</span>
+          <span class="plc-proj">${fbd.project}</span>
+          <span class="spacer"></span>
+          <button
+            class="chip-btn"
+            title="import a project file (.fbd.json / ST sources)"
+            @click=${() => this.persistCtl.onImport()}
+          >
+            ${icon('file-input')} Import…
+          </button>
+          <button
+            class="chip-btn"
+            title="open the project template picker"
+            @click=${() => {
+              this.tplPicker = true;
+            }}
+          >
+            ${icon('layout-template')} Templates…
+          </button>
+          <button
+            class="chip-btn"
+            title="download the project as .fbd.json"
+            @click=${() => this.persistCtl.onExport()}
+          >
+            ${icon('download')} Export .fbd.json
+          </button>
+          <button
+            class="chip-btn"
+            title="open project snapshot history — restore or delete autosaved states"
+            @click=${() => {
+              this.historyOpen = true;
+            }}
+          >
+            ${icon('history')} History
+          </button>
+          <button
+            class="chip-btn"
+            title="export the project as PLCopen XML"
+            @click=${() => this.persistCtl.onExportXml()}
+          >
+            ${icon('file-code')} Export .xml
+          </button>
+          <button
+            class="chip-btn"
+            title="compile-check the project and refresh the Problems dock"
+            ?disabled=${this.compiling}
+            @click=${() => void this.onCheck()}
+          >
+            ${this.compiling ? 'checking…' : html`${icon('clipboard-check')} check`}
+          </button>
+          ${this.status ? html`<span class="plc-status">${this.status}</span>` : nothing}
+          ${this.persistCtl.suspendedTasksChip()}
+          ${
+            this.compileStatus
+              ? html`<span
+                  class="plc-ckstat ${this.compileStatus.ok ? 'plc-ok' : 'fbd-warn'}"
+                  title="last compile-check result — persists until the next check or build"
+                  >check ${this.compileStatus.ok ? '✓' : `✗ ${this.compileStatus.errors} error(s)`}
+                  · ${new Date(this.compileStatus.at).toLocaleTimeString()}</span
+                >`
+              : nothing
+          }
+        </div>
+        ${this.activity === 'debug' ? this.configureCtl.runHeader() : nothing}
+        ${
+          SECTIONS[this.activity].length
+            ? html`<div class="plc-nav">
+                ${SECTIONS[this.activity].map(
+                  (p) => html`
+                    <button
+                      class="plc-nav-btn ${this.pane === p.id ? 'active' : ''}"
+                      title=${`open the ${p.label} section`}
+                      @click=${() => {
+                        this.flushStEditors();
+                        this.pane = p.id;
+                        if (CTL_REFRESH_PANES.has(p.id)) void this.deployCtl.refreshCtl();
+                      }}
+                    >
+                      ${icon(p.icon)} ${p.label}
+                    </button>
+                  `,
+                )}
+              </div>`
+            : nothing
+        }
+        ${
+          this.activity === 'program'
+            ? this.shellRenderCtl.workbench()
+            : html`<div class="plc-main">${this.paneBody()}</div>`
+        }
+        ${this.shellRenderCtl.dock()} ${this.tplPicker ? this.templatePicker() : nothing}
+        ${this.historyOpen ? this.historyDialog() : nothing}
+        ${this.inputDlg ? this.inputDialog() : nothing}
+        ${this.confirmDlg ? this.confirmDialog() : nothing} ${this.shortcutsDialog()}
+        ${this.projPickerOpen ? this.projectCtl.projectPicker() : nothing}
+        ${this.curveDlg ? this.editorsDocsCtl.curveDialog() : nothing}
+        ${this.tuneDlg ? this.editorsDocsCtl.tuneDialog() : nothing}
+      </div>
+    `;
+  }
+
+  // ---- Program workbench: explorer sidebar + editor tabs + inspector --
+
+  /** Open (or activate) a document tab. `key`: pou.id | '__globals' |
+      library source stem; `editor`: which editor the tab shows. */
+  openTab(key: string, editor: EditorTab['editor']): void {
+    const kind: EditorTab['kind'] =
+      key === '__globals'
+        ? 'globals'
+        : key === '__devices'
+          ? 'devices'
+          : editor === 'lib'
+            ? 'lib'
+            : 'pou';
+    let tab = this.tabs.find((t) => t.key === key);
+    if (!tab) {
+      tab = { key, kind, editor };
+      this.tabs = [...this.tabs, tab];
+    } else if (kind === 'pou' && tab.editor !== editor) {
+      tab.editor = editor;
+    }
+    this.shellRenderCtl.activateTab(tab);
+    this.requestUpdate();
+  }
+
 
   createRenderRoot(): this {
     return this;
@@ -106,7 +239,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
     /* bring the ctl plane up on load: status, /ws event subscription,
        and the one-shot manifest.ui → project hydrate all live inside
        refreshCtl — without this they only ran on Deploy/Events visits */
-    void this.refreshCtl();
+    void this.deployCtl.refreshCtl();
     /* first-run guidance: offer project templates on a fresh empty
        project until the user picks one, starts blank, or opts out */
     if (this.project.fbd.pous.length === 0 && tplPickerWanted(sessionStorage, localStorage)) {
@@ -175,7 +308,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
     ['wheel', 'zoom'],
   ];
 
-  protected shortcutsDialog(): unknown {
+  shortcutsDialog(): unknown {
     if (!this.shortcutsOpen) return nothing;
     return html`
       <div
@@ -229,7 +362,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
     r?.(v);
   }
 
-  protected confirmDialog(): unknown {
+  confirmDialog(): unknown {
     const d = this.confirmDlg;
     if (!d) return nothing;
     return html`
@@ -291,7 +424,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
 
   /** modal input prompt — promise resolves with the text or null on
       cancel, mirroring window.prompt's contract. */
-  protected promptInput(title: string, value: string, hint?: string): Promise<string | null> {
+  promptInput(title: string, value: string, hint?: string): Promise<string | null> {
     /* a second prompt while one is open cancels the first — matches
        window.prompt's one-at-a-time semantics */
     this.closeInputDlg(false);
@@ -309,7 +442,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
     r?.(v);
   }
 
-  protected inputDialog(): unknown {
+  inputDialog(): unknown {
     const d = this.inputDlg;
     if (!d) return nothing;
     return html`
@@ -351,7 +484,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
     `;
   }
 
-  protected historyDialog(): unknown {
+  historyDialog(): unknown {
     const items = historyIndex();
     return html`
       <div
@@ -435,7 +568,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
   /** Template-picker dialog — cards + blank/never-show row. The catalog
       (JSON docs) lazy-loads on first open; until it lands the grid shows
       a hint instead of cards. */
-  protected templatePicker(): unknown {
+  templatePicker(): unknown {
     if (!this.tplCatalog) {
       void loadTemplates().then((m) => {
         this.tplCatalog = m.PROJECT_TEMPLATES;
@@ -547,11 +680,11 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
     this.evOff = undefined;
     this.wsOff?.();
     this.wsOff = undefined;
-    if (this.fileSyncTimer !== undefined) {
-      clearTimeout(this.fileSyncTimer);
-      this.fileSyncTimer = undefined;
+    if (this.projectCtl.fileSyncTimer !== undefined) {
+      clearTimeout(this.projectCtl.fileSyncTimer);
+      this.projectCtl.fileSyncTimer = undefined;
     }
-    void this.flushFileSync();
+    void this.projectCtl.flushFileSync();
     if (this.evTimer !== undefined) clearTimeout(this.evTimer);
     if (this.trendTimer !== undefined) {
       clearInterval(this.trendTimer);

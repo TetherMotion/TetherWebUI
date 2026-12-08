@@ -5,18 +5,18 @@ import { renamePou } from '../stnav';
 import { Block, IfaceKind, Pou } from '../model';
 import { icon } from '../../icons';
 import { IFACE_KINDS } from './config';
-import { IdeShellState } from './shell-state';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdeExplorer extends IdeShellState {
+export class ExplorerCtl {
+  constructor(private host: TetherPlcIde) {}
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract openProjectPicker(...args: any[]): any;
 
   /** The workbench sidebar tree — POUs, networks, globals, tasks,
       libraries. Clicks open editor tabs instead of switching panes. */
-  protected explorerTree(): TemplateResult {
-    const fbd = this.project.fbd;
-    const sel = this.selPou;
+  explorerTree(): TemplateResult {
+    const fbd = this.host.project.fbd;
+    const sel = this.host.selPou;
     return html`
       <div class="plc-tree">
         <div
@@ -25,9 +25,9 @@ export abstract class IdeExplorer extends IdeShellState {
           @contextmenu=${(e: MouseEvent) => this.projectMenu(e)}
         >
           ${icon('folder')}
-          <span class="plc-tree-projname">${this.projInfo?.name ?? fbd.project}</span>
+          <span class="plc-tree-projname">${this.host.projInfo?.name ?? fbd.project}</span>
           <span class="plc-dim plc-tree-proot"
-            >${this.projInfo ? this.projInfo.root : 'browser-local — no workspace'}</span
+            >${this.host.projInfo ? this.host.projInfo.root : 'browser-local — no workspace'}</span
           >
         </div>
         <div class="plc-tree-head">
@@ -38,21 +38,21 @@ export abstract class IdeExplorer extends IdeShellState {
           <button
             class="chip-btn"
             title="add a Program — top-level cyclic logic, bound to a task and run every scan"
-            @click=${() => this.persistCtl.onNewPou('program')}
+            @click=${() => this.host.persistCtl.onNewPou('program')}
           >
             +PRG
           </button>
           <button
             class="chip-btn"
             title="add a Function Block — reusable stateful logic with its own memory (timers, counters, edge detection)"
-            @click=${() => this.persistCtl.onNewPou('function_block')}
+            @click=${() => this.host.persistCtl.onNewPou('function_block')}
           >
             +FB
           </button>
           <button
             class="chip-btn"
             title="add a Function — stateless reusable logic; same inputs always give the same output"
-            @click=${() => this.persistCtl.onNewPou('function')}
+            @click=${() => this.host.persistCtl.onNewPou('function')}
           >
             +FN
           </button>
@@ -63,8 +63,8 @@ export abstract class IdeExplorer extends IdeShellState {
               class="plc-tree-pou ${sel === pou.id ? 'sel' : ''}"
               title="${pou.kind === 'program' ? 'program — top-level cyclic logic' : pou.kind === 'function_block' ? 'function block — stateful reusable logic' : 'function — stateless reusable logic'} — click to edit, right-click for actions"
               @click=${() => {
-                this.selNet = 0;
-                this.openTab(pou.id, 'fbd');
+                this.host.selNet = 0;
+                this.host.openTab(pou.id, 'fbd');
               }}
               @contextmenu=${(e: MouseEvent) => this.pouMenu(e, pou)}
             >
@@ -79,11 +79,11 @@ export abstract class IdeExplorer extends IdeShellState {
                 ? pou.networks.map(
                     (n, i) => html`
                       <div
-                        class="plc-tree-net ${this.selNet === i ? 'sel' : ''}"
+                        class="plc-tree-net ${this.host.selNet === i ? 'sel' : ''}"
                         title="network — one sheet/rung of wired blocks inside the POU, executed top to bottom"
                         @click=${() => {
-                          this.selNet = i;
-                          this.openTab(pou.id, 'fbd');
+                          this.host.selNet = i;
+                          this.host.openTab(pou.id, 'fbd');
                         }}
                         @contextmenu=${(e: MouseEvent) => this.netMenu(e, pou, i)}
                       >
@@ -97,9 +97,9 @@ export abstract class IdeExplorer extends IdeShellState {
           `,
         )}
         <div
-          class="plc-tree-pou ${this.selPou === '__globals' ? 'sel' : ''}"
+          class="plc-tree-pou ${this.host.selPou === '__globals' ? 'sel' : ''}"
           title="global variables — declared once, visible to every POU in the project"
-          @click=${() => this.openTab('__globals', 'globals')}
+          @click=${() => this.host.openTab('__globals', 'globals')}
           @contextmenu=${(e: MouseEvent) => this.globalsMenu(e)}
         >
           ${icon('braces')} <span class="plc-kind">VAR</span> globals
@@ -112,7 +112,7 @@ export abstract class IdeExplorer extends IdeShellState {
                     html`<div
                       class="plc-tree-net"
                       title="task ${t.name} — ${t.period_ns / 1e6}ms period"
-                      @click=${() => this.alarmsEventsCtl.gotoActivity('configure', 'tasks')}
+                      @click=${() => this.host.alarmsEventsCtl.gotoActivity('configure', 'tasks')}
                       @contextmenu=${(e: MouseEvent) => this.taskMenu(e, ti)}
                     >
                       ${t.name} <span class="plc-dim">${t.period_ns / 1e6}ms</span>
@@ -131,7 +131,7 @@ export abstract class IdeExplorer extends IdeShellState {
               type="file"
               accept=".st,text/plain"
               hidden
-              @change=${(e: Event) => this.editorsDocsCtl.onAttachLibrary(e)}
+              @change=${(e: Event) => this.host.editorsDocsCtl.onAttachLibrary(e)}
             />
           </label>
         </div>
@@ -142,10 +142,10 @@ export abstract class IdeExplorer extends IdeShellState {
 
   /** Attached library sources — stSources that aren't a POU of the same
       name — shared by the Explorer tree and Configure → Libraries. */
-  protected libraryRows(): TemplateResult {
-    const pouNames = new Set(this.project.fbd.pous.map((p) => p.name.toUpperCase()));
-    const libs = Object.keys(this.project.stSources).filter(
-      (n) => this.project.stSources[n]!.trim() && !pouNames.has(n.toUpperCase()),
+  libraryRows(): TemplateResult {
+    const pouNames = new Set(this.host.project.fbd.pous.map((p) => p.name.toUpperCase()));
+    const libs = Object.keys(this.host.project.stSources).filter(
+      (n) => this.host.project.stSources[n]!.trim() && !pouNames.has(n.toUpperCase()),
     );
     if (!libs.length) {
       return html`<p class="plc-dim">
@@ -158,13 +158,13 @@ export abstract class IdeExplorer extends IdeShellState {
         html`<div
           class="plc-tree-net plc-tree-lib"
           @click=${() => {
-            this.alarmsEventsCtl.gotoActivity('program', 'explorer');
-            this.openTab(n, 'lib');
+            this.host.alarmsEventsCtl.gotoActivity('program', 'explorer');
+            this.host.openTab(n, 'lib');
           }}
           @contextmenu=${(e: MouseEvent) => this.libraryMenu(e, n)}
         >
-          ${icon('code')} ${n} <span class="plc-dim">${this.project.stSources[n]!.length} B</span>
-          <button class="chip-btn" title="detach source" @click=${() => this.editorsDocsCtl.detachSource(n)}>
+          ${icon('code')} ${n} <span class="plc-dim">${this.host.project.stSources[n]!.length} B</span>
+          <button class="chip-btn" title="detach source" @click=${() => this.host.editorsDocsCtl.detachSource(n)}>
             ✕
           </button>
         </div>`,
@@ -173,37 +173,37 @@ export abstract class IdeExplorer extends IdeShellState {
 
   // ---- explorer context menus -------------------------------------------
 
-  protected projectMenu(e: MouseEvent): void {
+  projectMenu(e: MouseEvent): void {
     e.preventDefault();
     showContextMenu(e.clientX, e.clientY, [
       {
         label: 'Select / create project…',
         title: 'open the project picker — switch workspace, open or scaffold a new project',
-        action: () => this.openProjectPicker(),
+        action: () => this.host.projectCtl.openProjectPicker(),
       },
       {
         label: 'Project settings…',
         title: 'open Configure → Project (manifest, sources, UI document)',
-        action: () => this.alarmsEventsCtl.gotoActivity('configure', 'project'),
+        action: () => this.host.alarmsEventsCtl.gotoActivity('configure', 'project'),
       },
     ]);
   }
 
-  protected pouMenu(e: MouseEvent, pou: Pou): void {
+  pouMenu(e: MouseEvent, pou: Pou): void {
     e.preventDefault();
     showContextMenu(e.clientX, e.clientY, [
       {
         label: 'Open FBD',
         title: `open ${pou.name} in the function-block diagram editor`,
         action: () => {
-          this.selNet = 0;
-          this.openTab(pou.id, 'fbd');
+          this.host.selNet = 0;
+          this.host.openTab(pou.id, 'fbd');
         },
       },
       {
         label: 'Open ST source',
         title: `open ${pou.name}'s structured-text source`,
-        action: () => void this.openStSource(pou.name),
+        action: () => void this.host.stnavCtl.openStSource(pou.name),
       },
       { sep: true },
       {
@@ -226,7 +226,7 @@ export abstract class IdeExplorer extends IdeShellState {
     ]);
   }
 
-  protected netMenu(e: MouseEvent, pou: Pou, i: number): void {
+  netMenu(e: MouseEvent, pou: Pou, i: number): void {
     e.preventDefault();
     const n = pou.networks[i]!;
     showContextMenu(e.clientX, e.clientY, [
@@ -234,8 +234,8 @@ export abstract class IdeExplorer extends IdeShellState {
         label: `Open net ${i + 1}`,
         title: `switch to network ${i + 1}${n.label ? ` (${n.label})` : ''} — ${n.blocks.length} blocks, ${n.wires.length} wires`,
         action: () => {
-          this.selNet = i;
-          this.openTab(pou.id, 'fbd');
+          this.host.selNet = i;
+          this.host.openTab(pou.id, 'fbd');
         },
       },
       {
@@ -243,8 +243,8 @@ export abstract class IdeExplorer extends IdeShellState {
         title: 'run this network before the previous one',
         disabled: i === 0,
         action: () => {
-          this.selNet = i;
-          this.netTasksCtl.moveNetwork(pou, -1);
+          this.host.selNet = i;
+          this.host.netTasksCtl.moveNetwork(pou, -1);
         },
       },
       {
@@ -252,20 +252,20 @@ export abstract class IdeExplorer extends IdeShellState {
         title: 'run this network after the next one',
         disabled: i >= pou.networks.length - 1,
         action: () => {
-          this.selNet = i;
-          this.netTasksCtl.moveNetwork(pou, 1);
+          this.host.selNet = i;
+          this.host.netTasksCtl.moveNetwork(pou, 1);
         },
       },
       { sep: true },
       {
         label: 'Add FBD network',
         title: 'append a new function-block diagram network to this POU',
-        action: () => this.netTasksCtl.addNetwork(pou, 'fbd'),
+        action: () => this.host.netTasksCtl.addNetwork(pou, 'fbd'),
       },
       {
         label: 'Add LD network',
         title: 'append a new ladder-diagram network to this POU',
-        action: () => this.netTasksCtl.addNetwork(pou, 'ld'),
+        action: () => this.host.netTasksCtl.addNetwork(pou, 'ld'),
       },
       { sep: true },
       {
@@ -277,60 +277,60 @@ export abstract class IdeExplorer extends IdeShellState {
     ]);
   }
 
-  protected globalsMenu(e: MouseEvent): void {
+  globalsMenu(e: MouseEvent): void {
     e.preventDefault();
     showContextMenu(e.clientX, e.clientY, [
       {
         label: 'Open globals',
         title: 'open the VAR_GLOBAL table — shared variables visible to every POU',
-        action: () => this.openTab('__globals', 'globals'),
+        action: () => this.host.openTab('__globals', 'globals'),
       },
       {
         label: 'Add variable…',
         title: 'open globals and append a new VAR_GLOBAL entry',
         action: () => {
-          this.openTab('__globals', 'globals');
-          this.ifaceVarsCtl.addGlobalVar();
+          this.host.openTab('__globals', 'globals');
+          this.host.ifaceVarsCtl.addGlobalVar();
         },
       },
     ]);
   }
 
-  protected taskMenu(e: MouseEvent, i: number): void {
+  taskMenu(e: MouseEvent, i: number): void {
     e.preventDefault();
-    const t = this.project.fbd.tasks[i];
+    const t = this.host.project.fbd.tasks[i];
     if (!t) return;
     showContextMenu(e.clientX, e.clientY, [
       {
         label: 'Open Tasks settings',
         title: `edit ${t.name} — period ${t.period_ns / 1e6}ms, priority ${t.priority}, bound programs`,
-        action: () => this.alarmsEventsCtl.gotoActivity('configure', 'tasks'),
+        action: () => this.host.alarmsEventsCtl.gotoActivity('configure', 'tasks'),
       },
       {
         label: 'Delete task',
         danger: true,
         title: `remove ${t.name} — its programs stop being scheduled`,
-        action: () => this.netTasksCtl.delTask(i),
+        action: () => this.host.netTasksCtl.delTask(i),
       },
     ]);
   }
 
-  protected libraryMenu(e: MouseEvent, name: string): void {
+  libraryMenu(e: MouseEvent, name: string): void {
     e.preventDefault();
     showContextMenu(e.clientX, e.clientY, [
       {
         label: 'Open source',
         title: `open ${name} in the ST editor`,
         action: () => {
-          this.alarmsEventsCtl.gotoActivity('program', 'explorer');
-          this.openTab(name, 'lib');
+          this.host.alarmsEventsCtl.gotoActivity('program', 'explorer');
+          this.host.openTab(name, 'lib');
         },
       },
       {
         label: 'Detach source',
         danger: true,
         title: `remove ${name} from the project — blocks using it will no longer resolve`,
-        action: () => this.editorsDocsCtl.detachSource(name),
+        action: () => this.host.editorsDocsCtl.detachSource(name),
       },
     ]);
   }
@@ -338,8 +338,8 @@ export abstract class IdeExplorer extends IdeShellState {
   /** Deep-copy a POU — networks, blocks, wires, annotations and its ST
       source — under `<name>_copy` (suffixed until unique). Node ids are
       remapped so they stay unique inside the new POU. */
-  protected duplicatePou(pou: Pou): void {
-    const fbd = this.project.fbd;
+  duplicatePou(pou: Pou): void {
+    const fbd = this.host.project.fbd;
     const base = `${pou.name}_copy`;
     let name = base;
     for (let n = 2; fbd.pous.some((p) => p.name.toUpperCase() === name.toUpperCase()); n++)
@@ -379,51 +379,51 @@ export abstract class IdeExplorer extends IdeShellState {
     }
     const at = fbd.pous.indexOf(pou);
     fbd.pous.splice(at < 0 ? fbd.pous.length : at + 1, 0, clone);
-    if (this.project.stSources[pou.name] !== undefined)
-      this.project.stSources[name] = this.project.stSources[pou.name]!;
-    this.selPou = name;
-    this.selNet = 0;
-    this.openTab(name, 'fbd');
-    this.save();
-    this.status = `duplicated ${pou.name} → ${name}`;
+    if (this.host.project.stSources[pou.name] !== undefined)
+      this.host.project.stSources[name] = this.host.project.stSources[pou.name]!;
+    this.host.selPou = name;
+    this.host.selNet = 0;
+    this.host.openTab(name, 'fbd');
+    this.host.save();
+    this.host.status = `duplicated ${pou.name} → ${name}`;
   }
 
   /** Rename a POU project-wide — same semantics as the ST-editor rename:
       stSources keys + call sites, fbd name, task program bindings. */
-  protected renamePouItem(pou: Pou): void {
+  renamePouItem(pou: Pou): void {
     const nw = window.prompt(`Rename '${pou.name}' to:`, pou.name);
     if (!nw || nw === pou.name || !/^[A-Za-z_]\w*$/.test(nw)) return;
-    if (this.project.fbd.pous.some((p) => p !== pou && p.name.toUpperCase() === nw.toUpperCase())) {
-      this.status = `rename failed — '${nw}' already exists`;
+    if (this.host.project.fbd.pous.some((p) => p !== pou && p.name.toUpperCase() === nw.toUpperCase())) {
+      this.host.status = `rename failed — '${nw}' already exists`;
       return;
     }
-    const r = renamePou(this.stNavWorld(), pou.name, nw);
-    this.project.stSources = r.stSources;
-    for (const p of this.project.fbd.pous)
+    const r = renamePou(this.host.stnavCtl.stNavWorld(), pou.name, nw);
+    this.host.project.stSources = r.stSources;
+    for (const p of this.host.project.fbd.pous)
       if (p.name.toUpperCase() === pou.name.toUpperCase()) p.name = nw;
-    for (const tk of this.project.fbd.tasks ?? []) {
+    for (const tk of this.host.project.fbd.tasks ?? []) {
       const progs = (tk as { programs?: string[] }).programs;
       if (progs)
         for (let i = 0; i < progs.length; i++)
           if (progs[i]!.toUpperCase() === pou.name.toUpperCase()) progs[i] = nw;
     }
-    this.save();
-    this.status = `renamed ${pou.name} → ${nw}`;
+    this.host.save();
+    this.host.status = `renamed ${pou.name} → ${nw}`;
   }
 
-  protected delNetwork(pou: Pou, i: number): void {
+  delNetwork(pou: Pou, i: number): void {
     if (i < 0 || i >= pou.networks.length) return;
     pou.networks.splice(i, 1);
     /* keep selNet on the same network — indices above the deleted one
        shift down; clamp into range (a POU may end up with zero nets) */
-    if (i < this.selNet) this.selNet--;
-    this.selNet = Math.max(0, Math.min(this.selNet, pou.networks.length - 1));
-    this.save();
+    if (i < this.host.selNet) this.host.selNet--;
+    this.host.selNet = Math.max(0, Math.min(this.host.selNet, pou.networks.length - 1));
+    this.host.save();
   }
 
-  protected selPouDetail(): TemplateResult {
-    if (this.selPou === '__globals') return this.ifaceVarsCtl.globalsDetail();
-    const pou = this.project.fbd.pous.find((p) => p.id === this.selPou);
+  selPouDetail(): TemplateResult {
+    if (this.host.selPou === '__globals') return this.host.ifaceVarsCtl.globalsDetail();
+    const pou = this.host.project.fbd.pous.find((p) => p.id === this.host.selPou);
     if (!pou) return html`<p class="plc-dim">Select a POU, or create one.</p>`;
     return html`
       <h3>
@@ -445,8 +445,8 @@ export abstract class IdeExplorer extends IdeShellState {
                 .value=${pou.ret_ty ?? 'REAL'}
                 @change=${(e: Event) => {
                   pou.ret_ty = (e.target as HTMLInputElement).value.trim() || 'REAL';
-                  this.save();
-                  this.requestUpdate();
+                  this.host.save();
+                  this.host.requestUpdate();
                 }}
               />
             </div>`
@@ -457,7 +457,7 @@ export abstract class IdeExplorer extends IdeShellState {
         <button
           class="chip-btn"
           title="add an interface variable to this POU"
-          @click=${() => this.ifaceVarsCtl.addIfaceVar(pou)}
+          @click=${() => this.host.ifaceVarsCtl.addIfaceVar(pou)}
         >
           + var
         </button>
@@ -483,14 +483,14 @@ export abstract class IdeExplorer extends IdeShellState {
                     class="fbd-in"
                     .value=${v.name}
                     @change=${(e: Event) =>
-                      this.ifaceVarsCtl.editIfaceVar(pou, vi, { name: (e.target as HTMLInputElement).value })}
+                      this.host.ifaceVarsCtl.editIfaceVar(pou, vi, { name: (e.target as HTMLInputElement).value })}
                   />
                 </td>
                 <td>
                   <select
                     .value=${v.kind}
                     @change=${(e: Event) =>
-                      this.ifaceVarsCtl.editIfaceVar(pou, vi, {
+                      this.host.ifaceVarsCtl.editIfaceVar(pou, vi, {
                         kind: (e.target as HTMLSelectElement).value as IfaceKind,
                       })}
                   >
@@ -502,7 +502,7 @@ export abstract class IdeExplorer extends IdeShellState {
                     class="fbd-in"
                     .value=${v.type}
                     @change=${(e: Event) =>
-                      this.ifaceVarsCtl.editIfaceVar(pou, vi, { type: (e.target as HTMLInputElement).value })}
+                      this.host.ifaceVarsCtl.editIfaceVar(pou, vi, { type: (e.target as HTMLInputElement).value })}
                   />
                 </td>
                 <td>
@@ -510,7 +510,7 @@ export abstract class IdeExplorer extends IdeShellState {
                     class="fbd-in"
                     .value=${v.init ?? ''}
                     @change=${(e: Event) =>
-                      this.ifaceVarsCtl.editIfaceVar(pou, vi, { init: (e.target as HTMLInputElement).value })}
+                      this.host.ifaceVarsCtl.editIfaceVar(pou, vi, { init: (e.target as HTMLInputElement).value })}
                   />
                 </td>
                 <td>
@@ -518,7 +518,7 @@ export abstract class IdeExplorer extends IdeShellState {
                     class="fbd-in"
                     .value=${v.at ?? ''}
                     @change=${(e: Event) =>
-                      this.ifaceVarsCtl.editIfaceVar(pou, vi, { at: (e.target as HTMLInputElement).value })}
+                      this.host.ifaceVarsCtl.editIfaceVar(pou, vi, { at: (e.target as HTMLInputElement).value })}
                   />
                 </td>
                 <td>
@@ -526,7 +526,7 @@ export abstract class IdeExplorer extends IdeShellState {
                     type="checkbox"
                     .checked=${v.retain === true}
                     @change=${(e: Event) =>
-                      this.ifaceVarsCtl.editIfaceVar(pou, vi, {
+                      this.host.ifaceVarsCtl.editIfaceVar(pou, vi, {
                         retain: (e.target as HTMLInputElement).checked || undefined,
                       })}
                   />
@@ -535,7 +535,7 @@ export abstract class IdeExplorer extends IdeShellState {
                   <button
                     class="chip-btn"
                     title="remove this interface variable"
-                    @click=${() => this.ifaceVarsCtl.delIfaceVar(pou, vi)}
+                    @click=${() => this.host.ifaceVarsCtl.delIfaceVar(pou, vi)}
                   >
                     ✕
                   </button>
@@ -548,12 +548,12 @@ export abstract class IdeExplorer extends IdeShellState {
     `;
   }
 
-  protected onDelPou(pou: Pou): void {
-    const fbd = this.project.fbd;
+  onDelPou(pou: Pou): void {
+    const fbd = this.host.project.fbd;
     fbd.pous = fbd.pous.filter((p) => p.id !== pou.id);
-    delete this.project.stSources[pou.name];
+    delete this.host.project.stSources[pou.name];
     for (const t of fbd.tasks) t.programs = t.programs.filter((n) => n !== pou.name);
-    this.selPou = fbd.pous[0]?.id ?? '';
-    this.save();
+    this.host.selPou = fbd.pous[0]?.id ?? '';
+    this.host.save();
   }
 }

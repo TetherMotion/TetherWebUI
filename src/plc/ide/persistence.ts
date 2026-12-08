@@ -67,7 +67,7 @@ export class PersistCtl {
         class="chip-btn"
         title="resume all suspended tasks"
         @click=${() => {
-          for (const { i } of susp) void this.host.ctlOp('resume', () => this.host.ctl.taskResume(i));
+          for (const { i } of susp) void this.host.deployCtl.ctlOp('resume', () => this.host.ctl.taskResume(i));
         }}
       >
         resume

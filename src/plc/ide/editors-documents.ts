@@ -46,13 +46,13 @@ export class EditorsDocsCtl {
           pous: this.host.project.fbd.pous.map((p) => p.name),
           vars: pou.interface.map((v) => v.name),
         }}
-        .world=${this.host.stNavWorld()}
+        .world=${this.host.stnavCtl.stNavWorld()}
         .pouName=${pou.name}
-        .breakLines=${this.host.breakLinesFor(pou.name)}
+        .breakLines=${this.host.stnavCtl.breakLinesFor(pou.name)}
         @change=${(e: CustomEvent<string>) => this.host.persistCtl.onStEdit(pou, e.detail)}
-        @st-nav=${(e: CustomEvent<StNavEvent>) => this.host.onStNav(e)}
+        @st-nav=${(e: CustomEvent<StNavEvent>) => this.host.stnavCtl.onStNav(e)}
         @st-break=${(e: CustomEvent<{ line: number; custom?: boolean; text: string }>) =>
-          this.host.onStBreak(pou.name, e.detail.line, e.detail.custom, e.detail.text)}
+          this.host.stnavCtl.onStBreak(pou.name, e.detail.line, e.detail.custom, e.detail.text)}
       ></st-editor>
       ${
         this.host.usagesPanel
@@ -70,7 +70,7 @@ export class EditorsDocsCtl {
               </div>
               ${this.host.usagesPanel.list.map(
                 (u) =>
-                  html`<div class="plc-usage" @click=${() => this.host.onUsageClick(u)}>
+                  html`<div class="plc-usage" @click=${() => this.host.stnavCtl.onUsageClick(u)}>
                     ${u.where.replace(/^st:/, '')}:${u.line}:${u.col}
                   </div>`,
               )}
@@ -96,17 +96,17 @@ export class EditorsDocsCtl {
         class="plc-st-editor"
         .value=${src}
         .symbols=${{ pous: [], vars: [] }}
-        .world=${this.host.stNavWorld()}
+        .world=${this.host.stnavCtl.stNavWorld()}
         .pouName=${name}
-        .breakLines=${this.host.breakLinesFor(name)}
+        .breakLines=${this.host.stnavCtl.breakLinesFor(name)}
         @change=${(e: CustomEvent<string>) => {
           this.host.project.stSources[name] = e.detail;
           this.host.save();
-          if (mirror) this.host.queueFileSync(name);
+          if (mirror) this.host.projectCtl.queueFileSync(name);
         }}
-        @st-nav=${(e: CustomEvent<StNavEvent>) => this.host.onStNav(e)}
+        @st-nav=${(e: CustomEvent<StNavEvent>) => this.host.stnavCtl.onStNav(e)}
         @st-break=${(e: CustomEvent<{ line: number; custom?: boolean; text: string }>) =>
-          this.host.onStBreak(name, e.detail.line, e.detail.custom, e.detail.text)}
+          this.host.stnavCtl.onStBreak(name, e.detail.line, e.detail.custom, e.detail.text)}
       ></st-editor>
     `;
   }

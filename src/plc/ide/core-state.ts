@@ -67,6 +67,12 @@ import type { DevicesInsertCtl } from './devices-insert';
 import type { AlarmsEventsCtl } from './alarms-events';
 import type { EditorsDocsCtl } from './editors-documents';
 import type { BusMgmtCtl } from './bus-management';
+import type { ProjectPaneCtl } from './project-pane';
+import type { ExplorerCtl } from './explorer';
+import type { StNavCtl } from './stnav';
+import type { ShellRenderCtl } from './shell-render';
+import type { ConfigureRunCtl } from './configure-run';
+import type { DeployCtl } from './deploy-ctl';
 import { LitElement } from 'lit';
 
 export abstract class IdeCoreState extends LitElement {
@@ -139,17 +145,17 @@ export abstract class IdeCoreState extends LitElement {
   declare selPou: string;
   declare selNet: number;
   /** editor tabs — one per open document (POU, library source, globals). */
-  protected tabs: EditorTab[] = [];
-  protected activeTab?: string;
-  protected inspectorOpen = localStorage.getItem('plc.inspOpen') !== '0';
+  tabs: EditorTab[] = [];
+  activeTab?: string;
+  inspectorOpen = localStorage.getItem('plc.inspOpen') !== '0';
   /** workbench layout: sidebar widths (px) + explorer collapse — the
       FBD canvas gets the leftover space. */
-  protected sideW = Number(localStorage.getItem('plc.sideW')) || 230;
-  protected inspW = Number(localStorage.getItem('plc.inspW')) || 280;
-  protected sideCollapsed = localStorage.getItem('plc.sideCollapsed') === '1';
+  sideW = Number(localStorage.getItem('plc.sideW')) || 230;
+  inspW = Number(localStorage.getItem('plc.inspW')) || 280;
+  sideCollapsed = localStorage.getItem('plc.sideCollapsed') === '1';
   /** bottom dock (Program + Debug): problems / watch / events. */
-  protected dockTab: DockTab = 'problems';
-  protected dockOpen = false;
+  dockTab: DockTab = 'problems';
+  dockOpen = false;
   /** merged-events stream filter text. */
   evFilter = '';
   declare status: string;
@@ -200,6 +206,12 @@ export abstract class IdeCoreState extends LitElement {
   alarmsEventsCtl!: AlarmsEventsCtl;
   editorsDocsCtl!: EditorsDocsCtl;
   busMgmtCtl!: BusMgmtCtl;
+  projectCtl!: ProjectPaneCtl;
+  explorerCtl!: ExplorerCtl;
+  stnavCtl!: StNavCtl;
+  shellRenderCtl!: ShellRenderCtl;
+  configureCtl!: ConfigureRunCtl;
+  deployCtl!: DeployCtl;
   declare historyOpen: boolean;
   /** modal single-line input — replaces window.prompt so renames stay
       inside the IDE's visual language (and are testable). */
@@ -328,8 +340,8 @@ export abstract class IdeCoreState extends LitElement {
   watchCatFilter = '';
   /** runtime handles of armed source breakpoints, keyed `pou:line` —
       session state reconciled against DBG_BREAK_LIST by expr text */
-  protected bpHandles = new Map<string, number>();
-  protected bpLinesMemo = new Map<string, { sig: string; lines: Map<number, boolean> }>();
+  bpHandles = new Map<string, number>();
+  bpLinesMemo = new Map<string, { sig: string; lines: Map<number, boolean> }>();
   /** watch expressions live in the project document — they persist
       across reloads and ride along into manifest.ui. */
   get watchExprs(): string[] {
@@ -414,36 +426,36 @@ export abstract class IdeCoreState extends LitElement {
   simOut = '';
   stateDiff: DbgStateDiff | undefined;
   odWriteHex: Record<string, string> = {};
-  protected evOff?: () => void;
-  protected evTimer?: number;
-  protected wsOff?: () => void;
+  evOff?: () => void;
+  evTimer?: number;
+  wsOff?: () => void;
 
   project: PlcProject = loadProject();
   /* backend project persistence: remote doc wins once per session
      (unless the user already edited locally); localStorage is the
      offline fallback. */
-  protected remoteLoaded = false;
+  remoteLoaded = false;
   localDirty = false;
   /* project pane state */
-  protected projInfo?: pa.ProjectInfo;
-  protected projFiles: pa.ProjectFile[] = [];
-  protected projRecent: string[] = [];
-  protected projOpenPath = '';
+  projInfo?: pa.ProjectInfo;
+  projFiles: pa.ProjectFile[] = [];
+  projRecent: string[] = [];
+  projOpenPath = '';
   /** Block-scoped curve editor dialog (opened from the FBD canvas). */
   curveDlg?: { pou: Pou; netIndex: number; blockId: number; prof: CurveProfile };
   /** Block-scoped tune editor dialog (opened from the FBD canvas). */
   tuneDlg?: { pou: Pou; netIndex: number; blockId: number; cfg: TuneCfg };
 
   /** project/workspace picker overlay (opened from the shell navbar). */
-  protected projPickerOpen = false;
-  protected projPickerPath = '';
-  protected projPickerName = '';
-  protected gitEntries: pa.GitStatusEntry[] = [];
-  protected gitCommits: pa.GitCommit[] = [];
-  protected gitBranch = '';
-  protected gitMsg = '';
-  protected gitDiffText?: string | null;
-  protected projBusy = false;
+  projPickerOpen = false;
+  projPickerPath = '';
+  projPickerName = '';
+  gitEntries: pa.GitStatusEntry[] = [];
+  gitCommits: pa.GitCommit[] = [];
+  gitBranch = '';
+  gitMsg = '';
+  gitDiffText?: string | null;
+  projBusy = false;
   unsubs: (() => void)[] = [];
   bindingRelease?: () => void;
 

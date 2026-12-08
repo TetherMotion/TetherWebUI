@@ -5,39 +5,39 @@ import { plcProjectFromJson, remoteProjectInfo, saveProject } from '../store';
 import * as pa from '../projectapi';
 import { parseDeployMap } from '../deploymap';
 import { fmtDur } from './utils';
-import { IdeConfigureRun } from './configure-run';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdeProjectPane extends IdeConfigureRun {
+export class ProjectPaneCtl {
+  constructor(private host: TetherPlcIde) {}
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract ctlOp(...args: any[]): any;
 
-  protected projInfoLoaded = false;
-  protected projInfoProbed = false;
-  protected projEdit: Record<string, string> = {};
+  projInfoLoaded = false;
+  projInfoProbed = false;
+  projEdit: Record<string, string> = {};
   /* project-file mirroring: stSources stems that back a real project
      file (fileMap) write edits back via project_file_put, debounced */
-  protected fileDirty = new Set<string>();
-  protected fileSyncTimer?: number;
-  protected filePreview?: { path: string; content: string };
+  fileDirty = new Set<string>();
+  fileSyncTimer?: number;
+  filePreview?: { path: string; content: string };
 
-  protected async refreshProjectPane(): Promise<void> {
-    this.projBusy = true;
+  async refreshProjectPane(): Promise<void> {
+    this.host.projBusy = true;
     try {
       const [info, files, entries, commits, recent, branch] = await Promise.all([
-        remoteProjectInfo(this.ctl),
-        pa.projectFiles(this.ctl),
-        pa.gitStatus(this.ctl),
-        pa.gitLog(this.ctl, 30),
-        pa.projectsRecent(this.ctl),
-        pa.gitBranch(this.ctl),
+        remoteProjectInfo(this.host.ctl),
+        pa.projectFiles(this.host.ctl),
+        pa.gitStatus(this.host.ctl),
+        pa.gitLog(this.host.ctl, 30),
+        pa.projectsRecent(this.host.ctl),
+        pa.gitBranch(this.host.ctl),
       ]);
-      this.projInfo = info;
-      this.projFiles = files;
-      this.gitEntries = entries;
-      this.gitCommits = commits;
-      this.projRecent = recent;
-      this.gitBranch = branch;
+      this.host.projInfo = info;
+      this.host.projFiles = files;
+      this.host.gitEntries = entries;
+      this.host.gitCommits = commits;
+      this.host.projRecent = recent;
+      this.host.gitBranch = branch;
       if (info) {
         const m = info.manifest ?? {};
         this.projEdit = {
@@ -52,24 +52,24 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
       }
       this.projInfoLoaded = true;
     } finally {
-      this.projBusy = false;
-      this.publishPlcState();
-      this.requestUpdate();
+      this.host.projBusy = false;
+      this.host.publishPlcState();
+      this.host.requestUpdate();
     }
   }
 
   /** Open a project file from the Project pane. `.st` sources mirror
       into stSources as a file-backed lib tab (edits write back via
       project_file_put); other text files preview inline. */
-  protected async openProjectFile(path: string): Promise<void> {
-    const f = await pa.projectFileGet(this.ctl, path);
+  async openProjectFile(path: string): Promise<void> {
+    const f = await pa.projectFileGet(this.host.ctl, path);
     if (!f) {
-      this.flash(`cannot read ${path} — is a project open on the backend?`);
+      this.host.flash(`cannot read ${path} — is a project open on the backend?`);
       return;
     }
     if (!/\.st$/i.test(path)) {
       this.filePreview = { path, content: f.content };
-      this.requestUpdate();
+      this.host.requestUpdate();
       return;
     }
     const base = (path.split('/').pop() ?? path).replace(/\.st$/i, '');
@@ -77,18 +77,18 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
     let stem = sanitize(base);
     for (
       let n = 2;
-      this.project.stSources[stem] !== undefined && this.project.fileMap?.[stem] !== path;
+      this.host.project.stSources[stem] !== undefined && this.host.project.fileMap?.[stem] !== path;
       n++
     )
       stem = `${sanitize(base)}_${n}`;
     /* only (re)import when the stem isn't already this file's mirror —
        re-clicking an open file must not clobber in-flight edits */
-    if (this.project.stSources[stem] === undefined || this.project.fileMap?.[stem] !== path) {
-      this.project.stSources[stem] = f.content;
-      (this.project.fileMap ??= {})[stem] = path;
-      this.save();
+    if (this.host.project.stSources[stem] === undefined || this.host.project.fileMap?.[stem] !== path) {
+      this.host.project.stSources[stem] = f.content;
+      (this.host.project.fileMap ??= {})[stem] = path;
+      this.host.save();
     }
-    this.openTab(stem, 'lib');
+    this.host.openTab(stem, 'lib');
   }
 
   queueFileSync(key: string): void {
@@ -98,86 +98,86 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
   }
 
   /** push dirty file-backed stSources back to their project paths. */
-  protected async flushFileSync(): Promise<void> {
+  async flushFileSync(): Promise<void> {
     this.fileSyncTimer = undefined;
     const keys = [...this.fileDirty];
     this.fileDirty.clear();
     for (const k of keys) {
-      const path = this.project.fileMap?.[k];
-      const src = this.project.stSources[k];
-      if (path && src !== undefined) await pa.projectFilePut(this.ctl, path, src).catch(() => {});
+      const path = this.host.project.fileMap?.[k];
+      const src = this.host.project.stSources[k];
+      if (path && src !== undefined) await pa.projectFilePut(this.host.ctl, path, src).catch(() => {});
     }
   }
 
   /** Adopt backend project info as THE open project: swap the IDE
       document to its manifest.ui (when present), reset editor tabs —
       the IDE scope is exactly one project at a time. */
-  protected adoptProjectInfo(info: pa.ProjectInfo, verb: string): void {
-    this.projInfo = info;
+  adoptProjectInfo(info: pa.ProjectInfo, verb: string): void {
+    this.host.projInfo = info;
     const rp = plcProjectFromJson(info.manifest?.ui);
     if (rp) {
-      this.project = rp;
-      this.selPou = rp.fbd.pous[0]?.id ?? '';
-      this.selNet = 0;
-      this.selLib = undefined;
-      this.tabs = [];
-      this.activeTab = undefined;
+      this.host.project = rp;
+      this.host.selPou = rp.fbd.pous[0]?.id ?? '';
+      this.host.selNet = 0;
+      this.host.selLib = undefined;
+      this.host.tabs = [];
+      this.host.activeTab = undefined;
       saveProject(rp);
     }
-    this.projPickerOpen = false;
-    this.flash(`${verb}: ${info.name} (${info.root})`);
+    this.host.projPickerOpen = false;
+    this.host.flash(`${verb}: ${info.name} (${info.root})`);
     void this.refreshProjectPane();
-    this.publishPlcState();
-    this.requestUpdate();
+    this.host.publishPlcState();
+    this.host.requestUpdate();
   }
 
-  protected async projOpenDir(path: string): Promise<void> {
-    this.projBusy = true;
+  async projOpenDir(path: string): Promise<void> {
+    this.host.projBusy = true;
     try {
-      const info = await pa.projectOpen(this.ctl, path);
+      const info = await pa.projectOpen(this.host.ctl, path);
       this.adoptProjectInfo(info, 'project opened');
     } catch (e) {
-      this.flash(`open failed: ${ctlErrText(e)}`);
+      this.host.flash(`open failed: ${ctlErrText(e)}`);
     } finally {
-      this.projBusy = false;
-      this.requestUpdate();
+      this.host.projBusy = false;
+      this.host.requestUpdate();
     }
   }
 
   /** Create + open a new project workspace at `path` (scaffolds
       .tplc/, src/, git repo via the backend). */
-  protected async projCreateDir(path: string): Promise<void> {
-    this.projBusy = true;
+  async projCreateDir(path: string): Promise<void> {
+    this.host.projBusy = true;
     try {
-      const info = await pa.projectNew(this.ctl, path, this.projPickerName.trim() || undefined);
+      const info = await pa.projectNew(this.host.ctl, path, this.host.projPickerName.trim() || undefined);
       this.adoptProjectInfo(info, 'project created');
     } catch (e) {
-      this.flash(`create failed: ${ctlErrText(e)}`);
+      this.host.flash(`create failed: ${ctlErrText(e)}`);
     } finally {
-      this.projBusy = false;
-      this.requestUpdate();
+      this.host.projBusy = false;
+      this.host.requestUpdate();
     }
   }
 
   /** Public hook for the shell navbar project selector. */
   openProjectPicker(): void {
-    this.projPickerOpen = true;
+    this.host.projPickerOpen = true;
     void this.refreshProjectPane();
-    this.requestUpdate();
+    this.host.requestUpdate();
   }
 
   /** Project/workspace picker — the single place projects are
       selected or created (shell navbar + Configure → Project). */
-  protected projectPicker(): TemplateResult {
-    const info = this.projInfo;
+  projectPicker(): TemplateResult {
+    const info = this.host.projInfo;
     const current = info?.root ?? '';
     return html`
       <div
         class="plc-tpl-overlay"
         @click=${(e: Event) => {
           if (e.target === e.currentTarget) {
-            this.projPickerOpen = false;
-            this.requestUpdate();
+            this.host.projPickerOpen = false;
+            this.host.requestUpdate();
           }
         }}
       >
@@ -191,15 +191,15 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
             }
           </div>
           ${
-            this.projRecent.length
+            this.host.projRecent.length
               ? html`<div class="plc-tpl-sub">Recent workspaces</div>
                   <div class="plc-projrecent-list">
-                    ${this.projRecent.map(
+                    ${this.host.projRecent.map(
                       (r) => html`
                         <button
                           class="plc-projrecent${r === current ? ' current' : ''}"
                           title=${r === current ? 'current project' : `open ${r}`}
-                          ?disabled=${this.projBusy || r === current}
+                          ?disabled=${this.host.projBusy || r === current}
                           @click=${() => void this.projOpenDir(r)}
                         >
                           ${r}${r === current ? ' ✓' : ''}
@@ -213,32 +213,32 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
             <input
               class="fbd-in wide"
               placeholder="/path/to/project  (open existing or create new)"
-              .value=${this.projPickerPath}
+              .value=${this.host.projPickerPath}
               @input=${(ev: Event) => {
-                this.projPickerPath = (ev.target as HTMLInputElement).value;
+                this.host.projPickerPath = (ev.target as HTMLInputElement).value;
               }}
             />
             <input
               class="fbd-in"
               placeholder="name (optional)"
-              .value=${this.projPickerName}
+              .value=${this.host.projPickerName}
               @input=${(ev: Event) => {
-                this.projPickerName = (ev.target as HTMLInputElement).value;
+                this.host.projPickerName = (ev.target as HTMLInputElement).value;
               }}
             />
             <button
               class="chip-btn"
               title="open the project at this path (adopts or initializes .tplc/project.json)"
-              ?disabled=${this.projBusy || !this.projPickerPath.trim()}
-              @click=${() => void this.projOpenDir(this.projPickerPath.trim())}
+              ?disabled=${this.host.projBusy || !this.host.projPickerPath.trim()}
+              @click=${() => void this.projOpenDir(this.host.projPickerPath.trim())}
             >
               open
             </button>
             <button
               class="chip-btn primary"
               title="create a new project workspace at this path — scaffolds .tplc/, src/main.st and a git repo"
-              ?disabled=${this.projBusy || !this.projPickerPath.trim()}
-              @click=${() => void this.projCreateDir(this.projPickerPath.trim())}
+              ?disabled=${this.host.projBusy || !this.host.projPickerPath.trim()}
+              @click=${() => void this.projCreateDir(this.host.projPickerPath.trim())}
             >
               new project
             </button>
@@ -248,8 +248,8 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
               class="chip-btn"
               title="project settings — manifest, files and git live under Configure → Project"
               @click=${() => {
-                this.projPickerOpen = false;
-                this.alarmsEventsCtl.gotoActivity('configure', 'project');
+                this.host.projPickerOpen = false;
+                this.host.alarmsEventsCtl.gotoActivity('configure', 'project');
               }}
             >
               project settings…
@@ -258,8 +258,8 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
               class="chip-btn"
               title="close the picker"
               @click=${() => {
-                this.projPickerOpen = false;
-                this.requestUpdate();
+                this.host.projPickerOpen = false;
+                this.host.requestUpdate();
               }}
             >
               close
@@ -270,8 +270,8 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
     `;
   }
 
-  protected async projSaveManifest(): Promise<void> {
-    const info = this.projInfo;
+  async projSaveManifest(): Promise<void> {
+    const info = this.host.projInfo;
     if (!info) return;
     const e = this.projEdit;
     const csv = (s: string) =>
@@ -288,37 +288,37 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
       taskPeriodNs: e.taskPeriodNs ? Number(e.taskPeriodNs) : undefined,
       imageIn: e.imageIn ? Number(e.imageIn) : undefined,
       imageOut: e.imageOut ? Number(e.imageOut) : undefined,
-      ui: this.project,
+      ui: this.host.project,
     };
     try {
-      await pa.projectSave(this.ctl, manifest);
-      this.flash('project manifest saved');
+      await pa.projectSave(this.host.ctl, manifest);
+      this.host.flash('project manifest saved');
     } catch (err) {
-      this.flash(`save failed: ${ctlErrText(err)}`);
+      this.host.flash(`save failed: ${ctlErrText(err)}`);
     }
   }
 
-  protected async projGitCommit(): Promise<void> {
-    const msg = this.gitMsg.trim();
+  async projGitCommit(): Promise<void> {
+    const msg = this.host.gitMsg.trim();
     if (!msg) return;
     try {
-      const short = await pa.gitCommit(this.ctl, msg);
-      this.gitMsg = '';
-      this.flash(short ? `committed ${short}` : 'commit failed');
+      const short = await pa.gitCommit(this.host.ctl, msg);
+      this.host.gitMsg = '';
+      this.host.flash(short ? `committed ${short}` : 'commit failed');
       await this.refreshProjectPane();
     } catch (e) {
-      this.flash(`commit failed: ${ctlErrText(e)}`);
+      this.host.flash(`commit failed: ${ctlErrText(e)}`);
     }
   }
 
-  protected async projGitDiff(path?: string): Promise<void> {
-    this.gitDiffText = await pa.gitDiff(this.ctl, path);
-    this.requestUpdate();
+  async projGitDiff(path?: string): Promise<void> {
+    this.host.gitDiffText = await pa.gitDiff(this.host.ctl, path);
+    this.host.requestUpdate();
   }
 
-  protected projectPane(): TemplateResult {
-    if (!this.projInfoLoaded && !this.projBusy) void this.refreshProjectPane();
-    const info = this.projInfo;
+  projectPane(): TemplateResult {
+    if (!this.projInfoLoaded && !this.host.projBusy) void this.refreshProjectPane();
+    const info = this.host.projInfo;
     const e = this.projEdit;
     const field = (key: string, label: string, ph = '') => html`
       <label class="plc-projfield"
@@ -352,32 +352,32 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
           <input
             class="fbd-in wide"
             placeholder="/path/to/project"
-            .value=${this.projOpenPath}
+            .value=${this.host.projOpenPath}
             @input=${(ev: Event) => {
-              this.projOpenPath = (ev.target as HTMLInputElement).value;
+              this.host.projOpenPath = (ev.target as HTMLInputElement).value;
             }}
           />
           <button
             class="chip-btn"
             title="open the project directory at the entered path"
-            ?disabled=${this.projBusy || !this.projOpenPath.trim()}
-            @click=${() => void this.projOpenDir(this.projOpenPath.trim())}
+            ?disabled=${this.host.projBusy || !this.host.projOpenPath.trim()}
+            @click=${() => void this.projOpenDir(this.host.projOpenPath.trim())}
           >
             open
           </button>
           <button
             class="chip-btn"
             title="reload project info, file list, and git status"
-            ?disabled=${this.projBusy}
+            ?disabled=${this.host.projBusy}
             @click=${() => void this.refreshProjectPane()}
           >
             refresh
           </button>
         </div>
         ${
-          this.projRecent.length
+          this.host.projRecent.length
             ? html`<div class="plc-dim">recent:</div>
-                ${this.projRecent.map(
+                ${this.host.projRecent.map(
                   (r) =>
                     html`<div class="plc-projrecent" @click=${() => void this.projOpenDir(r)}>
                       ${r}
@@ -406,9 +406,9 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
                 </button>
                 <span class="plc-dim"> (ui document is saved automatically on edit)</span>
 
-                <h4>Files (${this.projFiles.length})</h4>
+                <h4>Files (${this.host.projFiles.length})</h4>
                 <div class="plc-projfiles">
-                  ${this.projFiles.slice(0, 200).map(
+                  ${this.host.projFiles.slice(0, 200).map(
                     (f) =>
                       html`<div class="plc-projfile" title=${f.path}>
                         <code>${f.path}</code> <span class="plc-dim">${f.size} B</span>
@@ -423,9 +423,9 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
                           class="chip-btn"
                           title="show the git diff for this file"
                           @click=${() =>
-                            void pa.gitDiff(this.ctl, f.path).then((d) => {
-                              this.gitDiffText = d;
-                              this.requestUpdate();
+                            void pa.gitDiff(this.host.ctl, f.path).then((d) => {
+                              this.host.gitDiffText = d;
+                              this.host.requestUpdate();
                             })}
                         >
                           diff
@@ -440,11 +440,11 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
                     : nothing
                 }
 
-                <h4>Git ${info.git ? html`<code>${this.gitBranch}</code>` : nothing}</h4>
+                <h4>Git ${info.git ? html`<code>${this.host.gitBranch}</code>` : nothing}</h4>
                 ${
-                  this.gitEntries.length
+                  this.host.gitEntries.length
                     ? html`<div class="plc-projgit">
-                        ${this.gitEntries.map(
+                        ${this.host.gitEntries.map(
                           (g) =>
                             html`<div class="plc-progmeta">
                               <code>${g.status}</code> ${g.path}
@@ -452,9 +452,9 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
                                 class="chip-btn"
                                 title="show the git diff for this file"
                                 @click=${() =>
-                                  void pa.gitDiff(this.ctl, g.path).then((d) => {
-                                    this.gitDiffText = d;
-                                    this.requestUpdate();
+                                  void pa.gitDiff(this.host.ctl, g.path).then((d) => {
+                                    this.host.gitDiffText = d;
+                                    this.host.requestUpdate();
                                   })}
                               >
                                 diff
@@ -468,9 +468,9 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
                   <input
                     class="fbd-in wide"
                     placeholder="commit message"
-                    .value=${this.gitMsg}
+                    .value=${this.host.gitMsg}
                     @input=${(ev: Event) => {
-                      this.gitMsg = (ev.target as HTMLInputElement).value;
+                      this.host.gitMsg = (ev.target as HTMLInputElement).value;
                     }}
                     @keydown=${(ev: KeyboardEvent) => {
                       if (ev.key === 'Enter') void this.projGitCommit();
@@ -479,20 +479,20 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
                   <button
                     class="chip-btn"
                     title="commit all working-tree changes with the typed message"
-                    ?disabled=${!this.gitMsg.trim()}
+                    ?disabled=${!this.host.gitMsg.trim()}
                     @click=${() => void this.projGitCommit()}
                   >
                     commit all
                   </button>
                 </div>
                 ${
-                  this.gitDiffText != null
-                    ? html`<pre class="plc-diff">${this.gitDiffText || '(no diff)'}</pre>`
+                  this.host.gitDiffText != null
+                    ? html`<pre class="plc-diff">${this.host.gitDiffText || '(no diff)'}</pre>`
                     : nothing
                 }
                 <h4>History</h4>
                 <div class="plc-projgit">
-                  ${this.gitCommits.map(
+                  ${this.host.gitCommits.map(
                     (c) =>
                       html`<div class="plc-progmeta">
                         <code>${c.short}</code> ${c.message}
@@ -509,7 +509,7 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
     `;
   }
 
-  protected progTable(p: ProgStatus): TemplateResult {
+  progTable(p: ProgStatus): TemplateResult {
     return html`
       <h4>
         program ${p.name}
@@ -558,19 +558,19 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
                       ? html`<button
                             class="chip-btn"
                             title="resume the suspended task"
-                            @click=${() => this.ctlOp('resume', () => this.ctl.taskResume(i))}
+                            @click=${() => this.host.deployCtl.ctlOp('resume', () => this.host.ctl.taskResume(i))}
                           >
                             resume</button
                           ><button
                             class="chip-btn"
                             title="step the suspended task once"
-                            @click=${() => this.ctlOp('step', () => this.ctl.taskStep(i, 1))}
+                            @click=${() => this.host.deployCtl.ctlOp('step', () => this.host.ctl.taskStep(i, 1))}
                           >
                             step</button
                           ><button
                             class="chip-btn"
                             title="step the suspended task 10 times"
-                            @click=${() => this.ctlOp('step×10', () => this.ctl.taskStep(i, 10))}
+                            @click=${() => this.host.deployCtl.ctlOp('step×10', () => this.host.ctl.taskStep(i, 10))}
                           >
                             +10
                           </button>`
@@ -578,7 +578,7 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
                           class="chip-btn"
                           title="suspend this task until resumed or stepped"
                           ?disabled=${p.state !== 1}
-                          @click=${() => this.ctlOp('suspend', () => this.ctl.taskSuspend(i))}
+                          @click=${() => this.host.deployCtl.ctlOp('suspend', () => this.host.ctl.taskSuspend(i))}
                         >
                           suspend
                         </button>`
@@ -597,26 +597,26 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
       device-block `endpoint`s and deploy-map `pdo=` channels; a bare
       endpoint means the unqualified default bus, `bus/ep` names a
       managed bus. */
-  protected programBuses(): TemplateResult | typeof nothing {
+  programBuses(): TemplateResult | typeof nothing {
     const names = new Set<string>();
     const busOf = (ep: string) => {
       const i = ep.indexOf('/');
       return i > 0 ? ep.slice(0, i) : 'default';
     };
-    for (const pou of this.project.fbd.pous)
+    for (const pou of this.host.project.fbd.pous)
       for (const net of pou.networks)
         for (const b of net.blocks)
           if (b.kind === 'device' && b.endpoint) names.add(busOf(b.endpoint));
-    const draft = this.mapEdit ?? this.genMap?.text ?? this.project.deployMap ?? '';
+    const draft = this.host.mapEdit ?? this.host.genMap?.text ?? this.host.project.deployMap ?? '';
     if (draft) for (const c of parseDeployMap(draft).channels) if (c.pdo) names.add(busOf(c.pdo));
-    for (const c of this.ioMap?.channels ?? []) if (c.pdo) names.add(busOf(c.pdo));
+    for (const c of this.host.ioMap?.channels ?? []) if (c.pdo) names.add(busOf(c.pdo));
     if (!names.size) return nothing;
 
-    const arts = this.busData?.buses ?? [];
+    const arts = this.host.busData?.buses ?? [];
     const rootArtifacts = !!(
-      this.busData?.topology ||
-      this.busData?.fleet ||
-      this.busData?.bus
+      this.host.busData?.topology ||
+      this.host.busData?.fleet ||
+      this.host.busData?.bus
     );
     const ordered = [...names].sort((a, b) =>
       a === 'default' ? -1 : b === 'default' ? 1 : a.localeCompare(b),
@@ -633,7 +633,7 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
         return html`<span
           class="plc-busstat plc-busstat-run"
           title="managed pump pid ${a.pid ?? '?'} — ${a.wire === 'live' ? 'wire heartbeat live, frames reaching hardware' : 'pump alive'}"
-          >${name}: running${this.busMgmtCtl.wireChip(a)}</span
+          >${name}: running${this.host.busMgmtCtl.wireChip(a)}</span
         >`;
       if (a)
         return html`<span
@@ -666,7 +666,7 @@ export abstract class IdeProjectPane extends IdeConfigureRun {
 
   /** v2+ program metadata: version, deploy time, fault/force/retain
       and online-change quarantine state — omitted when all default */
-  protected progMeta(p: ProgStatus): TemplateResult | typeof nothing {
+  progMeta(p: ProgStatus): TemplateResult | typeof nothing {
     const parts: string[] = [];
     if (p.version) parts.push(`v${p.version}`);
     if (p.deployedAtNs)

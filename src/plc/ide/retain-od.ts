@@ -24,14 +24,14 @@ export class RetainOdCtl {
         <button
           class="chip-btn"
           title="flush dirty retain bytes to the retain store now"
-          @click=${() => host.ctlOp('retain flush', () => host.ctl.retainFlush())}
+          @click=${() => host.deployCtl.ctlOp('retain flush', () => host.ctl.retainFlush())}
         >
           flush
         </button>
         <button
           class="chip-btn"
           title="clear the retain store"
-          @click=${() => host.ctlOp('retain clear', () => host.ctl.retainClear())}
+          @click=${() => host.deployCtl.ctlOp('retain clear', () => host.ctl.retainClear())}
         >
           clear
         </button>

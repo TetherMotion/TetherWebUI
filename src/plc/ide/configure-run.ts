@@ -2,27 +2,23 @@
 import { html, nothing, TemplateResult } from 'lit';
 import { icon } from '../../icons';
 import { rtSummary } from './utils';
-import { IdeExplorer } from './explorer';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdeConfigureRun extends IdeExplorer {
+export class ConfigureRunCtl {
+  constructor(private host: TetherPlcIde) {}
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract ctlOp(...args: any[]): any;
-  protected abstract onBuildDeploy(...args: any[]): any;
-  protected abstract onPkgFile(...args: any[]): any;
-  protected abstract progTable(...args: any[]): any;
-  protected abstract refreshCtl(...args: any[]): any;
 
   /** I/O Mapping — deploy map moved out of the old Deploy pane. */
-  protected iomapSection(): TemplateResult {
-    this.targetCtl.ensureBusData();
+  iomapSection(): TemplateResult {
+    this.host.targetCtl.ensureBusData();
     return html`
       <div class="tile-scroll">
         <h3>
           I/O Mapping
           <span class="plc-dim">process image ↔ transport channels, saved with the project</span>
         </h3>
-        ${this.ioMapCtl.ioMapCard()}
+        ${this.host.ioMapCtl.ioMapCard()}
       </div>
     `;
   }
@@ -30,13 +26,13 @@ export abstract class IdeConfigureRun extends IdeExplorer {
   // ---- Configure: libraries / services / commissioning --------------
 
   /** Libraries — sources resolved into the project. */
-  protected librariesSection(): TemplateResult {
-    const libs = this.catalogLibs ?? [];
-    const groupCount = this.catGroups.length;
+  librariesSection(): TemplateResult {
+    const libs = this.host.catalogLibs ?? [];
+    const groupCount = this.host.catGroups.length;
     return html`
       <div class="tile-scroll">
         <h3>Libraries <span class="plc-dim">sources compiled into the project</span></h3>
-        ${this.libraryRows()}
+        ${this.host.explorerCtl.libraryRows()}
         <h4>installed catalog</h4>
         ${
           libs.length
@@ -57,7 +53,7 @@ export abstract class IdeConfigureRun extends IdeExplorer {
   }
 
   /** Services — runtime service connections (MQTT brokers, …). */
-  protected servicesSection(): TemplateResult {
+  servicesSection(): TemplateResult {
     return html`
       <div class="tile-scroll">
         <h3>Services <span class="plc-dim">external systems the runtime talks to</span></h3>
@@ -66,7 +62,7 @@ export abstract class IdeConfigureRun extends IdeExplorer {
           integration and similar. A service that is not <em>connected</em> here explains why
           nothing arrives on the other side.
         </p>
-        ${this.ctlOk === false ? this.alarmsEventsCtl.ctlOfflineNote() : nothing} ${this.alarmsEventsCtl.mqttBrokersCard()}
+        ${this.host.ctlOk === false ? this.host.alarmsEventsCtl.ctlOfflineNote() : nothing} ${this.host.alarmsEventsCtl.mqttBrokersCard()}
       </div>
     `;
   }
@@ -76,7 +72,7 @@ export abstract class IdeConfigureRun extends IdeExplorer {
       These tools all operate on a MACHINE server connection (Tether
       IO), not the PLC backend: with no machine connected every tile
       would be dead weight, so render one honest explainer instead. */
-  protected tilesSection(name: string): TemplateResult {
+  tilesSection(name: string): TemplateResult {
     const copy: Record<string, { what: string; hint: string }> = {
       Commissioning: {
         what: 'Drive commissioning tools — object inspection, configuration capture and rollout checklists for machine axes.',
@@ -92,7 +88,7 @@ export abstract class IdeConfigureRun extends IdeExplorer {
       },
     };
     const c = copy[name];
-    const machineConnected = this.hub?.connected === true;
+    const machineConnected = this.host.hub?.connected === true;
     return html`
       <div class="tile-scroll">
         <h3>${name}</h3>
@@ -116,9 +112,9 @@ export abstract class IdeConfigureRun extends IdeExplorer {
   /** Run-control header — always visible while the Debug activity is
       active: program state + deploy/start/stop actions. The detailed
       cards stay in the Run section below. */
-  protected runHeader(): TemplateResult {
-    const ctl = this.ctl;
-    const p = this.prog;
+  runHeader(): TemplateResult {
+    const ctl = this.host.ctl;
+    const p = this.host.prog;
     const state = p ? (['stopped', 'running', 'fault'][p.state] ?? `s${p.state}`) : 'no program';
     /* the runtime rejects illegal transitions (MGMT_STATE) — don't
        offer buttons that can only fail when the state is known */
@@ -146,19 +142,19 @@ export abstract class IdeConfigureRun extends IdeExplorer {
           ${p ? `${p.name}${p.deployedAtNs ? ` · deployed ${new Date(Number(p.deployedAtNs / 1_000_000n)).toLocaleTimeString()}` : ''}` : 'connect to a target — Debug → Run refreshes'}
         </span>
         <span class="spacer"></span>
-        <input type="file" id="plc-pkg" accept=".tplc" hidden @change=${this.onPkgFile} />
+        <input type="file" id="plc-pkg" accept=".tplc" hidden @change=${this.host.deployCtl.onPkgFile} />
         <button
           class="chip-btn"
           title="compile the project and deploy the .tplc package to the connected target"
-          ?disabled=${this.compiling}
-          @click=${() => void this.onBuildDeploy()}
+          ?disabled=${this.host.compiling}
+          @click=${() => void this.host.deployCtl.onBuildDeploy()}
         >
-          ${this.compiling ? 'building…' : html`${icon('save')} build & deploy`}
+          ${this.host.compiling ? 'building…' : html`${icon('save')} build & deploy`}
         </button>
         <button
           class="chip-btn"
           title="deploy a pre-built .tplc package file instead of compiling"
-          @click=${() => this.querySelector<HTMLInputElement>('#plc-pkg')?.click()}
+          @click=${() => this.host.querySelector<HTMLInputElement>('#plc-pkg')?.click()}
         >
           ${icon('file-input')} .tplc…
         </button>
@@ -166,7 +162,7 @@ export abstract class IdeConfigureRun extends IdeExplorer {
           class="chip-btn"
           title=${startTitle}
           ?disabled=${running}
-          @click=${() => this.ctlOp('start', () => ctl.progStart())}
+          @click=${() => this.host.deployCtl.ctlOp('start', () => ctl.progStart())}
         >
           ${icon('play')} start
         </button>
@@ -174,20 +170,20 @@ export abstract class IdeConfigureRun extends IdeExplorer {
           class="chip-btn"
           title=${stopTitle}
           ?disabled=${p !== undefined && !running}
-          @click=${() => this.ctlOp('stop', () => ctl.progStop())}
+          @click=${() => this.host.deployCtl.ctlOp('stop', () => ctl.progStop())}
         >
           ${icon('square')} stop
         </button>
         <button
           class="chip-btn"
           title="rollback to the previously deployed program version"
-          @click=${() => this.ctlOp('rollback', () => ctl.progRollback())}
+          @click=${() => this.host.deployCtl.ctlOp('rollback', () => ctl.progRollback())}
         >
           ${icon('rotate-ccw')} rollback
         </button>
         ${
-          this.deployFrac !== undefined
-            ? html`<span class="plc-dim">uploading ${(this.deployFrac * 100).toFixed(0)}%</span>`
+          this.host.deployFrac !== undefined
+            ? html`<span class="plc-dim">uploading ${(this.host.deployFrac * 100).toFixed(0)}%</span>`
             : nothing
         }
         ${
@@ -214,41 +210,41 @@ export abstract class IdeConfigureRun extends IdeExplorer {
 
   /** Run — program/task detail tables (the old Deploy pane's run
       half; its configuration passengers live under Configure). */
-  protected runSection(): TemplateResult {
-    this.targetCtl.ensureBusData();
+  runSection(): TemplateResult {
+    this.host.targetCtl.ensureBusData();
     return html`
       <div class="tile-scroll">
         <h3>Run <span class="plc-dim">program + task detail</span></h3>
         <div class="plc-ctlbar">
           <span class="plc-dim">backend</span>
-          <code>${this.ctl.url}</code>
+          <code>${this.host.ctl.url}</code>
           ${
-            this.ctlOk === undefined
+            this.host.ctlOk === undefined
               ? nothing
-              : html`<span class="${this.ctlOk ? 'plc-ok' : 'fbd-warn'}"
-                  >${this.ctlOk ? 'connected' : 'unreachable'}</span
+              : html`<span class="${this.host.ctlOk ? 'plc-ok' : 'fbd-warn'}"
+                  >${this.host.ctlOk ? 'connected' : 'unreachable'}</span
                 >`
           }
           <button
             class="chip-btn"
             title="re-probe the backend and refresh program/task state"
-            @click=${this.refreshCtl}
+            @click=${this.host.deployCtl.refreshCtl}
           >
             refresh
           </button>
         </div>
-        ${this.ctlOk === false ? this.alarmsEventsCtl.ctlOfflineNote() : nothing}
-        ${this.ctlErr ? html`<p class="fbd-warn">${this.ctlErr}</p>` : nothing}
-        ${this.prog ? this.progTable(this.prog) : nothing} ${this.debugCtl.shadowCard()}
-        ${this.retain ? this.retainOd.retainCard(this.retain) : nothing} ${this.retainOd.odCard()}
-        ${this.ioMapCtl.journalCard()}
-        ${this.rt ? html`<p class="plc-dim" title="runtime process status — master: the I/O image owner, plc: the program executor">${rtSummary(this.rt)}</p>` : nothing}
+        ${this.host.ctlOk === false ? this.host.alarmsEventsCtl.ctlOfflineNote() : nothing}
+        ${this.host.ctlErr ? html`<p class="fbd-warn">${this.host.ctlErr}</p>` : nothing}
+        ${this.host.prog ? this.host.projectCtl.progTable(this.host.prog) : nothing} ${this.host.debugCtl.shadowCard()}
+        ${this.host.retain ? this.host.retainOd.retainCard(this.host.retain) : nothing} ${this.host.retainOd.odCard()}
+        ${this.host.ioMapCtl.journalCard()}
+        ${this.host.rt ? html`<p class="plc-dim" title="runtime process status — master: the I/O image owner, plc: the program executor">${rtSummary(this.host.rt)}</p>` : nothing}
       </div>
     `;
   }
 
   /** Tasks (runtime) — suspend/step/resume + trigger/watch channels. */
-  protected tasksRtSection(): TemplateResult {
+  tasksRtSection(): TemplateResult {
     return html`
       <div class="tile-scroll">
         <h3>Tasks <span class="plc-dim">runtime control — suspend, step, triggers</span></h3>
@@ -257,10 +253,10 @@ export abstract class IdeConfigureRun extends IdeExplorer {
           freeze execution on a condition (trigger), or record per-cycle value history with the
           flight recorder. For simply watching values, the Watch section is the easier tool.
         </p>
-        ${this.ctlOk === false ? this.alarmsEventsCtl.ctlOfflineNote() : nothing}
+        ${this.host.ctlOk === false ? this.host.alarmsEventsCtl.ctlOfflineNote() : nothing}
         ${
-          this.dbg
-            ? this.debugCtl.debugCard(this.dbg)
+          this.host.dbg
+            ? this.host.debugCtl.debugCard(this.host.dbg)
             : html`<p class="plc-dim">
                 no debug state yet — connect to a running PLC (Debug → Run → refresh).
               </p>`

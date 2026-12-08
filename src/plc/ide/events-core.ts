@@ -27,8 +27,8 @@ export class EventsCtl {
   }
 
   confirmAlarm = async (id: number): Promise<void> => {
-    await this.host.ctlOp(`ack #${id}`, () => this.host.ctl.evlogConfirm(id));
-    void this.host.refreshCtl();
+    await this.host.deployCtl.ctlOp(`ack #${id}`, () => this.host.ctl.evlogConfirm(id));
+    void this.host.deployCtl.refreshCtl();
   };
 
   armHist = async (): Promise<void> => {
@@ -46,7 +46,7 @@ export class EventsCtl {
       this.host.trendSamples = [];
       this.host.trendLastSeq = 0n;
       this.host.trendCh = 0;
-      await this.host.refreshCtl();
+      await this.host.deployCtl.refreshCtl();
       this.host.flash(`historian recording ${names.length} channel(s) — ${total} B per frame`);
     } catch (e) {
       this.host.ctlErr = `historian: ${ctlErrText(e)}`;

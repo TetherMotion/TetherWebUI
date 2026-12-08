@@ -520,7 +520,7 @@ export class TetherShell extends TileElement {
           ? html`<button
               class="status-item ghost plc-item"
               title=${`project & workspace — ${this.plcState.projectRoot ?? 'browser-local (no backend project)'} — click to select or create`}
-              @click=${() => this.ide()?.openProjectPicker()}
+              @click=${() => this.ide()?.projectCtl.openProjectPicker()}
             >
               ${icon('folder')} ${this.plcState.project}
             </button>`

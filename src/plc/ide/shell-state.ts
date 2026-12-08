@@ -6,24 +6,14 @@ import { byteToOffset, compileProject, CompileDiag, diagsForFile } from '../buil
 import type { StEditor } from '../st-editor';
 import type { Activity, Pane, EditorTab, DockTab, PlcStatePayload } from './types';
 import { SECTION_TILES } from './config';
-import { IdeShellRender } from './shell-render';
+import { IdeCoreLifecycle } from './core-lifecycle';
 import { ctlErrText } from '../ctl';
 
-export abstract class IdeShellState extends IdeShellRender {
+export abstract class IdeShellState extends IdeCoreLifecycle {
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
-  protected abstract ctlOp(...args: any[]): any;
-  protected abstract iomapSection(...args: any[]): any;
-  protected abstract librariesSection(...args: any[]): any;
-  protected abstract onBuildDeploy(...args: any[]): any;
-  protected abstract projectPane(...args: any[]): any;
-  protected abstract refreshCtl(...args: any[]): any;
-  protected abstract runSection(...args: any[]): any;
-  protected abstract servicesSection(...args: any[]): any;
-  protected abstract tasksRtSection(...args: any[]): any;
-  protected abstract tilesSection(...args: any[]): any;
 
-  protected diagRows(): TemplateResult {
+  diagRows(): TemplateResult {
     return html`
       <div class="plc-diags tile-scroll">
         ${(this.diags ?? []).map(
@@ -196,19 +186,19 @@ export abstract class IdeShellState extends IdeShellRender {
         void this.onCheck();
         break;
       case 'deploy':
-        void this.onBuildDeploy();
+        void this.deployCtl.onBuildDeploy();
         break;
       case 'start':
-        this.ctlOp('start', () => this.ctl.progStart());
+        this.deployCtl.ctlOp('start', () => this.ctl.progStart());
         break;
       case 'stop':
-        this.ctlOp('stop', () => this.ctl.progStop());
+        this.deployCtl.ctlOp('stop', () => this.ctl.progStop());
         break;
       case 'rollback':
-        this.ctlOp('rollback', () => this.ctl.progRollback());
+        this.deployCtl.ctlOp('rollback', () => this.ctl.progRollback());
         break;
       case 'refresh':
-        void this.refreshCtl();
+        void this.deployCtl.refreshCtl();
         break;
       case 'new-program':
         this.persistCtl.onNewPou('program');
@@ -282,7 +272,7 @@ export abstract class IdeShellState extends IdeShellRender {
   }
 
   /** run `tplcc check` through the /ws compile meta-op; results land in the diags strip. */
-  protected async onCheck(): Promise<void> {
+  async onCheck(): Promise<void> {
     if (this.compiling) return;
     this.compiling = true;
     this.flushStEditors();
@@ -299,7 +289,7 @@ export abstract class IdeShellState extends IdeShellRender {
     }
   }
 
-  protected paneBody(): TemplateResult {
+  paneBody(): TemplateResult {
     switch (this.pane) {
       // ---- Program — unreachable: program renders workbench(), kept
       //      in the union so Pane stays the closed section-id type.
@@ -308,10 +298,10 @@ export abstract class IdeShellState extends IdeShellRender {
       case 'fbd':
       case 'curves':
       case 'devices':
-        return this.workbench();
+        return this.shellRenderCtl.workbench();
       // ---- Configure
       case 'project':
-        return this.projectPane();
+        return this.projectCtl.projectPane();
       case 'target':
         return this.targetCtl.targetSection();
       case 'discovery':
@@ -319,21 +309,21 @@ export abstract class IdeShellState extends IdeShellRender {
       case 'homeassistant':
         return this.haCtl.homeassistantSection();
       case 'iomap':
-        return this.iomapSection();
+        return this.configureCtl.iomapSection();
       case 'tasks':
         return this.netTasksCtl.tasksPane();
       case 'libraries':
-        return this.librariesSection();
+        return this.configureCtl.librariesSection();
       case 'services':
         this.alarmsEventsCtl.ensureMqttTimer();
-        return this.servicesSection();
+        return this.configureCtl.servicesSection();
       case 'commissioning':
-        return this.tilesSection('Commissioning');
+        return this.configureCtl.tilesSection('Commissioning');
       // ---- Debug
       case 'run':
-        return this.runSection();
+        return this.configureCtl.runSection();
       case 'tasksrt':
-        return this.tasksRtSection();
+        return this.configureCtl.tasksRtSection();
       case 'watch':
         return this.watchCtl.watchPane();
       case 'events':
@@ -347,11 +337,11 @@ export abstract class IdeShellState extends IdeShellRender {
         this.eventsCtl.ensureImageTimer();
         return this.inputSimCtl.ioImageSection();
       case 'diagnostics':
-        return this.tilesSection('Diagnostics');
+        return this.configureCtl.tilesSection('Diagnostics');
       case 'simulate':
         return this.inputSimCtl.simulateSection();
       case 'explore':
-        return this.tilesSection('Explore');
+        return this.configureCtl.tilesSection('Explore');
     }
   }
 

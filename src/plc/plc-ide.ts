@@ -9,7 +9,8 @@
  * binary ctl frames for deploy, shadow runs, breakpoints, forces,
  * retain, traces, alarms, historians).
  */
-import { IdeDeployCtl } from './ide/deploy-ctl';
+import { DeployCtl } from './ide/deploy-ctl';
+import { IdeShellState } from './ide/shell-state';
 import { RetainOdCtl } from './ide/retain-od';
 import { IoMapCtl } from './ide/iomap';
 import { WatchCtl } from './ide/watch';
@@ -25,11 +26,16 @@ import { DevicesInsertCtl } from './ide/devices-insert';
 import { AlarmsEventsCtl } from './ide/alarms-events';
 import { EditorsDocsCtl } from './ide/editors-documents';
 import { BusMgmtCtl } from './ide/bus-management';
+import { ProjectPaneCtl } from './ide/project-pane';
+import { ExplorerCtl } from './ide/explorer';
+import { StNavCtl } from './ide/stnav';
+import { ShellRenderCtl } from './ide/shell-render';
+import { ConfigureRunCtl } from './ide/configure-run';
 
 export type { Activity, BusArtifact, DockTab, Pane, PlcStatePayload } from './ide/types';
 export { SECTIONS } from './ide/config';
 
-export class TetherPlcIde extends IdeDeployCtl {
+export class TetherPlcIde extends IdeShellState {
   /* feature controllers — each owns one IDE feature's actions and
      render fragments against this host element. */
   readonly retainOd = new RetainOdCtl(this);
@@ -47,6 +53,12 @@ export class TetherPlcIde extends IdeDeployCtl {
   readonly alarmsEventsCtl = new AlarmsEventsCtl(this);
   readonly editorsDocsCtl = new EditorsDocsCtl(this);
   readonly busMgmtCtl = new BusMgmtCtl(this);
+  readonly projectCtl = new ProjectPaneCtl(this);
+  readonly explorerCtl = new ExplorerCtl(this);
+  readonly stnavCtl = new StNavCtl(this);
+  readonly shellRenderCtl = new ShellRenderCtl(this);
+  readonly configureCtl = new ConfigureRunCtl(this);
+  readonly deployCtl = new DeployCtl(this);
 }
 
 customElements.define('tether-plc-ide', TetherPlcIde);

@@ -243,7 +243,7 @@ export class WatchCtl {
                                         placeholder="val"
                                         @keydown=${(ev: KeyboardEvent) => {
                                           if (ev.key === 'Enter') {
-                                            host.onForce(e, ev.target as HTMLInputElement);
+                                            host.stnavCtl.onForce(e, ev.target as HTMLInputElement);
                                           }
                                         }}
                                       />
@@ -251,7 +251,7 @@ export class WatchCtl {
                                         class="chip-btn"
                                         title="force this variable to the entered value (persists until force-clear)"
                                         @click=${(ev: Event) =>
-                                          host.onForce(
+                                          host.stnavCtl.onForce(
                                             e,
                                             (ev.target as HTMLElement)
                                               .previousElementSibling as HTMLInputElement,
@@ -267,7 +267,7 @@ export class WatchCtl {
                                           title="force this channel (BOOL channels only; persists until force-clear)"
                                           @keydown=${(ev: KeyboardEvent) => {
                                             if (ev.key === 'Enter') {
-                                              void host.onImageForce(
+                                              void host.stnavCtl.onImageForce(
                                                 e,
                                                 ev.target as HTMLInputElement,
                                               );
@@ -278,7 +278,7 @@ export class WatchCtl {
                                           class="chip-btn"
                                           title="force this %I/%Q channel (BOOL channels only; persists until force-clear)"
                                           @click=${(ev: Event) =>
-                                            void host.onImageForce(
+                                            void host.stnavCtl.onImageForce(
                                               e,
                                               (ev.target as HTMLElement)
                                                 .previousElementSibling as HTMLInputElement,

@@ -20,12 +20,12 @@ export class TargetCtl {
             class="fbd-in wide"
             title="URL of the tplc serve backend on the PLC host"
             .value=${ctl.url}
-            @change=${(e: Event) => this.host.setCtlUrl((e.target as HTMLInputElement).value)}
+            @change=${(e: Event) => this.host.deployCtl.setCtlUrl((e.target as HTMLInputElement).value)}
           />
           <button
             class="chip-btn"
             title="re-probe the backend and refresh connection status"
-            @click=${this.host.refreshCtl}
+            @click=${this.host.deployCtl.refreshCtl}
           >
             refresh
           </button>

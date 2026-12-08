@@ -52,13 +52,13 @@ export class DebugCtl {
                 ><button
                   class="chip-btn"
                   title="re-run active→shadow state migration"
-                  @click=${() => this.host.ctlOp('shadow reset', () => this.host.ctl.shadowReset())}
+                  @click=${() => this.host.deployCtl.ctlOp('shadow reset', () => this.host.ctl.shadowReset())}
                 >
                   reset</button
                 ><button
                   class="chip-btn"
                   title="unload the shadow candidate program"
-                  @click=${() => this.host.ctlOp('shadow drop', () => this.host.ctl.shadowDrop())}
+                  @click=${() => this.host.deployCtl.ctlOp('shadow drop', () => this.host.ctl.shadowDrop())}
                 >
                   drop
                 </button>`
@@ -120,7 +120,7 @@ export class DebugCtl {
       this.host.flash(
         `shadow candidate loaded: ${file.name} (${uuid.slice(0, 8)}) — it now runs beside the active program`,
       );
-      await this.host.refreshCtl();
+      await this.host.deployCtl.refreshCtl();
     } catch (e2) {
       this.host.ctlErr = `online change: ${ctlErrText(e2)}`;
     } finally {
@@ -141,7 +141,7 @@ export class DebugCtl {
       `(${n} shown)\n\n` +
       `the shadow's live state is adopted atomically; rollback stays armed.`;
     if (!(await this.host.confirmModal('Promote shadow program?', sum, 'promote'))) return;
-    void this.host.ctlOp('shadow promote', async () => {
+    void this.host.deployCtl.ctlOp('shadow promote', async () => {
       const r = await this.host.ctl.shadowPromote();
       this.host.flash(`shadow program promoted — running epoch ${r.epoch}`);
     });
@@ -299,7 +299,7 @@ export class DebugCtl {
                     title="clear this force"
                     @click=${() => {
                       this.host.forceExpiry.delete(f.handle);
-                      void this.host.ctlOp('force clear', () => this.host.ctl.dbgForceClear(f.handle));
+                      void this.host.deployCtl.ctlOp('force clear', () => this.host.ctl.dbgForceClear(f.handle));
                     }}
                   >
                     ×
@@ -311,7 +311,7 @@ export class DebugCtl {
                 title="clear all active forces"
                 @click=${() => {
                   this.host.forceExpiry.clear();
-                  void this.host.ctlOp('force clear', () => this.host.ctl.dbgForceClear());
+                  void this.host.deployCtl.ctlOp('force clear', () => this.host.ctl.dbgForceClear());
                 }}
               >
                 clear all
@@ -390,7 +390,7 @@ export class DebugCtl {
                       class="chip-btn"
                       title="clear this breakpoint or capture"
                       @click=${() =>
-                        this.host.ctlOp('break clear', () => this.host.ctl.dbgBreakClear(b.handle))}
+                        this.host.deployCtl.ctlOp('break clear', () => this.host.ctl.dbgBreakClear(b.handle))}
                     >
                       ×
                     </button>
@@ -399,7 +399,7 @@ export class DebugCtl {
               <button
                 class="chip-btn"
                 title="clear all breakpoints and captures"
-                @click=${() => this.host.ctlOp('break clear', () => this.host.ctl.dbgBreakClear())}
+                @click=${() => this.host.deployCtl.ctlOp('break clear', () => this.host.ctl.dbgBreakClear())}
               >
                 clear all
               </button>
@@ -465,7 +465,7 @@ export class DebugCtl {
               <button
                 class="chip-btn"
                 title="stop recording and clear the trace ring"
-                @click=${() => this.host.ctlOp('trace clear', () => this.host.ctl.dbgTraceClear())}
+                @click=${() => this.host.deployCtl.ctlOp('trace clear', () => this.host.ctl.dbgTraceClear())}
               >
                 stop
               </button>
@@ -522,7 +522,7 @@ export class DebugCtl {
                       class="chip-btn"
                       title=${wt.rateHz ? 'stop streaming' : 'stream at 10 Hz'}
                       @click=${() =>
-                        this.host.ctlOp('watch stream', () =>
+                        this.host.deployCtl.ctlOp('watch stream', () =>
                           this.host.ctl.dbgWatchStream(wt.handle, wt.rateHz ? 0 : 10),
                         )}
                     >
@@ -531,7 +531,7 @@ export class DebugCtl {
                     <button
                       class="chip-btn"
                       title="remove this watch group"
-                      @click=${() => this.host.ctlOp('watch rm', () => this.host.ctl.dbgWatchRemove(wt.handle))}
+                      @click=${() => this.host.deployCtl.ctlOp('watch rm', () => this.host.ctl.dbgWatchRemove(wt.handle))}
                     >
                       ×
                     </button>
@@ -737,7 +737,7 @@ export class DebugCtl {
     const s = this.host.dbgSym;
     const bytes = s && this.dbgWriteBytes(s);
     if (!s || !bytes) return;
-    await this.host.ctlOp('dbg write', async () => {
+    await this.host.deployCtl.ctlOp('dbg write', async () => {
       await this.host.ctl.dbgWrite(s.offset, bytes);
       await this.onDbgRead();
     });
@@ -757,7 +757,7 @@ export class DebugCtl {
       }
       mask = Uint8Array.from(mh.match(/../g)!.map((x) => parseInt(x, 16)));
     }
-    await this.host.ctlOp('dbg force', async () => {
+    await this.host.deployCtl.ctlOp('dbg force', async () => {
       const handle = await this.host.ctl.dbgForce(s.offset, bytes, mask);
       const mins = Number(this.host.dbgForceTtl);
       if (mins > 0) this.host.forceExpiry.set(handle, Date.now() + mins * 60_000);
@@ -794,7 +794,7 @@ export class DebugCtl {
       return;
     }
     const kind = Number(this.host.brkKind);
-    await this.host.ctlOp(kind ? 'dbg capture' : 'dbg break', () =>
+    await this.host.deployCtl.ctlOp(kind ? 'dbg capture' : 'dbg break', () =>
       (kind ? this.host.ctl.dbgCapture : this.host.ctl.dbgBreak).call(
         this.host.ctl,
         taskIdx,
@@ -816,7 +816,7 @@ export class DebugCtl {
     }
     if (!expr) return;
     const kind = Number(this.host.brkKind);
-    await this.host.ctlOp(kind ? 'dbg capture expr' : 'dbg break expr', () =>
+    await this.host.deployCtl.ctlOp(kind ? 'dbg capture expr' : 'dbg break expr', () =>
       this.host.ctl.dbgBreakExpr(taskIdx, expr, kind === 1),
     );
   }
@@ -865,14 +865,14 @@ export class DebugCtl {
 
   async onWatchAdd(): Promise<void> {
     const items = this.host.watchChs;
-    await this.host.ctlOp('watch add', async () => {
+    await this.host.deployCtl.ctlOp('watch add', async () => {
       await this.host.ctl.dbgWatchAdd(items.map((c) => ({ offset: c.off, len: c.len, name: c.name })));
       this.host.watchChs = [];
     });
   }
 
   async onWatchGet(handle: number): Promise<void> {
-    await this.host.ctlOp('watch get', async () => {
+    await this.host.deployCtl.ctlOp('watch get', async () => {
       const items = await this.host.ctl.dbgWatchGet(handle);
       this.host.watchVals.set(
         handle,
@@ -885,7 +885,7 @@ export class DebugCtl {
   }
 
   async onTraceArm(): Promise<void> {
-    await this.host.ctlOp('trace arm', () =>
+    await this.host.deployCtl.ctlOp('trace arm', () =>
       this.host.ctl.dbgTraceConf(
         this.host.traceChs.map((c) => ({ offset: c.off, len: c.len })),
         this.host.traceNoFreeze,
@@ -894,7 +894,7 @@ export class DebugCtl {
   }
 
   async onTraceRead(): Promise<void> {
-    await this.host.ctlOp('trace read', async () => {
+    await this.host.deployCtl.ctlOp('trace read', async () => {
       const r = await this.host.ctl.dbgTraceRead(0n, 64);
       this.host.traceFrames = r.frames;
       this.host.traceFrameLen = r.frameLen;

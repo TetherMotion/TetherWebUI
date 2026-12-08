@@ -3,28 +3,29 @@ import { CtlError, ctlErrText, EV, PlcCtl } from '../ctl';
 import { compileProject, injectDeployMap } from '../build';
 import { generateDeployMap } from '../deploymap';
 import { loadRemoteProject, remoteProjectInfo, saveProject } from '../store';
-import { IdeProjectPane } from './project-pane';
+import type { TetherPlcIde } from '../plc-ide';
 
-export abstract class IdeDeployCtl extends IdeProjectPane {
-  protected async onBuildDeploy(): Promise<void> {
-    if (this.compiling) return;
-    this.compiling = true;
-    this.ctlErr = '';
-    this.flushStEditors();
+export class DeployCtl {
+  constructor(private host: TetherPlcIde) {}
+  async onBuildDeploy(): Promise<void> {
+    if (this.host.compiling) return;
+    this.host.compiling = true;
+    this.host.ctlErr = '';
+    this.host.flushStEditors();
     try {
-      await this.ensureLibSources();
-      const r = await compileProject(this.ctl, this.project, true);
-      this.diags = r.diags;
-      this.compileStatus = { ok: r.ok, errors: r.errors, at: Date.now() };
+      await this.host.ensureLibSources();
+      const r = await compileProject(this.host.ctl, this.host.project, true);
+      this.host.diags = r.diags;
+      this.host.compileStatus = { ok: r.ok, errors: r.errors, at: Date.now() };
       if (!r.ok || !r.package) {
-        this.flash(r.ok ? 'build ok (no package)' : `build failed: ${r.errors} error(s)`);
+        this.host.flash(r.ok ? 'build ok (no package)' : `build failed: ${r.errors} error(s)`);
         return;
       }
       /* device blocks with no saved deploy map = silently unbound I/O
          — auto-generate it rather than deploy a program that can never
          reach its endpoints. The user can review/edit in I/O Map. */
-      if (!this.project.deployMap?.trim()) {
-        const hasIo = this.project.fbd.pous.some((p) =>
+      if (!this.host.project.deployMap?.trim()) {
+        const hasIo = this.host.project.fbd.pous.some((p) =>
           p.networks.some((n) =>
             n.blocks.some(
               (b) => b.kind === 'device' && (b.endpoint || (b.pins ?? []).some((pin) => pin.at)),
@@ -33,11 +34,11 @@ export abstract class IdeDeployCtl extends IdeProjectPane {
         );
         if (hasIo) {
           try {
-            const g = await generateDeployMap(this.project);
+            const g = await generateDeployMap(this.host.project);
             if (g.text.trim()) {
-              this.project.deployMap = g.text.endsWith('\n') ? g.text : `${g.text}\n`;
-              this.save();
-              this.flash(
+              this.host.project.deployMap = g.text.endsWith('\n') ? g.text : `${g.text}\n`;
+              this.host.save();
+              this.host.flash(
                 'auto-generated deploy map from device blocks — review in Configure → I/O Map',
               );
             }
@@ -48,23 +49,23 @@ export abstract class IdeDeployCtl extends IdeProjectPane {
       }
       /* saved deploy map → DEPLOY_MAP section (0x31) via the pkgmap meta-op */
       let pkg = r.package;
-      if (this.project.deployMap?.trim()) {
-        this.flash('injecting deploy map…');
-        pkg = await injectDeployMap(this.ctl, pkg, this.project.deployMap);
+      if (this.host.project.deployMap?.trim()) {
+        this.host.flash('injecting deploy map…');
+        pkg = await injectDeployMap(this.host.ctl, pkg, this.host.project.deployMap);
       }
       if (!(await this.confirmDeployRestart())) {
-        this.flash('deploy cancelled — shadow run is the state-preserving path');
+        this.host.flash('deploy cancelled — shadow run is the state-preserving path');
         return;
       }
-      this.inputSimCtl.inputSimSyms.clear();
-      this.flash('deploying…');
-      this.deployFrac = 0;
-      const uuid = await this.ctl.deploy(pkg, 0, (f) => {
-        this.deployFrac = f;
+      this.host.inputSimCtl.inputSimSyms.clear();
+      this.host.flash('deploying…');
+      this.host.deployFrac = 0;
+      const uuid = await this.host.ctl.deploy(pkg, 0, (f) => {
+        this.host.deployFrac = f;
       });
-      this.deployFrac = undefined;
+      this.host.deployFrac = undefined;
       await this.activateDeployed(uuid);
-      this.flash(
+      this.host.flash(
         `deployed ${uuid.slice(0, 8)} — watch values in Debug → Watch, ` +
           `toggle inputs in Debug → I/O Image → simulate inputs`,
       );
@@ -74,14 +75,14 @@ export abstract class IdeDeployCtl extends IdeProjectPane {
       /* the transport-level "ctl backend down" is meaningless to users —
          the chain (compile → package → deploy request) worked; only the
          runtime boundary is missing. Say what to do about it. */
-      this.ctlErr = /ctl backend down/.test(raw)
+      this.host.ctlErr = /ctl backend down/.test(raw)
         ? 'no runtime connected — the project compiled fine, but there is no PLC ' +
           'runtime to deploy to. Start tether-plc / tplc run (or connect a ' +
           'target), then deploy again.'
         : ctlErrText(e);
     } finally {
-      this.compiling = false;
-      this.deployFrac = undefined;
+      this.host.compiling = false;
+      this.host.deployFrac = undefined;
     }
   }
 
@@ -90,21 +91,21 @@ export abstract class IdeDeployCtl extends IdeProjectPane {
    * the running program: stop the current one (PROG_PREPARE rejects
    * while RUNNING), prepare the stored uuid, start.
    */
-  protected async activateDeployed(uuid: string): Promise<void> {
-    const st = await this.ctl.progStatus().catch(() => undefined);
-    if (st && st.state === 1) await this.ctl.progStop();
-    await this.ctl.progPrepare(uuid);
-    await this.ctl.progStart();
+  async activateDeployed(uuid: string): Promise<void> {
+    const st = await this.host.ctl.progStatus().catch(() => undefined);
+    if (st && st.state === 1) await this.host.ctl.progStop();
+    await this.host.ctl.progPrepare(uuid);
+    await this.host.ctl.progStart();
   }
 
   /** Deploy replaces the RUNNING program and restarts it from initial
       state — confirm first, and point at the state-preserving shadow
       path (a package built with --change-against, uploaded via the
       shadow card). Returns false to abort. */
-  protected async confirmDeployRestart(): Promise<boolean> {
-    const st = await this.ctl.progStatus().catch(() => undefined);
+  async confirmDeployRestart(): Promise<boolean> {
+    const st = await this.host.ctl.progStatus().catch(() => undefined);
     if (!st || st.state !== 1) return true;
-    return this.confirmModal(
+    return this.host.confirmModal(
       `Deploy replaces the running program`,
       `"${st.name}" is stopped and restarted from initial state — all cyclic ` +
         `state is lost (retain bytes persist). For a state-preserving online ` +
@@ -116,22 +117,22 @@ export abstract class IdeDeployCtl extends IdeProjectPane {
   }
 
   setCtlUrl(url: string): void {
-    this.evOff?.();
-    this.evOff = undefined;
-    this.wsOff?.();
-    this.wsOff = undefined;
-    this.ctl = new PlcCtl(url);
+    this.host.evOff?.();
+    this.host.evOff = undefined;
+    this.host.wsOff?.();
+    this.host.wsOff = undefined;
+    this.host.ctl = new PlcCtl(url);
     localStorage.setItem('tether.plc.ctlUrl', url);
     this.refreshCtl();
   }
 
   /** /ws event subscription; coalesces refresh storms. */
-  protected openEvents(): void {
-    if (this.evOff) return;
-    this.evOff = this.ctl.events((e) => {
+  openEvents(): void {
+    if (this.host.evOff) return;
+    this.host.evOff = this.host.ctl.events((e) => {
       if (e.type === EV.FAULT && e.payload.length >= 4) {
         const rc = new DataView(e.payload.buffer, e.payload.byteOffset).getInt32(0, true);
-        this.flash(`PLC fault (rc=${rc}) — see Debug → Run for details`);
+        this.host.flash(`PLC fault (rc=${rc}) — see Debug → Run for details`);
       }
       if (e.type === EV.DBG_BREAK && e.payload.length >= 8) {
         const d = new DataView(e.payload.buffer, e.payload.byteOffset);
@@ -139,17 +140,17 @@ export abstract class IdeDeployCtl extends IdeProjectPane {
         const task = d.getUint32(4, true);
         /* correlate with a source breakpoint when the handle is one of
            ours — the flash then names the line instead of the handle */
-        const src = [...this.bpHandles.entries()].find(([, h]) => h === handle);
+        const src = [...this.host.bpHandles.entries()].find(([, h]) => h === handle);
         if (src) {
           const [key] = src;
-          const bp = (this.project.srcBreaks ?? []).find((b) => `${b.pou}:${b.line}` === key);
-          this.flash(
+          const bp = (this.host.project.srcBreaks ?? []).find((b) => `${b.pou}:${b.line}` === key);
+          this.host.flash(
             bp
               ? `breakpoint hit: ${bp.pou} line ${bp.line} — ${bp.expr}; task ${task} suspended`
               : `breakpoint hit: ${key} — task ${task} suspended`,
           );
         } else {
-          this.flash(`trigger ${handle} hit on task ${task}`);
+          this.host.flash(`trigger ${handle} hit on task ${task}`);
         }
       }
       if (e.type === EV.DBG_WATCH && e.payload.length >= 16) {
@@ -168,14 +169,14 @@ export abstract class IdeDeployCtl extends IdeProjectPane {
           );
           o += 4 + l;
         }
-        this.watchVals.set(h, vals);
-        this.requestUpdate();
+        this.host.watchVals.set(h, vals);
+        this.host.requestUpdate();
       }
       if (e.type === EV.USER && e.payload.length >= 20) {
         const d = new DataView(e.payload.buffer, e.payload.byteOffset);
-        this.flash(
-          `event #${d.getUint32(0, true)}: ${this.eventsCtl.evStateName(d.getUint32(4, true))} ` +
-            `(${this.eventsCtl.sevName(d.getUint32(16, true))} severity)`,
+        this.host.flash(
+          `event #${d.getUint32(0, true)}: ${this.host.eventsCtl.evStateName(d.getUint32(4, true))} ` +
+            `(${this.host.eventsCtl.sevName(d.getUint32(16, true))} severity)`,
         );
       }
       if (
@@ -184,9 +185,9 @@ export abstract class IdeDeployCtl extends IdeProjectPane {
         e.type === EV.DBG_BREAK ||
         e.type === EV.USER
       ) {
-        if (this.evTimer === undefined)
-          this.evTimer = window.setTimeout(() => {
-            this.evTimer = undefined;
+        if (this.host.evTimer === undefined)
+          this.host.evTimer = window.setTimeout(() => {
+            this.host.evTimer = undefined;
             void this.refreshCtl();
           }, 150);
       }
@@ -194,38 +195,38 @@ export abstract class IdeDeployCtl extends IdeProjectPane {
   }
 
   refreshCtl = async (): Promise<void> => {
-    this.ctlOk = await this.ctl.health();
-    this.ctlErr = '';
-    if (!this.ctlOk) {
-      this.evOff?.();
-      this.evOff = undefined;
-      this.wsOff?.();
-      this.wsOff = undefined;
+    this.host.ctlOk = await this.host.ctl.health();
+    this.host.ctlErr = '';
+    if (!this.host.ctlOk) {
+      this.host.evOff?.();
+      this.host.evOff = undefined;
+      this.host.wsOff?.();
+      this.host.wsOff = undefined;
     }
-    if (this.ctlOk) {
+    if (this.host.ctlOk) {
       this.openEvents();
       /* a dropped /ws must flip the banner immediately — without this
          ctlOk stays stale-true until the next manual refresh */
-      this.wsOff?.();
-      this.wsOff = this.ctl.ws.onClose(() => {
-        this.ctlOk = false;
-        this.evOff?.();
-        this.evOff = undefined;
-        this.requestUpdate();
+      this.host.wsOff?.();
+      this.host.wsOff = this.host.ctl.ws.onClose(() => {
+        this.host.ctlOk = false;
+        this.host.evOff?.();
+        this.host.evOff = undefined;
+        this.host.requestUpdate();
       });
       /* one-shot remote hydrate: the project dir's manifest.ui is the
          persisted document — adopt it unless the user already edited
          locally this session */
-      if (!this.remoteLoaded) {
-        this.remoteLoaded = true;
-        if (!this.localDirty) {
-          void loadRemoteProject(this.ctl).then((rp) => {
-            if (rp && !this.localDirty) {
-              this.project = rp;
-              this.selPou = rp.fbd.pous[0]?.id ?? '';
-              this.selNet = 0;
+      if (!this.host.remoteLoaded) {
+        this.host.remoteLoaded = true;
+        if (!this.host.localDirty) {
+          void loadRemoteProject(this.host.ctl).then((rp) => {
+            if (rp && !this.host.localDirty) {
+              this.host.project = rp;
+              this.host.selPou = rp.fbd.pous[0]?.id ?? '';
+              this.host.selNet = 0;
               saveProject(rp);
-              this.requestUpdate();
+              this.host.requestUpdate();
             }
           });
         }
@@ -234,120 +235,120 @@ export abstract class IdeDeployCtl extends IdeProjectPane {
          Project pane opened, so the explorer kept claiming
          "browser-local — no workspace" on a bound backend. Probe it
          once per session alongside the doc hydrate. */
-      if (!this.projInfoProbed) {
-        this.projInfoProbed = true;
-        void remoteProjectInfo(this.ctl).then((i) => {
-          this.projInfo = i;
-          this.requestUpdate();
+      if (!this.host.projectCtl.projInfoProbed) {
+        this.host.projectCtl.projInfoProbed = true;
+        void remoteProjectInfo(this.host.ctl).then((i) => {
+          this.host.projInfo = i;
+          this.host.requestUpdate();
         });
       }
       try {
         [
-          this.prog,
-          this.rt,
-          this.retain,
-          this.dbg,
-          this.forces,
-          this.breaks,
-          this.trace,
-          this.watches,
-          this.shadow,
-          this.alarms,
-          this.alarmStats,
-          this.alarmHist,
-          this.histChans,
-          this.mqttConns,
+          this.host.prog,
+          this.host.rt,
+          this.host.retain,
+          this.host.dbg,
+          this.host.forces,
+          this.host.breaks,
+          this.host.trace,
+          this.host.watches,
+          this.host.shadow,
+          this.host.alarms,
+          this.host.alarmStats,
+          this.host.alarmHist,
+          this.host.histChans,
+          this.host.mqttConns,
         ] = await Promise.all([
-          this.ctl.progStatus().catch(() => undefined),
-          this.ctl.rtStatus().catch(() => undefined),
-          this.ctl.retainStatus().catch(() => undefined),
-          this.ctl.dbgState().catch(() => undefined),
-          this.ctl.dbgForceList().catch(() => undefined),
-          this.ctl.dbgBreakList().catch(() => undefined),
-          this.ctl.dbgTraceStatus().catch(() => undefined),
-          this.ctl.dbgWatchList().catch(() => undefined),
-          this.ctl.shadowStatus().catch(() => undefined),
-          this.ctl.evlogList().catch(() => undefined),
-          this.ctl.evlogStats().catch(() => undefined),
-          this.ctl.evlogHistory(24).catch(() => undefined),
-          this.ctl.histList().catch(() => undefined),
-          this.ctl.mqttStatus().catch(() => undefined),
+          this.host.ctl.progStatus().catch(() => undefined),
+          this.host.ctl.rtStatus().catch(() => undefined),
+          this.host.ctl.retainStatus().catch(() => undefined),
+          this.host.ctl.dbgState().catch(() => undefined),
+          this.host.ctl.dbgForceList().catch(() => undefined),
+          this.host.ctl.dbgBreakList().catch(() => undefined),
+          this.host.ctl.dbgTraceStatus().catch(() => undefined),
+          this.host.ctl.dbgWatchList().catch(() => undefined),
+          this.host.ctl.shadowStatus().catch(() => undefined),
+          this.host.ctl.evlogList().catch(() => undefined),
+          this.host.ctl.evlogStats().catch(() => undefined),
+          this.host.ctl.evlogHistory(24).catch(() => undefined),
+          this.host.ctl.histList().catch(() => undefined),
+          this.host.ctl.mqttStatus().catch(() => undefined),
         ]);
-        this.shadowDiffs = this.shadow?.loaded
-          ? await this.ctl.shadowCompare().catch(() => undefined)
+        this.host.shadowDiffs = this.host.shadow?.loaded
+          ? await this.host.ctl.shadowCompare().catch(() => undefined)
           : undefined;
         /* client-side force expiry (the ctl ABI has no TTL): clear
            forces this page armed once their deadline passes, and
            forget handles the runtime no longer lists */
-        if (this.forces && this.forceExpiry.size) {
-          const live = new Set(this.forces.map((f) => f.handle));
+        if (this.host.forces && this.host.forceExpiry.size) {
+          const live = new Set(this.host.forces.map((f) => f.handle));
           const now = Date.now();
-          const expired = [...this.forceExpiry.entries()].filter(
+          const expired = [...this.host.forceExpiry.entries()].filter(
             ([h, exp]) => live.has(h) && exp <= now,
           );
-          for (const h of [...this.forceExpiry.keys()])
-            if (!live.has(h)) this.forceExpiry.delete(h);
+          for (const h of [...this.host.forceExpiry.keys()])
+            if (!live.has(h)) this.host.forceExpiry.delete(h);
           for (const [h] of expired) {
-            this.forceExpiry.delete(h);
-            await this.ctl.dbgForceClear(h).catch(() => undefined);
+            this.host.forceExpiry.delete(h);
+            await this.host.ctl.dbgForceClear(h).catch(() => undefined);
           }
-          if (expired.length) this.forces = await this.ctl.dbgForceList().catch(() => this.forces);
+          if (expired.length) this.host.forces = await this.host.ctl.dbgForceList().catch(() => this.host.forces);
         }
-        this.reconcileSrcBreaks();
+        this.host.stnavCtl.reconcileSrcBreaks();
         /* journal fetch only pays off while the Events pane is
            open — keep the map warm otherwise cheaply            */
-        if (this.pane === 'events' && this.mqttConns?.length) {
-          const conns = this.mqttConns.slice(0, 8);
+        if (this.host.pane === 'events' && this.host.mqttConns?.length) {
+          const conns = this.host.mqttConns.slice(0, 8);
           const jr = await Promise.all(
-            conns.map((c) => this.ctl.mqttJournal(c.handle, 0, 64).catch(() => undefined)),
+            conns.map((c) => this.host.ctl.mqttJournal(c.handle, 0, 64).catch(() => undefined)),
           );
           jr.forEach((j, i) => {
             const c = conns[i];
-            if (j && c) this.mqttJournals.set(c.handle, j);
+            if (j && c) this.host.mqttJournals.set(c.handle, j);
           });
         }
       } catch (e) {
-        this.ctlErr = ctlErrText(e);
+        this.host.ctlErr = ctlErrText(e);
       }
     }
-    this.requestUpdate();
+    this.host.requestUpdate();
   };
 
   ctlOp = async (name: string, op: () => Promise<unknown>): Promise<void> => {
     try {
       await op();
-      this.ctlErr = '';
+      this.host.ctlErr = '';
       await this.refreshCtl();
     } catch (e) {
-      this.ctlErr = `${name}: ${ctlErrText(e)}`;
-      this.requestUpdate();
+      this.host.ctlErr = `${name}: ${ctlErrText(e)}`;
+      this.host.requestUpdate();
     }
   };
 
-  protected onPkgFile = async (e: Event): Promise<void> => {
+  onPkgFile = async (e: Event): Promise<void> => {
     const file = (e.target as HTMLInputElement).files?.[0];
     if (!file) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
-    this.deployFrac = 0;
-    this.requestUpdate();
+    this.host.deployFrac = 0;
+    this.host.requestUpdate();
     try {
       if (!(await this.confirmDeployRestart())) {
-        this.flash('deploy cancelled — shadow run is the state-preserving path');
+        this.host.flash('deploy cancelled — shadow run is the state-preserving path');
         return;
       }
-      const uuid = await this.ctl.deploy(bytes, 0, (f) => {
-        this.deployFrac = f;
-        this.requestUpdate();
+      const uuid = await this.host.ctl.deploy(bytes, 0, (f) => {
+        this.host.deployFrac = f;
+        this.host.requestUpdate();
       });
       await this.activateDeployed(uuid);
-      this.ctlErr = '';
-      this.flash(`deployed ${file.name} → ${uuid.slice(0, 8)}`);
+      this.host.ctlErr = '';
+      this.host.flash(`deployed ${file.name} → ${uuid.slice(0, 8)}`);
       await this.refreshCtl();
     } catch (e2) {
-      this.ctlErr = `deploy: ${ctlErrText(e2)}`;
+      this.host.ctlErr = `deploy: ${ctlErrText(e2)}`;
     } finally {
-      this.deployFrac = undefined;
-      this.requestUpdate();
+      this.host.deployFrac = undefined;
+      this.host.requestUpdate();
     }
   };
 }

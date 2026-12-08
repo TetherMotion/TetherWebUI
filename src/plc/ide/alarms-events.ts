@@ -246,7 +246,7 @@ export class AlarmsEventsCtl {
         answers.</span
       >
       <span class="spacer"></span>
-      <button class="chip-btn" title="re-probe the backend" @click=${this.host.refreshCtl}>retry</button>
+      <button class="chip-btn" title="re-probe the backend" @click=${this.host.deployCtl.refreshCtl}>retry</button>
       <button
         class="chip-btn"
         title="open Configure → Target to point at a different backend"
@@ -266,7 +266,7 @@ export class AlarmsEventsCtl {
         title="open Debug → Run to connect to a running PLC target"
         @click=${() => {
           this.gotoActivity('debug', 'run');
-          void this.host.refreshCtl();
+          void this.host.deployCtl.refreshCtl();
         }}
       >
         Debug → Run
@@ -305,7 +305,7 @@ export class AlarmsEventsCtl {
           class="chip-btn"
           title="clear the historian flight-recorder ring"
           ?disabled=${!chans.length}
-          @click=${() => void this.host.ctl.dbgTraceClear().then(() => this.host.refreshCtl())}
+          @click=${() => void this.host.ctl.dbgTraceClear().then(() => this.host.deployCtl.refreshCtl())}
         >
           clear ring
         </button>
@@ -635,7 +635,7 @@ export class AlarmsEventsCtl {
       }
       return;
     }
-    await this.host.refreshCtl();
+    await this.host.deployCtl.refreshCtl();
   };
 
   ensureMqttTimer(): void {
