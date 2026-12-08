@@ -471,6 +471,14 @@ export interface ServoCompareResult {
   rows: { runId: number; values: number[] }[];
 }
 
+/** machine.servo.tune.analyze — server-side system identification (M7). */
+export interface ServoTuneReport {
+  runId: number;
+  axis: number;
+  scalars: ServoMetricScalar[];
+  texts: ServoMetricText[];
+}
+
 // ---- RunSample row codec (144-byte fixed stride, RunRecord.hpp) --------------
 
 export const RUN_SAMPLE_BYTES = 144;
@@ -744,6 +752,16 @@ function decodeRunInfo(b: Uint8Array): ServoRunInfo {
     events: readScalarArray(field(f, 14), decodeRunEvent),
   };
   return info;
+}
+
+function decodeTuneReport(b: Uint8Array): ServoTuneReport {
+  const f = parseTagged(b);
+  return {
+    runId: readU64(field(f, 1)),
+    axis: readU64(field(f, 2)),
+    scalars: readScalarArray(field(f, 3), decodeMetricScalar),
+    texts: readScalarArray(field(f, 4), decodeMetricText),
+  };
 }
 
 function decodeRunExport(b: Uint8Array): ServoRunExport {
@@ -1084,6 +1102,14 @@ export class ServoState extends EventTarget {
   async runCompare(runIds: number[]): Promise<ServoCompareResult> {
     return this.invokeDecoded('machine.servo.run.compare', decodeCompareResult, [
       { key: 1, value: encodeCompareRequest(runIds) },
+    ]);
+  }
+
+  /** System identification over one axis of a sealed run (observer role). */
+  async tuneAnalyze(runId: number, axis: number): Promise<ServoTuneReport> {
+    return this.invokeDecoded('machine.servo.tune.analyze', decodeTuneReport, [
+      { key: 1, value: u64Field(runId) },
+      { key: 2, value: u64Field(axis) },
     ]);
   }
 

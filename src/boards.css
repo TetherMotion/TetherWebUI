@@ -5261,3 +5261,56 @@ tile-frame {
 .delta-worse {
   color: var(--danger, #f66);
 }
+
+/* M7 — sequence progress + tune section */
+.servo-seq-progress {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--glass-bg, rgba(255, 255, 255, 0.06));
+  border: 1px solid var(--glass-border);
+  overflow: hidden;
+  margin: 6px 0 2px;
+}
+.servo-seq-progress-fill {
+  height: 100%;
+  background: var(--mint);
+  transition: width 0.15s ease-out;
+}
+.servo-seq-progress-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: 2px 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.servo-tune {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.servo-tune-picker {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.servo-tune-picker .servo-field {
+  min-width: 220px;
+}
+.servo-tune-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: 0 0 8px;
+}
+.servo-tune-group {
+  min-width: 0;
+}
+.servo-tune-text {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: 6px 0 0;
+  line-height: 1.4;
+}
+.servo-tune-text strong {
+  color: var(--text);
+}

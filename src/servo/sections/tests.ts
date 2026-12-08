@@ -551,6 +551,15 @@ export class ServoTests extends LitElement {
   private renderSequences(): TemplateResult | typeof nothing {
     if (!this.sequences.length) return nothing;
     const run = this.seqRun;
+    const st = this.servo?.status;
+    // Overall progress: completed steps + fractional progress of the live one.
+    const total = run?.sequence.steps.length ?? 0;
+    const tauFrac =
+      st && st.durationSec > 0 ? Math.min(1, Math.max(0, st.tauSec / st.durationSec)) : 0;
+    const overallFrac = run
+      ? Math.min(1, (run.index + (run.inFlight ? tauFrac : 0)) / Math.max(1, total))
+      : 0;
+    const curStep = run?.sequence.steps[run.index];
     return html`<section class="servo-sequences">
       <h3>Preset sequences</h3>
       ${this.sequences.map(
@@ -574,16 +583,36 @@ export class ServoTests extends LitElement {
             <p class="servo-seq-desc">${s.description}</p>
             ${
               run?.sequence === s
-                ? html`<ol class="servo-seq-steps">
+                ? html` <div
+                      class="servo-seq-progress"
+                      role="progressbar"
+                      aria-valuemin="0"
+                      aria-valuemax=${total}
+                      aria-valuenow=${Math.round(overallFrac * total * 10) / 10}
+                      aria-label="Sequence progress"
+                    >
+                      <div
+                        class="servo-seq-progress-fill"
+                        style="width:${overallFrac * 100}%"
+                      ></div>
+                    </div>
+                    <p class="servo-seq-progress-label">
+                      ${
+                        run.running && curStep
+                          ? html`step ${run.index + 1} of ${total} — ${curStep.kind} · τ
+                            ${Math.round(tauFrac * 100)}% (${st?.tauSec.toFixed(2) ?? '0'} /
+                            ${st?.durationSec.toFixed(2) ?? '0'} s)`
+                          : html`${run.index} of ${total} steps recorded`
+                      }
+                    </p>
+                    <ol class="servo-seq-steps">
                       ${run.results.map(
                         (r) =>
                           html`<li class=${r.ok ? 'ok' : 'fail'}>${r.label} — ${r.detail}</li>`,
                       )}
                       ${
-                        run.running
-                          ? html`<li class="pending">
-                              step ${run.index + 1}: ${run.sequence.steps[run.index]?.kind ?? '…'}…
-                            </li>`
+                        run.running && curStep
+                          ? html`<li class="pending">step ${run.index + 1}: ${curStep.kind}…</li>`
                           : nothing
                       }
                     </ol>

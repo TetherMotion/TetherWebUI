@@ -16,6 +16,7 @@ import './sections/tests';
 import './sections/run';
 import './sections/analysis';
 import './sections/compare';
+import './sections/tune';
 import './sections/placeholder';
 
 export type ServoSection = 'setup' | 'geometry' | 'tests' | 'run' | 'analysis' | 'compare' | 'tune';
@@ -32,7 +33,7 @@ export const SERVO_SECTIONS: {
   { id: 'run', label: 'Run & live view', icon: 'play', milestone: '' },
   { id: 'analysis', label: 'Analysis', icon: 'chart-line', milestone: '' },
   { id: 'compare', label: 'Compare runs', icon: 'git-compare', milestone: '' },
-  { id: 'tune', label: 'Tuning', icon: 'wrench', milestone: 'M7' },
+  { id: 'tune', label: 'Tuning', icon: 'wrench', milestone: '' },
 ];
 
 const SECTION_IDS = new Set<string>(SERVO_SECTIONS.map((s) => s.id));
@@ -180,6 +181,8 @@ export class TetherServoMagician extends LitElement {
         return html`<servo-analysis .hub=${this.hub} .servo=${servo}></servo-analysis>`;
       case 'compare':
         return html`<servo-compare .hub=${this.hub} .servo=${servo}></servo-compare>`;
+      case 'tune':
+        return html`<servo-tune .hub=${this.hub} .servo=${servo}></servo-tune>`;
       default: {
         const meta = SERVO_SECTIONS.find((s) => s.id === this.section);
         return html`<servo-placeholder

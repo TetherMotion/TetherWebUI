@@ -78,12 +78,12 @@ test.describe('servo magician', () => {
     await openServo(page);
     await expect(page.locator('.servo-magician')).toBeVisible();
     await expect(page.locator('.servo-nav-btn')).toHaveCount(7);
-    // Default section is Setup; only Tune (M7) still carries a badge.
+    // All seven sections are implemented — no milestone badges remain.
     await expect(page.locator('.servo-nav-btn.active')).toContainText('Machine setup');
     await expect(page.locator('.servo-nav-btn', { hasText: 'Compare runs' })).not.toContainText(
       'M6',
     );
-    await expect(page.locator('.servo-nav-btn .servo-soon')).toHaveCount(1);
+    await expect(page.locator('.servo-nav-btn .servo-soon')).toHaveCount(0);
   });
 
   test('setup shows three simulated axes with gearing math', async ({ page }) => {
@@ -525,10 +525,34 @@ test.describe('servo magician', () => {
     }
   });
 
-  test('tune section still renders its placeholder', async ({ page }) => {
+  test('tune section analyzes a sealed run per axis', async ({ page }) => {
+    test.setTimeout(90_000);
     await openServo(page);
+    await connectAsAdmin(page);
+    await page.locator('.servo-nav-btn', { hasText: 'Test library' }).click();
+    await expect(page.locator('.servo-test-item').first()).toBeVisible({ timeout: 15_000 });
+    await leaseForTests(page);
+    // Seal a fresh single-axis run so the picker has known-good data.
+    await runShortSinusoid(page);
+    await expect(page.locator('.servo-state-badge')).toContainText('completed', {
+      timeout: 30_000,
+    });
     await page.locator('.servo-nav-btn', { hasText: 'Tuning' }).click();
-    await expect(page.locator('.servo-placeholder h3')).toContainText('Tuning');
-    await expect(page.locator('.servo-placeholder')).toContainText('M7');
+    // Mounting refreshes the run list; newest sealed run is preselected.
+    const runSelect = page.locator('.servo-tune-picker select').first();
+    await expect(runSelect.locator('option').first()).not.toHaveText('— no runs —', {
+      timeout: 15_000,
+    });
+    // The sinusoid only recorded axis 1.
+    await page.locator('.servo-tune-picker select').nth(1).selectOption('1');
+    await page.locator('button', { hasText: 'Analyze' }).click();
+    const report = page.locator('.servo-tune-report');
+    await expect(report).toBeVisible({ timeout: 30_000 });
+    await expect(report).toContainText('Transport delay');
+    await expect(report).toContainText('Friction fit');
+    await expect(report).toContainText('Tracking assessment');
+    await expect(report).toContainText('Dynamics / frequency');
+    // Display-only disclaimer is shown.
+    await expect(report).toContainText('Display-only');
   });
 });
