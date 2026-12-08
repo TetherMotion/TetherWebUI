@@ -123,6 +123,41 @@ function fmtLive(v: unknown): string {
 const GX = 14; // px per grid unit
 const ROW = 24; // px per pin row
 const PIN_R = 4;
+const COMMENT_H = 14; // px reserved for the in-block comment line
+
+const CSS_COLOR_RE = /^(?:#[0-9a-f]{3,8}|(?:rgb|hsl)a?\([^()]*\)|[a-z]+)$/i;
+
+/** Sanitize a stored CSS color for inline SVG styling. */
+function cssColor(v: string | undefined): string | undefined {
+  const s = v?.trim();
+  return s && CSS_COLOR_RE.test(s) ? s : undefined;
+}
+
+/** `<input type=color>` only accepts #rrggbb — normalize what we can. */
+function colorInputValue(v: string | undefined): string {
+  const c = cssColor(v);
+  const m = c && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c);
+  if (!m) return '#888888';
+  let h = m[1]!;
+  if (h.length === 3) h = [...h].map((ch) => ch + ch).join('');
+  return `#${h.toLowerCase()}`;
+}
+
+function blockComment(b: Block): string {
+  return b.comment.replace(/\s+/g, ' ').trim();
+}
+
+function hasBlockComment(b: Block): boolean {
+  return blockComment(b).length > 0;
+}
+
+/** Single-line comment fitted to the block width (full text stays in <title>). */
+function fitComment(text: string, w: number): string {
+  if (!text) return '';
+  const max = Math.max(4, Math.floor((w - 16) / 4.5));
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
+}
 
 interface Drag {
   anchor: number;
@@ -1076,7 +1111,7 @@ export class FbdCanvas extends LitElement {
       : Math.max(sig.ins.length, sig.outs.length);
     const uw = b.kind === 'variable' ? 7 : 8;
     const minW = 4 * GX;
-    const minH = Math.max(2 * ROW, (pins + 1) * ROW);
+    const minH = Math.max(2 * ROW, (pins + 1) * ROW) + (hasBlockComment(b) ? COMMENT_H : 0);
     return {
       w: Math.max(minW, b.w ?? uw * GX),
       h: Math.max(minH, b.h ?? minH),
@@ -3713,6 +3748,25 @@ export class FbdCanvas extends LitElement {
           placeholder="block note"
           @change=${(e: Event) => set((x) => (x.comment = (e.target as HTMLInputElement).value))}
         />
+        color
+        <span class="fbd-colorctl">
+          <input
+            class="fbd-colorin"
+            type="color"
+            .value=${colorInputValue(b.bg_color)}
+            title="block background color — default uses the theme canvas tint"
+            @change=${(e: Event) =>
+              set((x) => (x.bg_color = (e.target as HTMLInputElement).value || undefined))}
+          />
+          <button
+            class="chip-btn"
+            title="use the default block color"
+            ?disabled=${!b.bg_color}
+            @click=${() => set((x) => (x.bg_color = undefined))}
+          >
+            default
+          </button>
+        </span>
         <button class="chip-btn" title="delete this block" @click=${() => this.deleteSel()}>Delete</button>
       </div>
       ${b.kind === 'device' ? this.deviceEditor(b, set) : nothing}
@@ -3820,6 +3874,10 @@ export class FbdCanvas extends LitElement {
     const sel = this.selIds.has(b.id);
     const neg = new Set(b.negated);
     const hidden = this.hiddenPinCount(b, net);
+    const commentFull = blockComment(b);
+    const comment = fitComment(commentFull, w);
+    const metaY = commentFull ? h - COMMENT_H - 4 : h - 4;
+    const bg = cssColor(b.bg_color);
     const title =
       b.kind === 'variable' ? b.name || b.at || 'var' : blockDisplayTitle(b);
     /* second header line: the block type, shown whenever the title is a
@@ -3863,19 +3921,26 @@ export class FbdCanvas extends LitElement {
          @pointerdown=${(e: PointerEvent) => this.onBlockDown(e, b)}
          @dblclick=${(e: MouseEvent) => this.onBlockDblClick(e, b)}
          @contextmenu=${(e: MouseEvent) => this.onBlockMenu(e, b)}>
-        <rect class="fbd-rect" width="${w}" height="${h}" rx="3"></rect>
+        <rect class="fbd-rect" width="${w}" height="${h}" rx="3"
+          style=${bg ? `fill:${bg}` : nothing}></rect>
         <text class="fbd-title" x="${w / 2}" y="${typeLine ? 10 : 13}">${title}</text>
         ${typeLine ? svg`<text class="fbd-subtitle" x="${w / 2}" y="20">${typeLine}</text>` : nothing}
-        ${b.at ? svg`<text class="fbd-at" x="${w / 2}" y="${h - 4}">${b.at}</text>` : nothing}
+        ${b.at ? svg`<text class="fbd-at" x="${w / 2}" y="${metaY}">${b.at}</text>` : nothing}
         ${
           hidden > 0
-            ? svg`<text class="fbd-pinmore" x="${w / 2}" y="${h - 4}" data-pinmore="${b.id}"
+            ? svg`<text class="fbd-pinmore" x="${w / 2}" y="${metaY}" data-pinmore="${b.id}"
                 @pointerdown=${(e: PointerEvent) => e.stopPropagation()}
                 @click=${(e: MouseEvent) => {
                   e.stopPropagation();
                   this.openBlockEditor(b);
                 }}
               ><title>${hidden} unwired pins hidden by compact rendering — click to open the block editor and enable pins</title>+${hidden} pins</text>`
+            : nothing
+        }
+        ${
+          comment
+            ? svg`<text class="fbd-comment" x="${w / 2}" y="${h - 4}">
+                <title>${commentFull}</title>${comment}</text>`
             : nothing
         }
         ${lay.ins.pins.map(({ full: i, name: pn }, row) => {

@@ -54,6 +54,8 @@
   --plot-margin: #e8eef5;
   --plot-grid-minor: #e2e8f0;
   --plot-grid-major: #cbd5e1;
+  /* FBD block fill — a slight tint away from the canvas background. */
+  --fbd-block-bg: color-mix(in srgb, var(--plot-bg) 92%, var(--text) 8%);
 
   /* Solid dialogs (block library, device wizard, …) */
   --panel-bg: #f4f8fc;
@@ -109,6 +111,7 @@
   --plot-margin: #07101c;
   --plot-grid-minor: #162636;
   --plot-grid-major: #253b52;
+  --fbd-block-bg: color-mix(in srgb, var(--plot-bg) 90%, var(--text) 10%);
 
   /* Solid dialogs (block library, device wizard, …) */
   --panel-bg: #1c1f26;

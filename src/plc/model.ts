@@ -70,6 +70,8 @@ export interface Block {
   exec_order: number;
   negated: number[];
   comment: string;
+  /** optional CSS color for the block background; absent = theme default. */
+  bg_color?: string;
   role?: VarRole;
   /**
    * Ladder-only flow class. Absent = power flow (IEC contact/coil —

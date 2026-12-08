@@ -1391,7 +1391,7 @@ tile-frame {
 }
 
 .fbd-rect {
-  fill: var(--glass-1);
+  fill: var(--fbd-block-bg);
   stroke: var(--glass-border);
   stroke-width: 1;
 }
@@ -1433,6 +1433,30 @@ tile-frame {
 .fbd-pinmore:hover {
   fill: var(--mint);
   text-decoration: underline;
+}
+
+.fbd-comment {
+  font-size: 8px;
+  font-style: italic;
+  fill: var(--text-muted);
+  text-anchor: middle;
+  pointer-events: none;
+}
+
+.fbd-colorctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fbd-colorin {
+  width: 30px;
+  height: 24px;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--input-border);
+  border-radius: 5px;
+  background: var(--input-bg);
 }
 
 /* the global input style (min-width 18rem + fat padding) is for form

@@ -84,6 +84,66 @@ describe('fbd-canvas', () => {
     cv.remove();
   });
 
+  it('shows the block comment and custom background color', async () => {
+    const { cv, pou } = mount();
+    await cv.updateComplete;
+    const b = pou.networks[0]!.blocks[1]!;
+    const g = [...cv.querySelectorAll<SVGGElement>('.fbd-block')].find(
+      (el) => el.dataset.block === String(b.id),
+    )!;
+    const rect = g.querySelector<SVGRectElement>('.fbd-rect')!;
+    const h0 = Number(rect.getAttribute('height'));
+
+    b.comment = 'gate the heater\nonly at night';
+    b.bg_color = '#dbeafe';
+    cv.requestUpdate();
+    await cv.updateComplete;
+
+    const g2 = [...cv.querySelectorAll<SVGGElement>('.fbd-block')].find(
+      (el) => el.dataset.block === String(b.id),
+    )!;
+    const rect2 = g2.querySelector<SVGRectElement>('.fbd-rect')!;
+    const comment = g2.querySelector('.fbd-comment')!;
+    expect(comment.textContent).toContain('gate the heater only at night');
+    expect(comment.querySelector('title')?.textContent).toBe('gate the heater only at night');
+    expect(rect2.getAttribute('style')).toContain('fill:#dbeafe');
+    expect(Number(rect2.getAttribute('height'))).toBe(h0 + 14);
+    cv.remove();
+  });
+
+  it('edits block comment and color from the settings panel', async () => {
+    const { cv, pou } = mount();
+    await cv.updateComplete;
+    const b = pou.networks[0]!.blocks[0]!;
+    cv.selIds = new Set([b.id]);
+    cv.requestUpdate();
+    await cv.updateComplete;
+
+    const commentIn = [...cv.querySelectorAll<HTMLInputElement>('.fbd-props input')].find(
+      (i) => i.placeholder === 'block note',
+    )!;
+    commentIn.value = 'start button';
+    commentIn.dispatchEvent(new Event('change'));
+    await cv.updateComplete;
+    expect(b.comment).toBe('start button');
+
+    const colorIn = cv.querySelector<HTMLInputElement>('.fbd-colorin')!;
+    colorIn.value = '#ff0000';
+    colorIn.dispatchEvent(new Event('change'));
+    await cv.updateComplete;
+    expect(b.bg_color).toBe('#ff0000');
+    const g = cv.querySelector<SVGGElement>(`.fbd-block[data-block="${b.id}"]`)!;
+    expect(g.querySelector('.fbd-rect')!.getAttribute('style')).toContain('fill:#ff0000');
+
+    const reset = [...cv.querySelectorAll<HTMLButtonElement>('.fbd-colorctl .chip-btn')].find(
+      (x) => x.textContent?.trim() === 'default',
+    )!;
+    reset.click();
+    await cv.updateComplete;
+    expect(b.bg_color).toBeUndefined();
+    cv.remove();
+  });
+
   it('offers the full operator + builtin set in a searchable block library', async () => {
     const { cv } = mount();
     await cv.updateComplete;
