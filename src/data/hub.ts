@@ -420,6 +420,9 @@ export class DataHub extends EventTarget {
     // service may appear/disappear across reconnects.
     this.servo?.stopLive();
     this.servo = ServoState.detect(this.client, this.functions, this.signals);
+    // Status/trace polling is a hub-level concern — every servo section
+    // reads state.status/state.trace off the same facade.
+    this.servo?.startLive(50);
     this.emit('servo');
     this.emit('catalog');
   }

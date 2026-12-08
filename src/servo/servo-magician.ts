@@ -12,6 +12,8 @@ import { icon } from '../icons';
 import { ServoState } from './servo-state';
 import './sections/setup';
 import './sections/geometry';
+import './sections/tests';
+import './sections/run';
 import './sections/placeholder';
 
 export type ServoSection = 'setup' | 'geometry' | 'tests' | 'run' | 'analysis' | 'compare' | 'tune';
@@ -24,8 +26,8 @@ export const SERVO_SECTIONS: {
 }[] = [
   { id: 'setup', label: 'Machine setup', icon: 'sliders-horizontal', milestone: 'M4' },
   { id: 'geometry', label: 'Geometry & position', icon: 'crosshair', milestone: 'M4' },
-  { id: 'tests', label: 'Test library', icon: 'flask-conical', milestone: 'M5' },
-  { id: 'run', label: 'Run & live view', icon: 'play', milestone: 'M5' },
+  { id: 'tests', label: 'Test library', icon: 'flask-conical', milestone: '' },
+  { id: 'run', label: 'Run & live view', icon: 'play', milestone: '' },
   { id: 'analysis', label: 'Analysis', icon: 'chart-line', milestone: 'M6' },
   { id: 'compare', label: 'Compare runs', icon: 'git-compare', milestone: 'M6' },
   { id: 'tune', label: 'Tuning', icon: 'wrench', milestone: 'M7' },
@@ -62,14 +64,21 @@ export class TetherServoMagician extends LitElement {
     this.section ??= servoSectionFromLocation() ?? 'setup';
     this.syncHub();
     window.addEventListener('keydown', this.onKey);
+    window.addEventListener('servo-navigate', this.onNavigateEvent);
   }
 
   disconnectedCallback(): void {
     window.removeEventListener('keydown', this.onKey);
+    window.removeEventListener('servo-navigate', this.onNavigateEvent);
     this.unsubs.forEach((u) => u());
     this.unsubs = [];
     super.disconnectedCallback();
   }
+
+  private onNavigateEvent = (e: Event): void => {
+    const target = (e as CustomEvent<string>).detail;
+    if (target && SECTION_IDS.has(target)) this.navigate(target as ServoSection);
+  };
 
   willUpdate(changed: Map<string, unknown>): void {
     if (changed.has('hub')) this.syncHub();
@@ -133,7 +142,7 @@ export class TetherServoMagician extends LitElement {
             @click=${() => this.navigate(s.id)}
           >
             ${icon(s.icon)} ${s.label}
-            ${s.milestone !== 'M4' ? html`<span class="servo-soon">${s.milestone}</span>` : nothing}
+            ${s.milestone && s.milestone !== 'M4' ? html`<span class="servo-soon">${s.milestone}</span>` : nothing}
           </button>
         `,
       )}
@@ -161,6 +170,10 @@ export class TetherServoMagician extends LitElement {
         return html`<servo-setup .hub=${this.hub} .servo=${servo}></servo-setup>`;
       case 'geometry':
         return html`<servo-geometry .hub=${this.hub} .servo=${servo}></servo-geometry>`;
+      case 'tests':
+        return html`<servo-tests .hub=${this.hub} .servo=${servo}></servo-tests>`;
+      case 'run':
+        return html`<servo-run .hub=${this.hub} .servo=${servo}></servo-run>`;
       default: {
         const meta = SERVO_SECTIONS.find((s) => s.id === this.section);
         return html`<servo-placeholder

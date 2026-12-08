@@ -336,6 +336,12 @@ export interface ServoTestConfig {
   sampleRateHz?: number;
 }
 
+export interface ServoSequence {
+  name: string;
+  description: string;
+  steps: ServoTestConfig[];
+}
+
 export interface ServoValidationReport {
   ok: boolean;
   violations: string[];
@@ -627,6 +633,15 @@ function decodeTestConfig(b: Uint8Array): ServoTestConfig {
   return cfg;
 }
 
+function decodeSequence(b: Uint8Array): ServoSequence {
+  const f = parseTagged(b);
+  return {
+    name: readStr(field(f, 1)),
+    description: readStr(field(f, 2)),
+    steps: readScalarArray(field(f, 3), decodeTestConfig),
+  };
+}
+
 function decodeValidationReport(b: Uint8Array): ServoValidationReport {
   const f = parseTagged(b);
   return {
@@ -870,6 +885,12 @@ export class ServoState extends EventTarget {
    */
   readonly trace: ServoRunSample[] = [];
   traceCapacity = 4096;
+  /**
+   * Transient armed config handed from the Tests section to the Run
+   * section ("Run this test" deep link). The Run section consumes and
+   * clears it; never persisted.
+   */
+  pendingRun?: ServoTestConfig;
 
   private constructor(client: TetherIOClient) {
     super();
@@ -930,6 +951,11 @@ export class ServoState extends EventTarget {
   async testsList(): Promise<ServoTestSpec[]> {
     // Bare DynamicArray of TestSpecV1 — NOT a tagged struct.
     return parseArray(await this.invoke('machine.servo.tests.list')).map(decodeTestSpec);
+  }
+
+  async sequencesList(): Promise<ServoSequence[]> {
+    // Bare DynamicArray of SequenceV1; steps are TestConfigV1 structs.
+    return parseArray(await this.invoke('machine.servo.sequences.list')).map(decodeSequence);
   }
 
   async axesGet(): Promise<ServoAxesResult> {

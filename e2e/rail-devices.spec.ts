@@ -30,7 +30,7 @@ test.describe('rail + devices', () => {
     // every rail button exposes a text label — none are icon-only
     const labels = await page.locator('.rail .rail-act-label').allTextContents();
     expect(labels.map((s) => s.trim())).toEqual([
-      'Configure', 'Program', 'Debug', 'Operate', 'Devices',
+      'Configure', 'Program', 'Debug', 'Operate', 'Servo Magician', 'Devices',
       'Alarms', 'Events', 'Connect', 'Settings',
     ]);
 

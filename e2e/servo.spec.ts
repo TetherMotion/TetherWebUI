@@ -45,14 +45,21 @@ async function openServo(page: Page, section?: string): Promise<void> {
 async function connectAsAdmin(page: Page): Promise<void> {
   await page.evaluate(async (url) => {
     const shell = document.querySelector('tether-shell') as
-      | (HTMLElement & { hub?: { connect(u: string): Promise<void> } })
-      | null;
+      (HTMLElement & { hub?: { connect(u: string): Promise<void> } }) | null;
     await shell?.hub?.connect(url);
   }, 'ws://127.0.0.1:8100/tether-io?role=engineer');
-  // Catalog resync rebuilds the servo facade — wait for axes to repopulate.
-  await expect(page.locator('.servo-axis-card').first()).toBeVisible({
-    timeout: 15_000,
-  });
+  // Catalog resync rebuilds the servo facade — wait for live status to
+  // populate (works from any section, unlike .servo-axis-card which is
+  // Setup-only).
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const shell = document.querySelector('tether-shell') as
+          (HTMLElement & { hub?: { servo?: { status?: unknown } } }) | null;
+        return !!shell?.hub?.servo?.status;
+      }),
+    )
+    .toBe(true);
 }
 
 test.describe('servo magician', () => {
@@ -124,10 +131,154 @@ test.describe('servo magician', () => {
       .toBeGreaterThan(0);
   });
 
+  test('tests section lists the catalog and validates a config', async ({ page }) => {
+    await openServo(page);
+    await connectAsAdmin(page);
+    await page.locator('.servo-nav-btn', { hasText: 'Test library' }).click();
+    // Catalog browser populated from machine.servo.tests.list.
+    const items = page.locator('.servo-test-item');
+    await expect(items.first()).toBeVisible({ timeout: 15_000 });
+    await expect(items.filter({ hasText: 'Circle' }).first()).toBeVisible();
+    // Generated param form for the default (first) spec.
+    await expect(page.locator('.servo-param-grid .servo-field').first()).toBeVisible();
+    // validate is lease-gated server-side — acquire first.
+    const leaseBar = page.locator('servo-tests servo-lease-bar');
+    const acquire = leaseBar.locator('button', { hasText: 'acquire lease' });
+    if (await acquire.count()) await acquire.click();
+    await expect(leaseBar).toContainText('control lease held', { timeout: 10_000 });
+    // Dry-run validation renders the report.
+    await page.locator('button', { hasText: 'Validate' }).click();
+    await expect(page.locator('.servo-report')).toBeVisible({ timeout: 10_000 });
+  });
+
+  test('run a circle test end-to-end at low feed', async ({ page }) => {
+    test.setTimeout(120_000);
+    await openServo(page);
+    await connectAsAdmin(page);
+    await page.locator('.servo-nav-btn', { hasText: 'Test library' }).click();
+    await expect(page.locator('.servo-test-item').first()).toBeVisible({ timeout: 15_000 });
+    // Lease is required for arm/start — acquire via the section lease bar.
+    const leaseBar = page.locator('servo-tests servo-lease-bar');
+    const acquire = leaseBar.locator('button', { hasText: 'acquire lease' });
+    if (await acquire.count()) await acquire.click();
+    await expect(leaseBar).toContainText('control lease held', { timeout: 10_000 });
+
+    // Pick the circle test and shrink it for the sim: r=8 mm, 300 mm/min
+    // (5 mm/s), 1 rev ≈ 10 s of trajectory — trackable by the simulated PD
+    // loop even with the example's Coulomb friction (≈2% torque adds
+    // ~1.5 mm steady-state lag at this speed; faster feeds risk the
+    // 5 mm following-error abort).
+    // Axes {1,2}: the setup test above mutates axis-0 gearing on this
+    // shared server, which would corrupt following error on axis 0.
+    // Center X = -radius puts the path start at the origin — otherwise the
+    // ideal jumps r mm instantly and trips the 5 mm following-error abort.
+    await page.locator('.servo-test-item', { hasText: 'Circle' }).click();
+    await page.locator('.servo-check', { hasText: 'axis0' }).locator('input').uncheck();
+    await page.locator('.servo-check', { hasText: 'axis2' }).locator('input').check();
+    const fields = page.locator('.servo-param-grid .servo-field');
+    await fields.nth(0).locator('input').fill('8'); // radiusMm
+    await fields.nth(1).locator('input').fill('300'); // feedMmMin
+    await fields.nth(2).locator('input').fill('1'); // revolutions
+    await fields.nth(5).locator('input').fill('-8'); // Center X (u-frame)
+    await page.locator('button', { hasText: 'Run this test' }).click();
+
+    // Deep-links to the Run section and auto-starts the armed config.
+    await expect(page.locator('servo-run')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('.servo-state-badge')).toContainText('running', {
+      timeout: 15_000,
+    });
+
+    // Run to completion — the sim seals the run and status reports it.
+    await expect(page.locator('.servo-state-badge')).toContainText('completed', {
+      timeout: 90_000,
+    });
+    await expect(page.locator('.servo-run-config')).toContainText('circle');
+
+    // Live plots mounted VolcanoPlot canvases fed by the trace ring.
+    const plots = page.locator('.servo-run-plots servo-vplot canvas');
+    await expect(plots.first()).toBeVisible({ timeout: 15_000 });
+    // The trace ring accumulated samples and at least one canvas has
+    // painted content (2D fallback) or a live WebGPU surface.
+    const drawn = await page.evaluate(() => {
+      const shell = document.querySelector('tether-shell') as
+        (HTMLElement & { hub?: { servo?: { trace?: unknown[] } } }) | null;
+      const traceLen = shell?.hub?.servo?.trace?.length ?? 0;
+      const canvases = [
+        ...document.querySelectorAll<HTMLCanvasElement>('.servo-run-plots servo-vplot canvas'),
+      ];
+      let painted = 0;
+      for (const c of canvases) {
+        if (!c.width || !c.height) continue;
+        const g = c.getContext('2d');
+        if (!g) {
+          painted++; // WebGPU canvas — can't readback, counts as live
+          continue;
+        }
+        const d = g.getImageData(0, 0, c.width, c.height).data;
+        for (let i = 3; i < d.length; i += 400) {
+          if (d[i]! > 0) {
+            painted++;
+            break;
+          }
+        }
+      }
+      return { traceLen, painted };
+    });
+    expect(drawn.traceLen).toBeGreaterThan(0);
+    expect(drawn.painted).toBeGreaterThan(0);
+  });
+
+  test('torque limit drives the sim into a stall freeze', async ({ page }) => {
+    test.setTimeout(120_000);
+    await openServo(page);
+    await connectAsAdmin(page);
+    await page.locator('.servo-nav-btn', { hasText: 'Test library' }).click();
+    await expect(page.locator('.servo-test-item').first()).toBeVisible({ timeout: 15_000 });
+    const leaseBar = page.locator('servo-tests servo-lease-bar');
+    const acquire = leaseBar.locator('button', { hasText: 'acquire lease' });
+    if (await acquire.count()) await acquire.click();
+    await expect(leaseBar).toContainText('control lease held', { timeout: 10_000 });
+
+    // Slow single-axis sinusoid on axis 1 (axis 0's gearing was mutated by
+    // the setup test on this shared server). amplitude 2 mm @ 0.2 Hz →
+    // peak speed ≈ 2.5 mm/s, ~20 s of trajectory — plenty of time to cut
+    // the torque limit mid-run.
+    await page.locator('.servo-test-item', { hasText: 'Sinusoid' }).click();
+    await page.locator('.servo-check', { hasText: 'axis0' }).locator('input').uncheck();
+    await page.locator('.servo-check', { hasText: 'axis1' }).locator('input').check();
+    const fields = page.locator('.servo-param-grid .servo-field');
+    await fields.nth(0).locator('input').fill('2'); // amplitudeMm
+    await fields.nth(1).locator('input').fill('0.2'); // frequencyHz
+    await fields.nth(2).locator('input').fill('4'); // cycles → 20 s
+    await page.locator('button', { hasText: 'Run this test' }).click();
+
+    await expect(page.locator('servo-run')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('.servo-state-badge')).toContainText('running', {
+      timeout: 15_000,
+    });
+
+    // Drop axis-1 torque limit to 1% — below the sim's Coulomb friction
+    // (≈2% rated), so the axis pins while torque stays saturated: the
+    // stall detector freezes τ and the banner appears.
+    const torqueAxis = page.locator('.servo-torque-axis').nth(1);
+    await torqueAxis.locator('.servo-torque-num').fill('1');
+
+    await expect(page.locator('.servo-frozen-banner')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.servo-state-badge')).toContainText('stall frozen', {
+      timeout: 10_000,
+    });
+
+    // Clean up: abort the frozen run (restores torque limits server-side).
+    await page.locator('button', { hasText: 'Abort' }).click();
+    await expect(page.locator('.servo-state-badge')).toContainText('aborted', {
+      timeout: 15_000,
+    });
+  });
+
   test('later sections render labeled placeholders', async ({ page }) => {
     await openServo(page);
-    await page.locator('.servo-nav-btn', { hasText: 'Test library' }).click();
-    await expect(page.locator('.servo-placeholder h3')).toContainText('Test library');
-    await expect(page.locator('.servo-placeholder')).toContainText('M5');
+    await page.locator('.servo-nav-btn', { hasText: 'Analysis' }).click();
+    await expect(page.locator('.servo-placeholder h3')).toContainText('Analysis');
+    await expect(page.locator('.servo-placeholder')).toContainText('M6');
   });
 });

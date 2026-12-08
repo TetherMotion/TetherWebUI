@@ -4460,3 +4460,481 @@ tile-frame {
   display: inline-flex;
   gap: 4px;
 }
+/* ==========================================================================
+   Servo Magician — Tests + Run sections (M5)
+   ========================================================================== */
+
+/* shared bits used by both sections */
+.chip-btn.primary {
+  color: var(--mint);
+  border-color: var(--mint);
+}
+.chip-btn.danger {
+  color: var(--danger, #f66);
+  border-color: var(--danger, #f66);
+}
+.chip-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.servo-error {
+  color: var(--danger, #f66);
+  font-size: 12px;
+  margin: 4px 0;
+}
+.servo-warn {
+  color: var(--state-warn, #b66a00);
+  font-size: 11px;
+  margin: 4px 0 0;
+}
+.servo-test-desc {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin: 2px 0 10px;
+  max-width: 70ch;
+}
+
+/* ---- Tests section ------------------------------------------------------- */
+
+.servo-tests {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 2px;
+  height: 100%;
+  overflow: auto;
+}
+
+.servo-tests-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) 1fr;
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .servo-tests-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.servo-search {
+  width: 100%;
+  padding: 5px 9px;
+  margin-bottom: 8px;
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  background: var(--glass-bg);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.servo-tests-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.servo-tests-group-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.servo-test-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 9px;
+  margin-bottom: 3px;
+  border: 1px solid var(--glass-border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.servo-test-item:hover {
+  border-color: var(--mint);
+}
+.servo-test-item.active {
+  border-color: var(--mint);
+  background: color-mix(in srgb, var(--mint) 8%, transparent);
+}
+.servo-test-title {
+  font-size: 12px;
+}
+.servo-test-meta {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.servo-fieldset {
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 10px 0 0;
+}
+.servo-fieldset legend {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 0 4px;
+}
+.servo-axis-picker {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.servo-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.servo-param-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+.servo-field input {
+  width: 100%;
+  padding: 4px 7px;
+  border: 1px solid var(--glass-border);
+  border-radius: 5px;
+  background: var(--glass-bg);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.servo-report {
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.servo-report.ok {
+  border-color: var(--mint);
+}
+.servo-report.fail {
+  border-color: var(--danger, #f66);
+}
+.servo-report-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.servo-report-head .icon {
+  width: 14px;
+  height: 14px;
+}
+.servo-violations {
+  margin: 4px 0;
+  padding-left: 18px;
+  color: var(--danger, #f66);
+}
+.servo-report-peaks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+/* sequences */
+.servo-sequences {
+  margin-top: 18px;
+  border-top: 1px solid var(--glass-border);
+  padding-top: 10px;
+}
+.servo-sequences h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+}
+.servo-seq {
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+}
+.servo-seq-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.servo-seq-desc {
+  color: var(--text-muted);
+  font-size: 11px;
+  margin: 4px 0 6px;
+}
+.servo-seq-state {
+  color: var(--mint);
+  font-size: 11px;
+}
+.servo-seq-steps {
+  margin: 4px 0;
+  padding-left: 20px;
+  font-size: 11px;
+}
+.servo-seq-steps li.ok {
+  color: var(--mint);
+}
+.servo-seq-steps li.fail {
+  color: var(--danger, #f66);
+}
+.servo-seq-steps li.pending {
+  color: var(--text-muted);
+}
+.servo-chip {
+  display: inline-block;
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  margin: 0 4px 4px 0;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+/* ---- Run section ---------------------------------------------------------- */
+
+.servo-run {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 2px;
+  height: 100%;
+  overflow: auto;
+}
+
+.servo-frozen-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--state-warn, #b66a00);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--state-warn, #b66a00) 12%, transparent);
+  color: var(--state-warn, #b66a00);
+  font-size: 12px;
+  font-weight: 600;
+}
+.servo-frozen-banner .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.servo-run-config {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.servo-run-config strong {
+  color: var(--text);
+}
+
+.servo-run-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.servo-state-badge {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.servo-state-badge.state-running {
+  color: var(--mint);
+  border-color: var(--mint);
+}
+.servo-state-badge.state-armed {
+  color: var(--state-warn, #b66a00);
+  border-color: var(--state-warn, #b66a00);
+}
+.servo-state-badge.state-stall_frozen {
+  color: var(--state-warn, #b66a00);
+  border-color: var(--state-warn, #b66a00);
+  animation: servo-pulse 1.2s ease-in-out infinite;
+}
+.servo-state-badge.state-paused_user {
+  color: var(--state-warn, #b66a00);
+}
+.servo-state-badge.state-completed {
+  color: var(--mint);
+}
+.servo-state-badge.state-aborted,
+.servo-state-badge.state-faulted {
+  color: var(--danger, #f66);
+  border-color: var(--danger, #f66);
+}
+@keyframes servo-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.servo-progress {
+  flex: 1;
+  min-width: 80px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  overflow: hidden;
+}
+.servo-progress-fill {
+  height: 100%;
+  background: var(--mint);
+  transition: width 0.15s linear;
+}
+.servo-progress-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.servo-run-buttons {
+  display: inline-flex;
+  gap: 6px;
+}
+.servo-endreason {
+  font-size: 11px;
+  color: var(--danger, #f66);
+}
+
+.servo-override,
+.servo-torque {
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.servo-override label,
+.servo-torque > label {
+  font-size: 11px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.servo-override strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.servo-override em {
+  font-style: normal;
+  color: var(--state-warn, #b66a00);
+}
+.servo-override input[type='range'],
+.servo-torque input[type='range'] {
+  width: 100%;
+  accent-color: var(--mint);
+}
+.servo-presets {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.servo-torque-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.servo-torque-axis {
+  display: grid;
+  grid-template-columns: 34px 1fr 64px auto;
+  align-items: center;
+  gap: 8px;
+}
+.servo-axis-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+.servo-torque-num {
+  width: 56px;
+  padding: 3px 6px;
+  border: 1px solid var(--glass-border);
+  border-radius: 5px;
+  background: var(--glass-bg);
+  color: var(--text);
+  font-size: 12px;
+  text-align: right;
+}
+
+.servo-lamps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.servo-lamp {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  display: inline-block;
+}
+.servo-lamp.enabled {
+  background: var(--mint);
+  border-color: var(--mint);
+}
+.servo-lamp.off {
+  opacity: 0.5;
+}
+.servo-lamp.stalled {
+  background: var(--state-warn, #b66a00);
+  border-color: var(--state-warn, #b66a00);
+  animation: servo-pulse 0.9s ease-in-out infinite;
+}
+.servo-lamp.frozen {
+  background: var(--state-warn, #b66a00);
+  border-color: var(--danger, #f66);
+  box-shadow: 0 0 6px var(--state-warn, #b66a00);
+  animation: servo-pulse 0.6s ease-in-out infinite;
+}
+.servo-lamp.fault {
+  background: var(--danger, #f66);
+  border-color: var(--danger, #f66);
+}
+.servo-lamp-legend {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.servo-run-plots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 10px;
+}
+.servo-run-plots servo-vplot {
+  min-height: 220px;
+}
+
+.servo-eventlog {
+  border-top: 1px solid var(--glass-border);
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.servo-eventline {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
