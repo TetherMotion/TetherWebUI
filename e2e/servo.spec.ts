@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 
 /**
@@ -11,6 +14,14 @@ import { expect, test, type Page } from '@playwright/test';
  */
 
 const SERVO_URL = 'http://127.0.0.1:8100/';
+const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
+/* second instance for the restart-persistence spec — same binary/data dir */
+const SERVO_EXAMPLE = resolve(
+  REPO_ROOT,
+  process.env.SERVO_EXAMPLE ?? '../../Tether/build-servo/bin/web_dashboard_example',
+);
+const DIST_DIR = fileURLToPath(new URL('../dist', import.meta.url));
+const SERVO_DATA_DIR = '/tmp/tether-servo-e2e';
 
 let servoUp = false;
 
@@ -27,8 +38,8 @@ test.beforeEach(() => {
   test.skip(!servoUp, 'servo-enabled example server not running on :8100');
 });
 
-async function openServo(page: Page, section?: string): Promise<void> {
-  await page.goto(section ? `${SERVO_URL}?servo=${section}` : SERVO_URL);
+async function openServo(page: Page, section?: string, base: string = SERVO_URL): Promise<void> {
+  await page.goto(section ? `${base}?servo=${section}` : base);
   await page.waitForLoadState('networkidle');
   // The servo chunk loads lazily — give the rail a beat to appear.
   await page.locator('.rail-act', { hasText: 'Servo Magician' }).waitFor();
@@ -42,12 +53,12 @@ async function openServo(page: Page, section?: string): Promise<void> {
  * authenticated (observer default otherwise) — servo mutations and
  * authority acquire are role-gated server-side.
  */
-async function connectAsAdmin(page: Page): Promise<void> {
+async function connectAsAdmin(page: Page, wsUrl?: string): Promise<void> {
   await page.evaluate(async (url) => {
     const shell = document.querySelector('tether-shell') as
       (HTMLElement & { hub?: { connect(u: string): Promise<void> } }) | null;
     await shell?.hub?.connect(url);
-  }, 'ws://127.0.0.1:8100/tether-io?role=engineer');
+  }, wsUrl ?? 'ws://127.0.0.1:8100/tether-io?role=engineer');
   // Catalog resync rebuilds the servo facade — wait for live status to
   // populate (works from any section, unlike .servo-axis-card which is
   // Setup-only).
@@ -67,9 +78,12 @@ test.describe('servo magician', () => {
     await openServo(page);
     await expect(page.locator('.servo-magician')).toBeVisible();
     await expect(page.locator('.servo-nav-btn')).toHaveCount(7);
-    // Default section is Setup; later-milestone sections carry a badge.
+    // Default section is Setup; only Tune (M7) still carries a badge.
     await expect(page.locator('.servo-nav-btn.active')).toContainText('Machine setup');
-    await expect(page.locator('.servo-nav-btn', { hasText: 'Compare runs' })).toContainText('M6');
+    await expect(page.locator('.servo-nav-btn', { hasText: 'Compare runs' })).not.toContainText(
+      'M6',
+    );
+    await expect(page.locator('.servo-nav-btn .servo-soon')).toHaveCount(1);
   });
 
   test('setup shows three simulated axes with gearing math', async ({ page }) => {
@@ -275,10 +289,246 @@ test.describe('servo magician', () => {
     });
   });
 
-  test('later sections render labeled placeholders', async ({ page }) => {
+  /** Arm + start a short single-axis sinusoid on axis 1 via the Tests UI. */
+  async function runShortSinusoid(page: Page): Promise<void> {
+    await page.locator('.servo-nav-btn', { hasText: 'Test library' }).click();
+    await expect(page.locator('.servo-test-item').first()).toBeVisible({ timeout: 15_000 });
+    await page.locator('.servo-test-item', { hasText: 'Sinusoid' }).click();
+    // Exactly axis 1 — axis 0's gearing was mutated by the setup test on
+    // this shared server.
+    await page.locator('.servo-check', { hasText: 'axis0' }).locator('input').uncheck();
+    await page.locator('.servo-check', { hasText: 'axis1' }).locator('input').check();
+    await page.locator('.servo-check', { hasText: 'axis2' }).locator('input').uncheck();
+    const fields = page.locator('.servo-param-grid .servo-field');
+    await fields.nth(0).locator('input').fill('2'); // amplitudeMm
+    await fields.nth(1).locator('input').fill('0.4'); // frequencyHz
+    await fields.nth(2).locator('input').fill('2'); // cycles → 5 s
+    await page.locator('button', { hasText: 'Run this test' }).click();
+    await expect(page.locator('servo-run')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('.servo-state-badge')).toContainText('running', {
+      timeout: 15_000,
+    });
+  }
+
+  async function leaseForTests(page: Page): Promise<void> {
+    const leaseBar = page.locator('servo-tests servo-lease-bar');
+    const acquire = leaseBar.locator('button', { hasText: 'acquire lease' });
+    if (await acquire.count()) await acquire.click();
+    await expect(leaseBar).toContainText('control lease held', { timeout: 10_000 });
+  }
+
+  test('analysis lists runs and opens a sealed run', async ({ page }) => {
+    test.setTimeout(60_000);
     await openServo(page);
+    await connectAsAdmin(page);
     await page.locator('.servo-nav-btn', { hasText: 'Analysis' }).click();
-    await expect(page.locator('.servo-placeholder h3')).toContainText('Analysis');
-    await expect(page.locator('.servo-placeholder')).toContainText('M6');
+    // Earlier specs sealed runs on this shared server — the list must show
+    // them with end-state badges and a storage footer.
+    const rows = page.locator('.servo-run-row');
+    await expect(rows.first()).toBeVisible({ timeout: 15_000 });
+    expect(await rows.count()).toBeGreaterThan(0);
+    await expect(page.locator('.servo-storage-footer')).toContainText('runs');
+    // Open the newest run: detail header + metrics + plots mount.
+    await rows.first().click();
+    await expect(page.locator('.servo-detail-head')).toContainText('run #', {
+      timeout: 15_000,
+    });
+    await expect(page.locator('.servo-endbadge').first()).toBeVisible();
+    // Export CSV/JSON/BIN buttons are offered once samples stream in.
+    await expect(page.locator('button', { hasText: 'CSV' })).toBeVisible();
+  });
+
+  test('compare two runs at different overrides — delta vs export', async ({ page }) => {
+    test.setTimeout(180_000);
+    await openServo(page);
+    await connectAsAdmin(page);
+    await page.locator('.servo-nav-btn', { hasText: 'Test library' }).click();
+    await expect(page.locator('.servo-test-item').first()).toBeVisible({ timeout: 15_000 });
+    await leaseForTests(page);
+
+    // Run A at the default 100% override.
+    await runShortSinusoid(page);
+    await page.evaluate(async () => {
+      const shell = document.querySelector('tether-shell') as
+        (HTMLElement & { hub?: { servo?: { overrideSet(f: number): Promise<unknown> } } }) | null;
+      await shell?.hub?.servo?.overrideSet(1.0);
+    });
+    await expect(page.locator('.servo-state-badge')).toContainText('completed', {
+      timeout: 60_000,
+    });
+
+    // Run B at 50% override — slower trajectory, different lag profile.
+    await runShortSinusoid(page);
+    await page.evaluate(async () => {
+      const shell = document.querySelector('tether-shell') as
+        (HTMLElement & { hub?: { servo?: { overrideSet(f: number): Promise<unknown> } } }) | null;
+      await shell?.hub?.servo?.overrideSet(0.5);
+    });
+    await expect(page.locator('.servo-state-badge')).toContainText('completed', {
+      timeout: 90_000,
+    });
+
+    // Identify the two newest run ids via the facade.
+    const runIds = await page.evaluate(async () => {
+      const shell = document.querySelector('tether-shell') as
+        (HTMLElement & { hub?: { servo?: { runsList(): Promise<{ runId: number }[]> } } }) | null;
+      const runs = (await shell?.hub?.servo?.runsList()) ?? [];
+      return runs
+        .map((r) => r.runId)
+        .sort((a, b) => b - a)
+        .slice(0, 2);
+    });
+    expect(runIds.length).toBe(2);
+    const [newest, older] = runIds as [number, number];
+
+    // Compute expected RMS lag per axis straight from the sealed export —
+    // the same 144-byte rows the Analysis section decodes.
+    const expected = await page.evaluate(async (ids) => {
+      const shell = document.querySelector('tether-shell') as
+        | (HTMLElement & {
+            hub?: { servo?: { exportRun(id: number): Promise<Uint8Array> } };
+          })
+        | null;
+      const servo = shell?.hub?.servo;
+      const out: Record<number, Record<number, number>> = {};
+      for (const id of ids) {
+        const bytes = await servo!.exportRun(id);
+        const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const perAxis: Record<number, { sum: number; n: number }> = {};
+        for (let o = 0; o + 144 <= bytes.length; o += 144) {
+          for (let a = 0; a < 3; a++) {
+            const v = dv.getFloat64(o + 112 + a * 8, true);
+            if (!Number.isFinite(v)) continue;
+            const e = (perAxis[a] ??= { sum: 0, n: 0 });
+            e.sum += v * v;
+            e.n++;
+          }
+        }
+        out[id] = {};
+        for (const [a, e] of Object.entries(perAxis))
+          out[id]![Number(a)] = e.n ? Math.sqrt(e.sum / e.n) : NaN;
+      }
+      return out;
+    }, runIds);
+
+    // Compare section: pick exactly those two runs (baseline = first click).
+    await page.locator('.servo-nav-btn', { hasText: 'Compare runs' }).click();
+    await expect(page.locator('.servo-compare-picker .servo-run-row').first()).toBeVisible({
+      timeout: 15_000,
+    });
+    // Click older first so newest is the delta target… actually baseline is
+    // first-selected; order doesn't matter for value verification.
+    await page.locator('.servo-compare-picker .servo-run-row', { hasText: `#${older}` }).click();
+    await page.locator('.servo-compare-picker .servo-run-row', { hasText: `#${newest}` }).click();
+
+    const table = page.locator('.servo-delta-table');
+    await expect(table).toBeVisible({ timeout: 60_000 });
+
+    // Every axisN.lagRmsMm row: both run cells must match the RMS computed
+    // from the raw export (formatMetric prints 3 decimals below 10).
+    const lagRows = table.locator('tr', {
+      has: page.locator('td.servo-delta-key[title^="axis"][title$=".lagRmsMm"]'),
+    });
+    const rowCount = await lagRows.count();
+    expect(rowCount).toBeGreaterThan(0);
+    for (let i = 0; i < rowCount; i++) {
+      const row = lagRows.nth(i);
+      const key = await row.locator('td.servo-delta-key').getAttribute('title');
+      const axis = Number(/^axis(\d)\./.exec(key ?? '')?.[1]);
+      const texts = await row.locator('td').allTextContents();
+      // cells: [key, runA, runB]
+      const order = [older, newest];
+      for (let c = 0; c < 2; c++) {
+        const shown = parseFloat(texts[c + 1] ?? '');
+        const want = expected[order[c]!]?.[axis] ?? NaN;
+        expect(Number.isFinite(want), `no export data for ${key} run ${order[c]}`).toBe(true);
+        expect(
+          Math.abs(shown - want),
+          `${key} run #${order[c]}: table=${shown} export-rms=${want}`,
+        ).toBeLessThan(0.002);
+      }
+    }
+
+    // The 50 % run must actually differ — otherwise the compare is vacuous.
+    const rmsA = expected[older]?.[1];
+    const rmsB = expected[newest]?.[1];
+    if (Number.isFinite(rmsA) && Number.isFinite(rmsB))
+      expect(Math.abs(rmsA - rmsB)).toBeGreaterThan(1e-4);
+  });
+
+  test('runs persist across a server restart', async ({ page }) => {
+    test.skip(!existsSync(SERVO_EXAMPLE), 'servo example binary not built');
+    test.setTimeout(90_000);
+
+    // Baseline: run ids visible on the long-lived :8100 instance.
+    await openServo(page, 'analysis');
+    await connectAsAdmin(page);
+    const idsBefore = await page.evaluate(async () => {
+      const shell = document.querySelector('tether-shell') as
+        (HTMLElement & { hub?: { servo?: { runsList(): Promise<{ runId: number }[]> } } }) | null;
+      const runs = (await shell?.hub?.servo?.runsList()) ?? [];
+      return runs.map((r) => r.runId).sort((a, b) => a - b);
+    });
+
+    // Second instance on :8101 sharing the same --servo-data-dir — its
+    // RunStore recovers sealed runs from disk at startup.
+    const { spawn } = await import('node:child_process');
+    const child = spawn(SERVO_EXAMPLE, [
+      '--port',
+      '8101',
+      '--web-root',
+      DIST_DIR,
+      '--axes',
+      '3',
+      '--servo-data-dir',
+      SERVO_DATA_DIR,
+    ]);
+    try {
+      await expect
+        .poll(
+          async () => {
+            try {
+              const res = await fetch('http://127.0.0.1:8101/');
+              return res.ok;
+            } catch {
+              return false;
+            }
+          },
+          { timeout: 15_000 },
+        )
+        .toBe(true);
+
+      await openServo(page, 'analysis', 'http://127.0.0.1:8101/');
+      // Reconnect the hub to the :8101 instance as engineer (the default
+      // connect targets :8100 — connectAsAdmin's hardcoded URL would
+      // silently switch back).
+      await connectAsAdmin(page, 'ws://127.0.0.1:8101/tether-io?role=engineer');
+      const rows = page.locator('.servo-run-row');
+      await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+      const idsAfter = await page.evaluate(async () => {
+        const shell = document.querySelector('tether-shell') as
+          (HTMLElement & { hub?: { servo?: { runsList(): Promise<{ runId: number }[]> } } }) | null;
+        const runs = (await shell?.hub?.servo?.runsList()) ?? [];
+        return runs.map((r) => r.runId).sort((a, b) => a - b);
+      });
+      expect(idsAfter).toEqual(idsBefore);
+
+      // And the recovered runs are openable — detail pane loads info.
+      if (idsAfter.length) {
+        await rows.first().click();
+        await expect(page.locator('.servo-detail-head')).toContainText('run #', {
+          timeout: 15_000,
+        });
+      }
+    } finally {
+      child.kill('SIGTERM');
+    }
+  });
+
+  test('tune section still renders its placeholder', async ({ page }) => {
+    await openServo(page);
+    await page.locator('.servo-nav-btn', { hasText: 'Tuning' }).click();
+    await expect(page.locator('.servo-placeholder h3')).toContainText('Tuning');
+    await expect(page.locator('.servo-placeholder')).toContainText('M7');
   });
 });

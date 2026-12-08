@@ -22,6 +22,15 @@ export interface VolcanoPlotCanvas {
   ): number;
   spectrum(signal: ArrayLike<number>, fs?: number): number;
   psd(signal: ArrayLike<number>, fs?: number): number;
+  specgram(signal: ArrayLike<number>, fs?: number): number;
+  bar(heights: ArrayLike<number>, labels?: string[], color?: string): number;
+  groupedBar(heights: ArrayLike<number>[]): number;
+  errorbar(
+    xs: ArrayLike<number>,
+    ys: ArrayLike<number>,
+    yerr: ArrayLike<number>,
+    color?: string,
+  ): number;
   setData(handle: number, xs: ArrayLike<number>, ys: ArrayLike<number>): void;
   subplot(nrows: number, ncols: number, index: number): number;
   axes(i: number): void;

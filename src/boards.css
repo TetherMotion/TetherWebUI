@@ -4938,3 +4938,326 @@ tile-frame {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* ---- Analysis + Compare sections (M6) -------------------------------------- */
+
+.servo-analysis,
+.servo-compare {
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) 1fr;
+  gap: 14px;
+  align-items: start;
+  height: 100%;
+  overflow: hidden;
+}
+@media (max-width: 1000px) {
+  .servo-analysis,
+  .servo-compare {
+    grid-template-columns: 1fr;
+    overflow: auto;
+  }
+}
+
+.servo-runlist,
+.servo-compare-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: auto;
+}
+.servo-runlist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.servo-runlist-head h3,
+.servo-compare-picker h3 {
+  margin: 0;
+  font-size: 13px;
+}
+.servo-compare-count {
+  color: var(--text-muted);
+  font-weight: normal;
+  font-size: 11px;
+}
+.servo-compare-hint {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.servo-run-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+}
+.servo-run-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.servo-run-table th {
+  position: sticky;
+  top: 0;
+  background: var(--glass-bg);
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 5px 7px;
+  border-bottom: 1px solid var(--glass-border);
+  white-space: nowrap;
+}
+.servo-run-table td {
+  padding: 5px 7px;
+  border-bottom: 1px solid color-mix(in srgb, var(--glass-border) 50%, transparent);
+  vertical-align: middle;
+}
+.servo-run-row {
+  cursor: pointer;
+}
+.servo-run-row:hover td {
+  background: color-mix(in srgb, var(--mint) 5%, transparent);
+}
+.servo-run-row.active td {
+  background: color-mix(in srgb, var(--mint) 10%, transparent);
+}
+.servo-mono {
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+}
+.servo-empty {
+  text-align: center;
+  color: var(--text-muted);
+  padding: 14px !important;
+}
+.servo-pin.on {
+  color: var(--mint);
+  border-color: var(--mint);
+}
+.servo-keymetrics {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.servo-endbadge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  border: 1px solid var(--glass-border);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.servo-endbadge.end-completed {
+  color: var(--mint);
+  border-color: var(--mint);
+}
+.servo-endbadge.end-aborted_user,
+.servo-endbadge.end-aborted_stall,
+.servo-endbadge.end-aborted_lag {
+  color: var(--state-warn, #b66a00);
+  border-color: var(--state-warn, #b66a00);
+}
+.servo-endbadge.end-faulted,
+.servo-endbadge.end-interrupted {
+  color: var(--danger, #f66);
+  border-color: var(--danger, #f66);
+}
+
+.servo-storage-footer {
+  font-size: 10px;
+  color: var(--text-muted);
+  border-top: 1px solid var(--glass-border);
+  padding-top: 6px;
+}
+.servo-storage-dir {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.7;
+}
+
+/* detail pane */
+.servo-detail,
+.servo-compare-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+.servo-detail-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+}
+.servo-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+}
+.servo-detail-kind {
+  margin-left: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.servo-pinned-tag {
+  margin-left: 8px;
+  font-size: 10px;
+  color: var(--mint);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.servo-detail-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex: 1;
+}
+.servo-detail-actions {
+  display: flex;
+  gap: 6px;
+}
+.servo-detail-plots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 10px;
+}
+.servo-detail-plots servo-vplot {
+  min-height: 240px;
+}
+
+/* metrics dashboard */
+.servo-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.servo-metric-group h4 {
+  margin: 0 0 5px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+.servo-metric-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 10px;
+}
+.servo-metric {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.servo-metric-label {
+  font-size: 9px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.servo-metric-value {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.servo-event-time {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+  margin-right: 6px;
+}
+.servo-run-events {
+  max-height: 180px;
+  overflow: auto;
+}
+
+/* compare */
+.servo-compare-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.servo-loading {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.servo-warn-banner {
+  padding: 6px 10px;
+  border: 1px solid var(--state-warn, #b66a00);
+  border-radius: 7px;
+  color: var(--state-warn, #b66a00);
+  font-size: 11px;
+  background: color-mix(in srgb, var(--state-warn, #b66a00) 8%, transparent);
+}
+.servo-compare-plots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 10px;
+}
+.servo-compare-plots servo-vplot {
+  min-height: 240px;
+}
+
+.servo-delta-wrap {
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  overflow: auto;
+}
+.servo-delta-wrap h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+}
+.servo-delta-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.servo-delta-table th {
+  text-align: right;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--glass-border);
+  white-space: nowrap;
+}
+.servo-delta-table th:first-child,
+.servo-delta-table td:first-child {
+  text-align: left;
+}
+.servo-delta-table td {
+  text-align: right;
+  padding: 4px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--glass-border) 40%, transparent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.servo-delta-key {
+  color: var(--text-muted);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.servo-delta-sub {
+  display: block;
+  font-size: 9px;
+  opacity: 0.8;
+}
+.delta-better {
+  color: var(--mint);
+}
+.delta-worse {
+  color: var(--danger, #f66);
+}
