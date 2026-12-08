@@ -562,6 +562,7 @@ export class ServoRun extends LitElement {
       </label>
       <input
         type="range"
+        aria-label="Speed override"
         min="0"
         max="1"
         step="0.001"

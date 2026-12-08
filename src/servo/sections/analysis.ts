@@ -623,6 +623,7 @@ export class ServoAnalysis extends LitElement {
                           <button
                             class="chip-btn servo-pin${r.pinned ? ' on' : ''}"
                             title=${r.pinned ? 'unpin (allow retention eviction)' : 'pin (protect from retention)'}
+                            aria-label=${r.pinned ? `unpin run #${r.runId}` : `pin run #${r.runId}`}
                             @click=${(e: Event) => {
                               e.stopPropagation();
                               void this.togglePin(r);
@@ -648,6 +649,7 @@ export class ServoAnalysis extends LitElement {
                           <button
                             class="chip-btn danger servo-run-del"
                             title="delete run"
+                            aria-label=${`delete run #${r.runId}`}
                             @click=${(e: Event) => {
                               e.stopPropagation();
                               void this.deleteRun(r);

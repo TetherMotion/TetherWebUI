@@ -429,6 +429,7 @@ export class ServoCompare extends LitElement {
                         <td>
                           <input
                             type="checkbox"
+                            aria-label=${`select run #${r.runId}`}
                             .checked=${this.selected.includes(r.runId)}
                             @click=${(e: Event) => e.stopPropagation()}
                             @change=${() => this.toggleSelect(r.runId)}
