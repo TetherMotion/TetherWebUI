@@ -141,7 +141,7 @@ export class TetherShell extends TileElement {
     const route = this.parseHash();
     if (!route) return;
     this.activity = route.activity;
-    if (route.pane && route.activity !== 'operate') {
+    if (route.pane && route.activity !== 'operate' && route.activity !== 'servo') {
       this.pendingPane = { activity: route.activity, pane: route.pane };
       void this.tryApplyPendingPane();
     }
