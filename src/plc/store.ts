@@ -31,8 +31,9 @@ export interface PlcProject {
   curves?: Record<string, CurveProfile>;
   /** POU name → autotune configuration being edited for it (Curves pane). */
   tunes?: Record<string, TuneCfg>;
-  /** deploy-map override (bridge text) injected into the package at
-      build+deploy time; absent = no DEPLOY_MAP section. */
+  /** explicit deploy-map override (bridge text) injected into the
+      package at build+deploy time; absent = use the compiler-generated
+      DEPLOY_MAP. */
   deployMap?: string;
   /** stSources stem → project-relative file path the entry mirrors.
       Files opened from the project pane land here; edits write back

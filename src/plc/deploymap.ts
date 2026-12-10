@@ -10,9 +10,9 @@
  *    catalog in Tether's BeckhoffFleet.hpp).
  *  - projectIoBindingsEx: every `at` binding in the project — FBD
  *    globals/POU vars/variable+device blocks plus ST `AT` decls.
- *  - generateDeployMap: draft map text from the project — device
- *    blocks with `endpoint` become `pdo=` channels, the rest become
- *    `key=` file channels; epoch-stamped with the canonical hash.
+ *  - generateDeployMap: legacy/manual override draft from the project.
+ *    Normal deploys do not use this path: tplcc embeds a simplified
+ *    DEPLOY_MAP itself, and Tether/runtime topology resolves PDO sizes.
  *  - validateDeployMapText: client-side mirror of the bridge's
  *    validate_map (range/owner/dir/at/bind/pdo-size/safe rules).
  *  - nextFreeBase / atCollisions: address allocation + duplicate-AT
@@ -42,6 +42,8 @@ export interface DeployMapBinding {
 export interface DeployMap {
   inSize?: number;
   outSize?: number;
+  hasInSize?: boolean;
+  hasOutSize?: boolean;
   hash?: string;
   channels: DeployMapChannel[];
   bindings: DeployMapBinding[];
@@ -65,12 +67,16 @@ export function parseDeployMap(text: string): DeployMap {
       const iv = kv('in=');
       const ov = kv('out=');
       /* `image in=64 out=64` — tokens are "in=64" style */
+      const num = (x: string) => {
+        const n = parseInt(x, 0);
+        return Number.isNaN(n) ? 0 : n;
+      };
       for (let i = 1; i + 1 < t.length; i += 2) {
-        if (t[i] === 'in') m.inSize = parseInt(t[i + 1]!, 0) || undefined;
-        if (t[i] === 'out') m.outSize = parseInt(t[i + 1]!, 0) || undefined;
+        if (t[i] === 'in') { m.inSize = num(t[i + 1]!); m.hasInSize = true; }
+        if (t[i] === 'out') { m.outSize = num(t[i + 1]!); m.hasOutSize = true; }
       }
-      if (iv !== undefined) m.inSize = parseInt(iv, 0) || m.inSize;
-      if (ov !== undefined) m.outSize = parseInt(ov, 0) || m.outSize;
+      if (iv !== undefined) { m.inSize = num(iv); m.hasInSize = true; }
+      if (ov !== undefined) { m.outSize = num(ov); m.hasOutSize = true; }
       continue;
     }
     if (t[0] === 'hash') {
@@ -962,19 +968,31 @@ export function validateDeployMapText(
 ): MapViolation[] {
   const v: MapViolation[] = [];
   const m = parseDeployMap(text);
-  const imgIn = m.inSize ?? 0, imgOut = m.outSize ?? 0;
+  /* compiler-generated v2 maps omit pdo sizes and image extents: use
+     the live bus catalog exactly like the runtime's infer_map_geometry.
+     Explicit v1 values are left untouched and therefore still flag
+     mismatches. */
+  const channels = m.channels.map((c) => {
+    if (!c.pdo || c.size !== 0 || !bus) return c;
+    const ep = bus.find((e) => e.key === c.pdo && e.tx === (c.dir === 'in'));
+    return ep ? { ...c, size: ep.size } : c;
+  });
+  const extent = (dir: 'in' | 'out') =>
+    Math.max(0, ...channels.filter((c) => c.dir === dir).map((c) => c.off + c.size));
+  const imgIn = m.hasInSize ? (m.inSize ?? 0) : extent('in');
+  const imgOut = m.hasOutSize ? (m.outSize ?? 0) : extent('out');
   const bad = (rule: string, detail: string) => v.push({ rule, detail });
 
   /* channel range + same-dir owner overlap + safe policy + pdo size —
      %I channels are writers too (transport → image pump), so overlap
      corrupts in both directions (mirrors validate_map MAP_OWNER). */
-  for (const c of m.channels) {
+  for (const c of channels) {
     const lim = c.dir === 'in' ? imgIn : imgOut;
     if (c.off + c.size > lim)
       bad('MAP_RANGE', `${c.dir} channel ${c.key} [${c.off}..${c.off + c.size}) outside image (${lim}B)`);
     if (c.dir === 'out' && !c.safe)
       bad('MAP_SAFE', `out channel ${c.key} has no safe policy`);
-    for (const o of m.channels) {
+    for (const o of channels) {
       if (o === c || o.dir !== c.dir) continue;
       if (c.off < o.off + o.size && o.off < c.off + c.size)
         bad('MAP_OWNER', `%${c.dir === 'in' ? 'I' : 'Q'} range of ${c.key} overlaps ${o.key}`);
@@ -993,10 +1011,10 @@ export function validateDeployMapText(
     if (!a) { bad('MAP_AT', `unparseable AT ${b.at}`); continue; }
     const dir = a.region === 'I' ? 'in' : a.region === 'Q' ? 'out' : undefined;
     if (!dir) continue; /* %M scratch binds are unmanaged */
-    const covered = m.channels.some((c) =>
+    const covered = channels.some((c) =>
       c.dir === dir && a.byte >= c.off && a.byte < c.off + c.size);
     if (!covered) bad('MAP_AT', `bind ${b.at} lands outside any ${dir} channel`);
-    const ch = m.channels.find((c) => c.key === b.key);
+    const ch = channels.find((c) => c.key === b.key);
     if (!ch) bad('MAP_BIND', `bind ${b.at} → missing channel ${b.key}`);
     else if (ch.dir !== dir) bad('MAP_DIR', `bind ${b.at} → ${b.key} direction mismatch`);
   }

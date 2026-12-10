@@ -357,7 +357,7 @@ export class IoMapCtl {
         </button>
         <button
           class="chip-btn"
-          title="draft a deploy map from the project's AT bindings and device endpoints"
+          title="draft a manual deploy-map override (normal deploys use the compiler-generated map)"
           @click=${() => void this.onGenMap()}
         >
           generate
@@ -372,7 +372,7 @@ export class IoMapCtl {
         </button>
         <button
           class="chip-btn primary"
-          title="persist the map — injected as DEPLOY_MAP on build & deploy"
+          title="persist the map as an override — replaces the compiler-generated DEPLOY_MAP on build & deploy"
           ?disabled=${!draft.trim()}
           @click=${() => this.onSaveMap()}
         >
@@ -382,7 +382,7 @@ export class IoMapCtl {
           saved
             ? html`<button
                 class="chip-btn"
-                title="remove the saved deploy map"
+                title="remove the saved override and use the compiler-generated deploy map"
                 @click=${() => {
                   host.project.deployMap = undefined;
                   host.mapEdit = undefined;
@@ -551,14 +551,14 @@ export class IoMapCtl {
     host.requestUpdate();
   }
 
-  /** persist the edited map — injected as DEPLOY_MAP at build+deploy. */
+  /** persist the edited map — explicit DEPLOY_MAP override at build+deploy. */
   onSaveMap(): void {
     const host = this.host;
     const text = (host.mapEdit ?? '').trim();
     if (!text) return;
     host.project.deployMap = text.endsWith('\n') ? text : text + '\n';
     host.save();
-    host.flash('deploy map saved — injected on build+deploy');
+    host.flash('deploy-map override saved — replaces the compiler-generated map on build+deploy');
   }
 
   async onIoMap(): Promise<void> {

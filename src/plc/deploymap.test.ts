@@ -197,6 +197,11 @@ hash deadbeef
     expect(v.some((x) => x.rule === 'MAP_OWNER')).toBe(true);
     expect(v.some((x) => x.rule === 'MAP_SAFE')).toBe(true);
   });
+  it('infers omitted pdo size and image extent for compiler-generated maps', () => {
+    const bus = parseBusCatalog('rx el2004.c1 1\n');
+    const text = 'out off=0 pdo=el2004.c1 safe=zero\n';
+    expect(validateDeployMapText(text, bus)).toHaveLength(0);
+  });
   it('flags binds outside channels and pdo size mismatch vs bus', () => {
     const bad = good.replace('bind %IX0.0 di0', 'bind %IX9.0 di0');
     expect(validateDeployMapText(bad).some((v) => v.rule === 'MAP_AT')).toBe(true);

@@ -1,7 +1,6 @@
 /** composition layer: build/deploy workflow, ctl event subscription and ctl operation helpers. */
 import { CtlError, ctlErrText, EV, PlcCtl } from '../ctl';
 import { compileProject, injectDeployMap, noteDeployedPackage } from '../build';
-import { generateDeployMap } from '../deploymap';
 import { loadRemoteProject, remoteProjectInfo, saveProject } from '../store';
 import type { TetherPlcIde } from '../plc-ide';
 
@@ -29,32 +28,9 @@ export class DeployCtl {
         this.host.flash(r.ok ? 'build ok (no package)' : `build failed: ${r.errors} error(s)`);
         return;
       }
-      /* device blocks with no saved deploy map = silently unbound I/O
-         — auto-generate it rather than deploy a program that can never
-         reach its endpoints. The user can review/edit in I/O Map. */
-      if (!this.host.project.deployMap?.trim()) {
-        const hasIo = this.host.project.fbd.pous.some((p) =>
-          p.networks.some((n) =>
-            n.blocks.some(
-              (b) => b.kind === 'device' && (b.endpoint || (b.pins ?? []).some((pin) => pin.at)),
-            ),
-          ),
-        );
-        if (hasIo) {
-          try {
-            const g = await generateDeployMap(this.host.project);
-            if (g.text.trim()) {
-              this.host.project.deployMap = g.text.endsWith('\n') ? g.text : `${g.text}\n`;
-              this.host.save();
-              this.host.flash(
-                'auto-generated deploy map from device blocks — review in Configure → I/O Map',
-              );
-            }
-          } catch {
-            /* map generation is best-effort — the compile already succeeded */
-          }
-        }
-      }
+      /* tplcc now embeds a generated DEPLOY_MAP in the package. Only an
+         explicitly saved/edited project map is injected here, as an
+         override of that compiler-generated default. */
       /* saved deploy map → DEPLOY_MAP section (0x31) via the pkgmap meta-op */
       let pkg = r.package;
       if (
