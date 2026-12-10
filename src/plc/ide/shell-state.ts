@@ -77,7 +77,7 @@ export abstract class IdeShellState extends IdeCoreLifecycle {
       this.activeTab = this.tabs[0]?.key;
     /* fresh compile errors surface the Problems dock automatically */
     const errs = this.diags?.filter((d) => d.severity === 'error').length ?? 0;
-    if (errs > this.prevErrCount) {
+    if (errs > this.prevErrCount && !this.diagsAuto) {
       this.dockTab = 'problems';
       this.dockOpen = true;
     }
@@ -275,17 +275,20 @@ export abstract class IdeShellState extends IdeCoreLifecycle {
   async onCheck(): Promise<void> {
     if (this.compiling) return;
     this.compiling = true;
+    this.compileActivity = 'check';
     this.flushStEditors();
     try {
       await this.ensureLibSources();
       const r = await compileProject(this.ctl, this.project);
+      this.diagsAuto = false;
       this.diags = r.diags;
-      this.compileStatus = { ok: r.ok, errors: r.errors, at: Date.now() };
+      this.compileStatus = { ok: r.ok, errors: r.errors, at: Date.now(), kind: 'check' };
       this.flash(r.ok ? 'check ok' : `${r.errors} error(s)`);
     } catch (e) {
       this.flash(`check failed: ${ctlErrText(e)}`);
     } finally {
       this.compiling = false;
+      this.compileActivity = undefined;
     }
   }
 

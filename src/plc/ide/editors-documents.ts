@@ -101,6 +101,7 @@ export class EditorsDocsCtl {
         .breakLines=${this.host.stnavCtl.breakLinesFor(name)}
         @change=${(e: CustomEvent<string>) => {
           this.host.project.stSources[name] = e.detail;
+          if (this.host.project.autoLibs?.[name]) delete this.host.project.autoLibs[name];
           this.host.save();
           if (mirror) this.host.projectCtl.queueFileSync(name);
         }}
@@ -437,6 +438,7 @@ export class EditorsDocsCtl {
   /** Drop an attached library source. */
   detachSource(name: string): void {
     delete this.host.project.stSources[name];
+    if (this.host.project.autoLibs?.[name]) delete this.host.project.autoLibs[name];
     this.host.save();
     this.host.requestUpdate();
   }

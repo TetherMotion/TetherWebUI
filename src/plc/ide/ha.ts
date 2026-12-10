@@ -2188,6 +2188,7 @@ export class HaCtl {
         return;
       }
       this.host.project.stSources[stem] = src;
+      (this.host.project.autoLibs ??= {})[stem] = { lib, file };
       this.host.save();
       this.host.requestUpdate();
       this.host.flash(`attached ${file}`);

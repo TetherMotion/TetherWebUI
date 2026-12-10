@@ -1,6 +1,6 @@
 /** composition layer: build/deploy workflow, ctl event subscription and ctl operation helpers. */
 import { CtlError, ctlErrText, EV, PlcCtl } from '../ctl';
-import { compileProject, injectDeployMap } from '../build';
+import { compileProject, injectDeployMap, noteDeployedPackage } from '../build';
 import { generateDeployMap } from '../deploymap';
 import { loadRemoteProject, remoteProjectInfo, saveProject } from '../store';
 import type { TetherPlcIde } from '../plc-ide';
@@ -10,13 +10,21 @@ export class DeployCtl {
   async onBuildDeploy(): Promise<void> {
     if (this.host.compiling) return;
     this.host.compiling = true;
+    this.host.compileActivity = 'build';
     this.host.ctlErr = '';
     this.host.flushStEditors();
     try {
       await this.host.ensureLibSources();
-      const r = await compileProject(this.host.ctl, this.host.project, true);
-      this.host.diags = r.diags;
-      this.host.compileStatus = { ok: r.ok, errors: r.errors, at: Date.now() };
+      /* Automatic builds keep a deploy-ready package for the exact
+         current source+map identity. Reuse it: Build+Deploy becomes a
+         deploy action rather than a redundant second compile. */
+      const cachedPkg = this.host.autoBuildCtl.currentPackage();
+      const r = cachedPkg
+        ? { ok: true, errors: 0, diags: [], package: cachedPkg }
+        : await compileProject(this.host.ctl, this.host.project, true);
+      this.host.diagsAuto = false;
+      if (!cachedPkg) this.host.diags = r.diags;
+      this.host.compileStatus = { ok: r.ok, errors: r.errors, at: Date.now(), kind: 'build' };
       if (!r.ok || !r.package) {
         this.host.flash(r.ok ? 'build ok (no package)' : `build failed: ${r.errors} error(s)`);
         return;
@@ -49,7 +57,10 @@ export class DeployCtl {
       }
       /* saved deploy map → DEPLOY_MAP section (0x31) via the pkgmap meta-op */
       let pkg = r.package;
-      if (this.host.project.deployMap?.trim()) {
+      if (
+        this.host.project.deployMap?.trim() &&
+        (!cachedPkg || this.host.autoBuildCtl.currentPackage() !== pkg)
+      ) {
         this.host.flash('injecting deploy map…');
         pkg = await injectDeployMap(this.host.ctl, pkg, this.host.project.deployMap);
       }
@@ -65,6 +76,7 @@ export class DeployCtl {
       });
       this.host.deployFrac = undefined;
       await this.activateDeployed(uuid);
+      void noteDeployedPackage(this.host.ctl, pkg).catch(() => {});
       this.host.flash(
         `deployed ${uuid.slice(0, 8)} — watch values in Debug → Watch, ` +
           `toggle inputs in Debug → I/O Image → simulate inputs`,
@@ -82,6 +94,7 @@ export class DeployCtl {
         : ctlErrText(e);
     } finally {
       this.host.compiling = false;
+      this.host.compileActivity = undefined;
       this.host.deployFrac = undefined;
     }
   }
@@ -123,7 +136,9 @@ export class DeployCtl {
     this.host.wsOff = undefined;
     this.host.ctl = new PlcCtl(url);
     localStorage.setItem('tether.plc.ctlUrl', url);
+    this.host.autoBuildCtl.reset();
     this.refreshCtl();
+    this.host.autoBuildCtl.schedule(250);
   }
 
   /** /ws event subscription; coalesces refresh storms. */
@@ -226,6 +241,7 @@ export class DeployCtl {
               this.host.selPou = rp.fbd.pous[0]?.id ?? '';
               this.host.selNet = 0;
               saveProject(rp);
+              this.host.autoBuildCtl.schedule(250);
               this.host.requestUpdate();
             }
           });
@@ -341,6 +357,7 @@ export class DeployCtl {
         this.host.requestUpdate();
       });
       await this.activateDeployed(uuid);
+      void noteDeployedPackage(this.host.ctl, bytes).catch(() => {});
       this.host.ctlErr = '';
       this.host.flash(`deployed ${file.name} → ${uuid.slice(0, 8)}`);
       await this.refreshCtl();

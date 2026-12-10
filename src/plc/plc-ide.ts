@@ -9,6 +9,7 @@
  * binary ctl frames for deploy, shadow runs, breakpoints, forces,
  * retain, traces, alarms, historians).
  */
+import { AutoBuildCtl } from './ide/auto-build';
 import { DeployCtl } from './ide/deploy-ctl';
 import { IdeShellState } from './ide/shell-state';
 import { RetainOdCtl } from './ide/retain-od';
@@ -58,6 +59,7 @@ export class TetherPlcIde extends IdeShellState {
   readonly stnavCtl = new StNavCtl(this);
   readonly shellRenderCtl = new ShellRenderCtl(this);
   readonly configureCtl = new ConfigureRunCtl(this);
+  readonly autoBuildCtl = new AutoBuildCtl(this);
   readonly deployCtl = new DeployCtl(this);
 }
 

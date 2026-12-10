@@ -3,6 +3,7 @@ import {
   byteToOffset,
   compileProject,
   diagsForFile,
+  buildArtifactKey,
   projectSources,
   type MetaChannel,
 } from './build';
@@ -82,6 +83,27 @@ describe('projectSources', () => {
       proj({ stSources: { main: 'PROGRAM M\nEND_PROGRAM\n', helper: '' } }),
     );
     expect(files).toEqual([{ name: 'main.st', content: 'PROGRAM M\nEND_PROGRAM\n' }]);
+  });
+
+  it('omits unmodified auto-attached library sources from compile inputs', () => {
+    const p = proj({
+      stSources: {
+        main: 'PROGRAM M\nEND_PROGRAM\n',
+        ha_bridge: 'FUNCTION_BLOCK FB_HaBridge\nEND_FUNCTION_BLOCK\n',
+      },
+      autoLibs: { ha_bridge: { lib: 'homeassistant', file: 'ha_bridge.st' } },
+    });
+    const { files } = projectSources(p);
+    expect(files).toEqual([{ name: 'main.st', content: p.stSources.main }]);
+  });
+
+  it('artifact identity tracks deploy maps but ignores non-compile UI state', () => {
+    const p = proj({ stSources: { main: 'PROGRAM M\nEND_PROGRAM\n' } });
+    const a = buildArtifactKey(p);
+    p.watchExprs = ['main.x'];
+    expect(buildArtifactKey(p)).toBe(a);
+    p.deployMap = 'in 8\nout 8\n';
+    expect(buildArtifactKey(p)).not.toBe(a);
   });
 
   it('notes a mixed ST/FBD project', () => {

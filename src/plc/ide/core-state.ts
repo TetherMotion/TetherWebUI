@@ -72,6 +72,7 @@ import type { ExplorerCtl } from './explorer';
 import type { StNavCtl } from './stnav';
 import type { ShellRenderCtl } from './shell-render';
 import type { ConfigureRunCtl } from './configure-run';
+import type { AutoBuildCtl } from './auto-build';
 import type { DeployCtl } from './deploy-ctl';
 import { LitElement } from 'lit';
 
@@ -175,9 +176,15 @@ export abstract class IdeCoreState extends LitElement {
   /** memoized palette groups for catalogLibs. */
   catGroups: ReturnType<typeof catalogGroups> = [];
   declare compiling: boolean;
+  /** which operation owns `compiling` — used only for toolbar wording. */
+  compileActivity?: 'check' | 'build';
+  /** diagnostics came from the automatic builder — they update the
+      problems list/editor lint but must not keep snapping the dock open
+      while the user is typing incomplete code. */
+  diagsAuto = false;
   /** persistent last-compile result — the 3 s flash() toast was too
       easy to miss; this chip stays until the next check/build */
-  declare compileStatus?: { ok: boolean; errors: number; at: number };
+  declare compileStatus?: { ok: boolean; errors: number; at: number; kind?: 'check' | 'build' };
   declare dbg?: DbgState;
   declare dbgSym?: DbgSym;
   declare dbgHex?: string;
@@ -211,6 +218,7 @@ export abstract class IdeCoreState extends LitElement {
   stnavCtl!: StNavCtl;
   shellRenderCtl!: ShellRenderCtl;
   configureCtl!: ConfigureRunCtl;
+  autoBuildCtl!: AutoBuildCtl;
   deployCtl!: DeployCtl;
   declare historyOpen: boolean;
   /** modal single-line input — replaces window.prompt so renames stay

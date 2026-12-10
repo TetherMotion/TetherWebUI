@@ -21,6 +21,12 @@ export interface PlcProject {
   fbd: FbdProject;
   /** POU name → ST source text (POUs written in ST, not the FBD model). */
   stSources: Record<string, string>;
+  /** stSources entries auto-attached from the backend library catalog.
+      They remain visible/editable in the IDE, but compile inputs omit
+      them while unmodified so the backend can resolve the library as a
+      binary `.tplc` package when one is available. Editing an entry
+      drops this marker and the customized source is compiled inline. */
+  autoLibs?: Record<string, { lib: string; file: string }>;
   /** POU name → temperature profile being edited for it (Curves pane). */
   curves?: Record<string, CurveProfile>;
   /** POU name → autotune configuration being edited for it (Curves pane). */
@@ -82,6 +88,10 @@ export function loadProject(): PlcProject {
           parsed.fileMap && typeof parsed.fileMap === 'object'
             ? (parsed.fileMap as Record<string, string>)
             : undefined,
+        autoLibs:
+          parsed.autoLibs && typeof parsed.autoLibs === 'object'
+            ? (parsed.autoLibs as Record<string, { lib: string; file: string }>)
+            : undefined,
         alarms: Array.isArray(parsed.alarms) ? parsed.alarms : undefined,
         watchExprs: Array.isArray(parsed.watchExprs)
           ? parsed.watchExprs.filter((x: unknown) => typeof x === 'string')
@@ -128,6 +138,10 @@ export function plcProjectFromJson(parsed: unknown): PlcProject | undefined {
         fileMap:
           u.fileMap && typeof u.fileMap === 'object'
             ? (u.fileMap as Record<string, string>)
+            : undefined,
+        autoLibs:
+          u.autoLibs && typeof u.autoLibs === 'object'
+            ? (u.autoLibs as Record<string, { lib: string; file: string }>)
             : undefined,
         alarms: Array.isArray(u.alarms) ? (u.alarms as never) : undefined,
         watchExprs: Array.isArray(u.watchExprs)

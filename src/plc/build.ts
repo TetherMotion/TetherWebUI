@@ -93,7 +93,9 @@ export function projectSources(project: PlcProject): {
   notes: string[];
 } {
   const notes: string[] = [];
-  const st = Object.entries(project.stSources).filter(([, s]) => s.trim().length > 0);
+  const st = Object.entries(project.stSources).filter(
+    ([name, s]) => s.trim().length > 0 && project.autoLibs?.[name] === undefined,
+  );
   const stNames = new Set(st.map(([name]) => name.toUpperCase()));
   const hasBody = (p: PlcProject['fbd']['pous'][number]) =>
     p.networks.some((n) => n.blocks.length > 0);
@@ -109,6 +111,17 @@ export function projectSources(project: PlcProject): {
   }
   files.push(...st.map(([name, content]) => ({ name: `${name}.st`, content })));
   return { files, notes };
+}
+
+/** Deployment-artifact identity: sources plus the deploy map injected
+    after compilation. Non-compile UI state deliberately does not
+    participate, so watch expressions or view edits never change the
+    artifact identity. */
+export function buildArtifactKey(project: PlcProject): string {
+  return JSON.stringify({
+    files: projectSources(project).files,
+    deployMap: project.deployMap ?? '',
+  });
 }
 
 /** run a compile meta-op; build=true returns the .tplc package too. */
@@ -134,6 +147,13 @@ export async function compileProject(
   };
 }
 
+export function bytesToBase64(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
 /** Inject a DEPLOY_MAP section (0x31) into a compiled .tplc package via
     the `pkgmap` meta-op (runs `tplcc pkg add-section`). */
 export async function injectDeployMap(
@@ -141,16 +161,18 @@ export async function injectDeployMap(
   pkg: Uint8Array,
   mapText: string,
 ): Promise<Uint8Array> {
-  const b64 = (bytes: Uint8Array) => {
-    let s = '';
-    for (let i = 0; i < bytes.length; i += 0x8000)
-      s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(s);
-  };
   const raw = await ch.meta<{ package?: string }>('pkgmap', {
-    package: b64(pkg),
+    package: bytesToBase64(pkg),
     map: mapText,
   });
   if (!raw.package) throw new Error('pkgmap: no package returned');
   return Uint8Array.from(atob(raw.package), (ch) => ch.charCodeAt(0));
+}
+
+/** Tell serve which package actually became the running program. The
+    auto-runtime supervisor freezes this for crash recovery; newer
+    automatic builds must not become live merely because the runtime
+    restarted. Best-effort: deployment itself is already committed. */
+export async function noteDeployedPackage(ch: MetaChannel, pkg: Uint8Array): Promise<void> {
+  await ch.meta('deployed', { package: bytesToBase64(pkg) });
 }

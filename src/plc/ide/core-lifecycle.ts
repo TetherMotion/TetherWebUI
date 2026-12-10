@@ -9,6 +9,7 @@ import {
   fetchLibSrc,
   libStem,
   projectLibRefs,
+  srcBase,
 } from '../catalog';
 import {
   loadTemplates,
@@ -23,6 +24,9 @@ import type { Activity, EditorTab, Pane } from './types';
 import { IdeCoreState } from './core-state';
 
 export abstract class IdeCoreLifecycle extends IdeCoreState {
+  private autoLibsMigrated = false;
+  private autoLibsRefreshed = false;
+
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
   protected abstract flushStEditors(...args: any[]): any;
@@ -36,6 +40,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
     /* persist into the backend project manifest (best-effort,
        fire-and-forget — no project open / backend down = no-op) */
     void saveProjectRemote(this.ctl, this.project).catch(() => {});
+    this.autoBuildCtl?.schedule();
     this.requestUpdate();
   }
 
@@ -103,7 +108,11 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
             ?disabled=${this.compiling}
             @click=${() => void this.onCheck()}
           >
-            ${this.compiling ? 'checking…' : html`${icon('clipboard-check')} check`}
+            ${this.compiling
+              ? this.compileActivity === 'build'
+                ? 'building…'
+                : 'checking…'
+              : html`${icon('clipboard-check')} check`}
           </button>
           ${this.status ? html`<span class="plc-status">${this.status}</span>` : nothing}
           ${this.persistCtl.suspendedTasksChip()}
@@ -111,9 +120,10 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
             this.compileStatus
               ? html`<span
                   class="plc-ckstat ${this.compileStatus.ok ? 'plc-ok' : 'fbd-warn'}"
-                  title="last compile-check result — persists until the next check or build"
-                  >check ${this.compileStatus.ok ? '✓' : `✗ ${this.compileStatus.errors} error(s)`}
-                  · ${new Date(this.compileStatus.at).toLocaleTimeString()}</span
+                  title="last compile result — automatic builds refresh it after edits"
+                  >${this.compileStatus.kind === 'build' ? 'build' : 'check'}
+                  ${this.compileStatus.ok ? '✓' : `✗ ${this.compileStatus.errors} error(s)`} ·
+                  ${new Date(this.compileStatus.at).toLocaleTimeString()}</span
                 >`
               : nothing
           }
@@ -240,6 +250,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
        and the one-shot manifest.ui → project hydrate all live inside
        refreshCtl — without this they only ran on Deploy/Events visits */
     void this.deployCtl.refreshCtl();
+    this.autoBuildCtl?.schedule(250);
     /* first-run guidance: offer project templates on a fresh empty
        project until the user picks one, starts blank, or opts out */
     if (this.project.fbd.pous.length === 0 && tplPickerWanted(sessionStorage, localStorage)) {
@@ -267,6 +278,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
     const { instantiateTemplate } = await loadTemplates();
     this.project = instantiateTemplate(t);
     this.project.stSources = {};
+    this.project.autoLibs = undefined;
     this.selPou = this.project.fbd.pous[0]?.id ?? '';
     this.selNet = 0;
     this.tplPicker = false;
@@ -644,6 +656,66 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
     if (!this.catalogLibs?.length) await this.loadCatalog();
     const libs = this.catalogLibs ?? [];
     if (!libs.length) return;
+    /* Projects saved before autoLibs existed carry the same attached
+       library text without a marker. Once per session, compare those
+       copies with the backend catalog and mark exact matches; edited or
+       manually frozen copies stay inline compile inputs. */
+    if (!this.autoLibsMigrated) {
+      this.autoLibsMigrated = true;
+      let migrated = false;
+      for (const stem of Object.keys(this.project.stSources)) {
+        if (this.project.autoLibs?.[stem] || this.project.fileMap?.[stem]) continue;
+        for (const l of libs) {
+          const file = [
+            ...new Set(l.catalog.blocks.map((b) => srcBase(b.file)).filter(Boolean)),
+          ].find((f) => libStem(f).toUpperCase() === stem.toUpperCase());
+          if (!file) continue;
+          const text = await fetchLibSrc(this.ctl, l.name, file);
+          if (text !== undefined && text === this.project.stSources[stem]) {
+            (this.project.autoLibs ??= {})[stem] = { lib: l.name, file };
+            migrated = true;
+          }
+          break;
+        }
+      }
+      if (migrated) this.save();
+    }
+    /* Auto-attached sources are cache/documentation of backend libraries,
+       not frozen project sources. If this backend no longer provides one
+       (project moved to another host), drop the marker once so the
+       embedded copy becomes the compile input again. */
+    if (this.project.autoLibs) {
+      let repaired = false;
+      for (const [stem, meta] of Object.entries(this.project.autoLibs)) {
+        const available = libs.some(
+          (l) =>
+            l.name === meta.lib &&
+            l.catalog.blocks.some((b) => srcBase(b.file) === srcBase(meta.file)),
+        );
+        if (!available || this.project.fileMap?.[stem]) {
+          delete this.project.autoLibs[stem];
+          repaired = true;
+        }
+      }
+      /* The embedded text is a viewing cache, not the compile input.
+         Refresh it once per session so it cannot drift misleadingly from
+         the backend library that actually resolves the reference. Any
+         user edit drops the marker before this point, so this never
+         overwrites customized sources. */
+      if (!this.autoLibsRefreshed) {
+        this.autoLibsRefreshed = true;
+        for (const [stem, meta] of Object.entries(this.project.autoLibs ?? {})) {
+          if (this.project.fileMap?.[stem]) continue;
+          const text = await fetchLibSrc(this.ctl, meta.lib, meta.file);
+          if (text !== undefined && text !== this.project.stSources[stem]) {
+            this.project.stSources[stem] = text;
+            repaired = true;
+          }
+        }
+      }
+      if (!Object.keys(this.project.autoLibs).length) this.project.autoLibs = undefined;
+      if (repaired) this.save();
+    }
     const added: string[] = [];
     for (const ref of projectLibRefs(this.project.fbd, this.project.stSources)) {
       const src = blockSource(libs, ref);
@@ -656,6 +728,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
       const text = await fetchLibSrc(this.ctl, src.lib, src.file);
       if (text) {
         this.project.stSources[stem] = text;
+        (this.project.autoLibs ??= {})[stem] = { lib: src.lib, file: src.file };
         added.push(stem);
       }
     }
@@ -671,6 +744,7 @@ export abstract class IdeCoreLifecycle extends IdeCoreState {
   }
 
   disconnectedCallback(): void {
+    this.autoBuildCtl?.cancel();
     this.removeEventListener('keydown', this.onGlobalKey);
     this.unsubs.forEach((u) => u());
     this.unsubs = [];
