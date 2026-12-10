@@ -118,4 +118,21 @@ describe('AutoBuildCtl', () => {
     expect(be.calls.deployed).toBe(1);
     el.autoBuildCtl.cancel();
   });
+
+  it('skips blank projects instead of surfacing no-program noise', async () => {
+    vi.useFakeTimers();
+    const el = makeIde();
+    el.project.stSources = {};
+    const be = mockBackend();
+    el.ctl = { meta: be.meta } as never;
+    /* pretend an earlier build had results — deleting the last POU
+       must clear them rather than leave a stale green/red chip */
+    el.compileStatus = { ok: false, errors: 1, at: Date.now(), kind: 'build' };
+    el.autoBuildCtl.schedule(0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(be.calls.compile).toBe(0);
+    expect(el.compileStatus).toBeUndefined();
+    expect(el.diags).toEqual([]);
+    el.autoBuildCtl.cancel();
+  });
 });

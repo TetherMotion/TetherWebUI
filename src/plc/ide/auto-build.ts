@@ -5,7 +5,7 @@
  * backend. It deliberately does NOT deploy: replacing a running program
  * resets cyclic state and remains an explicit user decision.
  */
-import { buildArtifactKey, compileProject, injectDeployMap } from '../build';
+import { buildArtifactKey, compileProject, hasCompileContent, injectDeployMap } from '../build';
 import type { TetherPlcIde } from '../plc-ide';
 
 export class AutoBuildCtl {
@@ -72,6 +72,17 @@ export class AutoBuildCtl {
     try {
       this.host.flushStEditors();
       await this.host.ensureLibSources();
+      /* A blank project has nothing a compiler could turn into a
+         program — building it only produces `no PROGRAM found` noise
+         on a fresh canvas. Clear stale results from deleted content
+         instead. */
+      if (!hasCompileContent(this.host.project)) {
+        this.host.diags = [];
+        this.host.compileStatus = undefined;
+        this.package = undefined;
+        this.lastKey = '';
+        return;
+      }
       key = buildArtifactKey(this.host.project);
       const r = await compileProject(this.host.ctl, this.host.project, true);
       this.host.diagsAuto = true;

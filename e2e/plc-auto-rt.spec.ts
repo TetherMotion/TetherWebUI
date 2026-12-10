@@ -28,7 +28,7 @@ test.describe('auto runtime', () => {
     await expect(runstate).toContainText('running', { timeout: 90_000 });
 
     /* and the runtime is really up — the run header's rt line */
-    await expect(page.locator('.plc-dim', { hasText: 'rt: up' })).toBeVisible({
+    await expect(page.locator('.plc-dim', { hasText: 'runtime up' })).toBeVisible({
       timeout: 30_000,
     });
 

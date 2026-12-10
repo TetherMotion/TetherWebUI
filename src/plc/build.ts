@@ -113,6 +113,23 @@ export function projectSources(project: PlcProject): {
   return { files, notes };
 }
 
+/** True when the project has anything a compiler could turn into a
+    program: FBD content or user-authored ST. Auto-attached library
+    copies do not count — they are dependencies, not project code. A
+    blank project compiles to `no PROGRAM found`, which is noise on a
+    fresh canvas, so the automatic builder skips it instead. */
+export function hasCompileContent(project: PlcProject): boolean {
+  if (
+    project.fbd.pous.length > 0 ||
+    project.fbd.global_vars.length > 0 ||
+    project.fbd.tasks.length > 0
+  )
+    return true;
+  return Object.entries(project.stSources).some(
+    ([name, s]) => s.trim().length > 0 && project.autoLibs?.[name] === undefined,
+  );
+}
+
 /** Deployment-artifact identity: sources plus the deploy map injected
     after compilation. Non-compile UI state deliberately does not
     participate, so watch expressions or view edits never change the

@@ -61,6 +61,12 @@ mkdirSync(e2eServeCwd, { recursive: true });
    forces supervision on even though --ctl names the socket explicitly. */
 const e2eAutoCwd = '/tmp/tplc-e2e-auto-cwd';
 mkdirSync(e2eAutoCwd, { recursive: true });
+/* autobuild boot-stopped verification gets its OWN auto-rt backend:
+   the assertions need a serve instance on which nothing was ever
+   deployed (once a `deployed` meta-op lands, crash restarts boot
+   running — the behavior :18090 exercises). */
+const e2eAutobootCwd = '/tmp/tplc-e2e-autoboot-cwd';
+mkdirSync(e2eAutobootCwd, { recursive: true });
 
 const plcE2E = existsSync(webDashboard) && existsSync(tplc) && existsSync(tplcc);
 /* live-runtime stack: real tether-plc + tplc serve on :8090 (plc-live.spec) */
@@ -111,6 +117,19 @@ export default defineConfig({
                tether-plc itself (no runtime was ever started). */
             command: `cd ${e2eAutoCwd} && ${tplc} serve --port 18090 --ctl ${tplcRoot}/build/.e2e-auto.ctl --auto-rt --tplcc ${tplcc} --tplccd "" --no-webui ${libdirs.join(' ')}`,
             url: 'http://127.0.0.1:18090/health',
+            timeout: 20_000,
+            reuseExistingServer: !process.env.CI,
+          },
+        ]
+      : []),
+    ...(autoRtE2E
+      ? [
+          {
+            /* autobuild boot-stopped backend on :18091 — never deployed
+               to, so automatic builds may only ever bootstrap a STOPPED
+               runtime here (plc-autobuild.spec). */
+            command: `cd ${e2eAutobootCwd} && ${tplc} serve --port 18091 --ctl ${tplcRoot}/build/.e2e-autoboot.ctl --auto-rt --tplcc ${tplcc} --tplccd "" --no-webui ${libdirs.join(' ')}`,
+            url: 'http://127.0.0.1:18091/health',
             timeout: 20_000,
             reuseExistingServer: !process.env.CI,
           },
