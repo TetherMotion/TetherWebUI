@@ -1695,6 +1695,45 @@ tile-frame {
   width: 160px;
 }
 
+.time-literal-help {
+  display: inline-block;
+  max-width: 190px;
+  font-size: 9px;
+  color: var(--text-muted);
+}
+
+.time-literal-help summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 0 4px;
+  border: 1px solid var(--glass-border, #334);
+  border-radius: 5px;
+}
+
+.time-literal-help summary::-webkit-details-marker {
+  display: none;
+}
+
+.time-literal-help summary::before {
+  content: '?';
+  margin-right: 2px;
+}
+
+.time-literal-help summary:hover {
+  color: var(--text);
+  border-color: var(--blue, #7ab);
+}
+
+.time-literal-help-body {
+  margin-top: 3px;
+  padding: 4px 6px;
+  border: 1px solid var(--glass-border, #334);
+  border-radius: 5px;
+  background: var(--input-bg, #16181d);
+  line-height: 1.35;
+  white-space: normal;
+}
+
 .fbd-in.invalid,
 .ld-paramin.invalid {
   border-color: var(--danger, #f66);

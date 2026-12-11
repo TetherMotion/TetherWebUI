@@ -11,6 +11,7 @@
 import { Block, IfaceVar, Pou } from './model';
 import type { PaletteItem } from './palette';
 import { blockSig, type PinSig } from './sigs';
+import { TIME_LITERAL_FORMAT_DOC } from './duration';
 
 export interface BlockDocPin {
   name: string;
@@ -63,19 +64,19 @@ const BUILTIN_PIN_TY: Record<string, Record<string, string>> = {
 const BUILTIN_PIN_DESC: Record<string, Record<string, string>> = {
   TON: {
     IN: 'input — a rising edge starts timing, a falling edge resets Q and ET',
-    PT: 'preset time — how long IN must be TRUE before Q turns on',
+    PT: `preset time — how long IN must be TRUE before Q turns on. ${TIME_LITERAL_FORMAT_DOC}`,
     Q: 'TRUE once IN has been continuously TRUE for PT',
     ET: 'elapsed time — runs while IN is TRUE, capped at PT',
   },
   TOF: {
     IN: 'input — TRUE sets Q immediately; the falling edge starts the off-delay',
-    PT: 'preset time — how long Q stays on after IN falls',
+    PT: `preset time — how long Q stays on after IN falls. ${TIME_LITERAL_FORMAT_DOC}`,
     Q: 'TRUE while IN is TRUE and for PT after it fell',
     ET: 'elapsed time since IN fell — reset while IN is TRUE',
   },
   TP: {
     IN: 'trigger — a rising edge starts the pulse',
-    PT: 'pulse duration',
+    PT: `pulse duration. ${TIME_LITERAL_FORMAT_DOC}`,
     Q: 'TRUE for exactly PT after the trigger, however IN behaves',
     ET: 'elapsed time inside the current pulse',
   },

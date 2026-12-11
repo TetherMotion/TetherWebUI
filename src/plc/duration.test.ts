@@ -4,6 +4,8 @@ import {
   parseDurationNs,
   parseTimeLiteralNs,
   TIME_LITERAL_HINT,
+  TIME_LITERAL_HELP_LINES,
+  TIME_LITERAL_TITLE,
 } from './duration';
 
 describe('duration literals', () => {
@@ -25,8 +27,18 @@ describe('duration literals', () => {
     expect(parseDurationNs('3sec')).toBe(3_000_000_000n);
     expect(parseDurationNs('250µs')).toBe(250_000n);
     expect(parseDurationNs('1e2ms')).toBe(100_000_000n);
+    expect(parseDurationNs('1w')).toBe(604_800_000_000_000n);
     expect(parseDurationNs('PT3S')).toBe(3_000_000_000n);
     expect(parseTimeLiteralNs('T#-3s')).toBe(-3_000_000_000n);
+  });
+
+  it('publishes expanded format documentation for pin editors', () => {
+    expect(TIME_LITERAL_HELP_LINES.join('\n')).toContain('1h30m');
+    expect(TIME_LITERAL_HELP_LINES.join('\n')).toContain('PT3S');
+    expect(TIME_LITERAL_HELP_LINES.join('\n')).toContain('T#200ms');
+    expect(TIME_LITERAL_HELP_LINES.join('\n')).toContain('nanoseconds');
+    expect(TIME_LITERAL_TITLE).toContain(TIME_LITERAL_HINT);
+    expect(TIME_LITERAL_TITLE.split('\n').length).toBeGreaterThan(1);
   });
 
   it('rejects malformed or overflowing durations', () => {

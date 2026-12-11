@@ -94,6 +94,9 @@ describe('ld-canvas TIME params', () => {
     expect(pt).toBeTruthy();
     expect(pt.placeholder).toContain('3s');
     expect(pt.title).toContain('1h30m');
+    const help = cv.querySelector('details.time-literal-help')!;
+    expect(help).toBeTruthy();
+    expect(help.textContent).toContain('500ms');
 
     pt.value = '3s';
     pt.dispatchEvent(new Event('change'));

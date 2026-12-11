@@ -19,7 +19,8 @@ import { Block, Comment, Jump, Label, Network, Pou, ReturnMarker, VarRole, Wire,
 import { probeKeys, resolveKey, varKeys } from './mon';
 import { BUILTIN_FB_NAMES, blockSig, builtinFbSig } from './sigs';
 import { declaredPins } from './types';
-import { isValidTimeLiteral, TIME_LITERAL_HINT } from './duration';
+import { isValidTimeLiteral, TIME_LITERAL_TITLE } from './duration';
+import './duration-help';
 import { showContextMenu } from '../ctxmenu';
 
 const GRID = 28;          // px per grid step
@@ -1068,10 +1069,10 @@ export class LdCanvas extends LitElement {
     const badTime = isTime && !!cur.trim() && !isValidTimeLiteral(cur);
     const title = isTime
       ? badTime
-        ? `invalid TIME literal — ${TIME_LITERAL_HINT}`
-        : `${pin}: ${TIME_LITERAL_HINT}`
+        ? `invalid TIME literal — ${TIME_LITERAL_TITLE}`
+        : `${pin}: ${TIME_LITERAL_TITLE}`
       : `${pin} literal — unbound inputs hold their default`;
-    return html`<input
+    const input = html`<input
       class="${cls} ${badTime ? 'invalid' : ''}"
       .value=${cur}
       placeholder=${isTime ? '3s / T#200ms' : 'literal'}
@@ -1083,6 +1084,11 @@ export class LdCanvas extends LitElement {
           else delete x.params[pin];
         })}
       @pointerdown=${(e: PointerEvent) => e.stopPropagation()} />`;
+    return isTime
+      ? html`<span class="ld-timeinput" @pointerdown=${(e: PointerEvent) => e.stopPropagation()}>
+          ${input}<time-literal-help />
+        </span>`
+      : input;
   }
 
   private editDialog(): TemplateResult | typeof nothing {

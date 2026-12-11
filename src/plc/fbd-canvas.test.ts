@@ -985,12 +985,20 @@ describe('fbd-canvas', () => {
     const inRow = [...rows].find((r) => r.querySelector('.fbd-pname')?.textContent === 'IN')!;
     const cb = inRow.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     expect(cb).toBeTruthy();
+    const ptRow = [...rows].find((r) => r.querySelector('.fbd-pname')?.textContent === 'PT')!;
+    expect(ptRow.querySelector('.fbd-pdesc')?.textContent).toContain('3s');
+    expect(ptRow.querySelector('.fbd-pdesc')?.textContent).toContain('T#3s');
     const pt = pp.querySelector<HTMLInputElement>('input.fbd-in')!;
     expect(pt.value).toBe('T#200ms');
     // pin rows carry the builtin description
     expect(inRow.querySelector('.fbd-pdesc')?.textContent).toContain('rising edge');
     expect(pt.placeholder).toContain('3s');
     expect(pt.title).toContain('1h30m');
+    expect(pt.title).toContain('T#200ms');
+    const help = pp.querySelector('details.time-literal-help')!;
+    expect(help).toBeTruthy();
+    expect(help.textContent).toContain('500ms');
+    expect(help.textContent).toContain('nanoseconds');
     // editing writes params[PT]; shorthand is accepted verbatim
     pt.value = '3s';
     pt.dispatchEvent(new Event('change'));

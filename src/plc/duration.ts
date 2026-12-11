@@ -7,7 +7,24 @@
  * common long unit spellings are accepted.
  */
 export const TIME_LITERAL_HINT =
-  'TIME accepts 3s, 500ms, 1h30m, PT3S or T#3s (units ns/us/ms/s/m/h/d)';
+  'TIME accepts 3s, 500ms, 1h30m, PT3S or T#3s (units ns/us/ms/s/m/h/d/w)';
+export const TIME_LITERAL_FORMAT_DOC =
+  'Duration syntax: 3s, 500ms, 1.5s, 1h30m, PT3S or T#3s (units ns/us/ms/s/m/h/d/w).';
+export const TIME_LITERAL_EXAMPLES = [
+  '3s',
+  '500ms',
+  '1.5s',
+  '1h30m',
+  'PT3S',
+  'T#200ms',
+] as const;
+export const TIME_LITERAL_HELP_LINES = [
+  `Examples: ${TIME_LITERAL_EXAMPLES.join(' · ')}`,
+  'Units: ns, us/µs, ms, s, m, h, d, w — long forms like minutes, hours, days, and weeks also work.',
+  'Case-insensitive; spaces and underscores are ignored.',
+  'A bare integer is interpreted as nanoseconds; canonical IEC forms are T#3s or TIME#3s.',
+] as const;
+export const TIME_LITERAL_TITLE = [TIME_LITERAL_HINT, '', ...TIME_LITERAL_HELP_LINES].join('\n');
 
 const UNIT_NS: Record<string, number> = {
   ns: 1,

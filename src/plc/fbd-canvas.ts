@@ -30,7 +30,8 @@ import {
   type PaletteItem,
 } from './palette';
 import { coerce, declaredPins, inferNetwork, tyName, type Inference, type Ty, type TypeIssue } from './types';
-import { isValidTimeLiteral, TIME_LITERAL_HINT } from './duration';
+import { isValidTimeLiteral, TIME_LITERAL_HINT, TIME_LITERAL_TITLE } from './duration';
+import './duration-help';
 import {
   deviceChannelPins,
   deviceStDecls,
@@ -3438,12 +3439,15 @@ export class FbdCanvas extends LitElement {
         const isTime = ty?.k === 'time';
         const badTime = isTime && !!cur?.trim() && !isValidTimeLiteral(cur);
         const timeTitle = badTime
-          ? `invalid TIME literal — ${TIME_LITERAL_HINT}`
-          : `${key}: ${TIME_LITERAL_HINT}`;
-        widget = html`<input class="fbd-in ${badTime ? 'invalid' : ''}" .value=${cur ?? ''}
+          ? `invalid TIME literal — ${TIME_LITERAL_TITLE}`
+          : `${key}: ${TIME_LITERAL_TITLE}`;
+        const input = html`<input class="fbd-in ${badTime ? 'invalid' : ''}" .value=${cur ?? ''}
           placeholder=${isTime ? '3s / T#200ms' : ty ? tname : 'literal'}
           title=${isTime ? timeTitle : ''}
           @change=${(e: Event) => setParam((e.target as HTMLInputElement).value)} />`;
+        widget = isTime
+          ? html`<span class="fbd-timeinput">${input}<time-literal-help /></span>`
+          : input;
       }
       return html`<tr>
         ${canCompact ? html`<td class="fbd-viscell">${visCell(key, wiredIn.has(i))}</td>` : nothing}
