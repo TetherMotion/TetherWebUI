@@ -213,6 +213,26 @@ export const PALETTE: PaletteGroup[] = [
         'TP — pulse (IN, PT → Q, ET)',
         'Pulse timer. A rising edge on IN starts a PT-long pulse on Q; further edges during the pulse are ignored.',
       ),
+      fb(
+        'T_RETRIG',
+        'T_RETRIG — retriggerable pulse (IN, PT → Q, ET)',
+        'Retriggerable pulse timer. Each rising edge on IN restarts the PT-long pulse on Q, even while one is already running.',
+      ),
+      fb(
+        'T_BLINK',
+        'T_BLINK — oscillator (IN, PT → Q, ET)',
+        'Blinking timer. While IN is TRUE, Q toggles every PT (full cycle is 2×PT). ET counts time since the last Q edge.',
+      ),
+      fb(
+        'T_WATCHDOG',
+        'T_WATCHDOG — watchdog (IN, PT → Q, ET)',
+        'Watchdog timer. Q stays FALSE while IN produces rising edges at least every PT; Q turns TRUE when no edge has arrived for PT.',
+      ),
+      fb(
+        'T_ACCUM',
+        'T_ACCUM — accumulated on-time (IN, R, PT → Q, ET)',
+        'Accumulating timer. ET sums the time IN has been TRUE; R resets ET and Q. Q latches TRUE once ET reaches PT.',
+      ),
     ],
   },
   {

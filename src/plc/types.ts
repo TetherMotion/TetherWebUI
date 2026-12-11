@@ -231,6 +231,47 @@ const BUILTIN_TYS: Record<string, { ins: [string, Ty][]; outs: [string, Ty][] }>
       ['ET', TIME],
     ],
   },
+  T_RETRIG: {
+    ins: [
+      ['IN', BOOL],
+      ['PT', TIME],
+    ],
+    outs: [
+      ['Q', BOOL],
+      ['ET', TIME],
+    ],
+  },
+  T_BLINK: {
+    ins: [
+      ['IN', BOOL],
+      ['PT', TIME],
+    ],
+    outs: [
+      ['Q', BOOL],
+      ['ET', TIME],
+    ],
+  },
+  T_WATCHDOG: {
+    ins: [
+      ['IN', BOOL],
+      ['PT', TIME],
+    ],
+    outs: [
+      ['Q', BOOL],
+      ['ET', TIME],
+    ],
+  },
+  T_ACCUM: {
+    ins: [
+      ['IN', BOOL],
+      ['R', BOOL],
+      ['PT', TIME],
+    ],
+    outs: [
+      ['Q', BOOL],
+      ['ET', TIME],
+    ],
+  },
   R_TRIG: { ins: [['CLK', BOOL]], outs: [['Q', BOOL]] },
   F_TRIG: { ins: [['CLK', BOOL]], outs: [['Q', BOOL]] },
   CTU: {

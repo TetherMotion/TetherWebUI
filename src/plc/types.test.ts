@@ -316,7 +316,22 @@ describe('palette', () => {
       'ROR',
     ])
       expect(types).toContain(op);
-    for (const fb of ['TON', 'TOF', 'TP', 'R_TRIG', 'F_TRIG', 'SR', 'RS', 'CTU', 'CTD', 'CTUD'])
+    for (const fb of [
+      'TON',
+      'TOF',
+      'TP',
+      'T_RETRIG',
+      'T_BLINK',
+      'T_WATCHDOG',
+      'T_ACCUM',
+      'R_TRIG',
+      'F_TRIG',
+      'SR',
+      'RS',
+      'CTU',
+      'CTD',
+      'CTUD',
+    ])
       expect(types).toContain(fb);
   });
 
