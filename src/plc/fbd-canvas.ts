@@ -29,7 +29,16 @@ import {
   type PaletteGroup,
   type PaletteItem,
 } from './palette';
-import { coerce, declaredPins, inferNetwork, tyName, type Inference, type Ty, type TypeIssue } from './types';
+import {
+  coerce,
+  declaredPins,
+  inferNetwork,
+  tyClass,
+  tyName,
+  type Inference,
+  type Ty,
+  type TypeIssue,
+} from './types';
 import { isValidTimeLiteral, TIME_LITERAL_HINT, TIME_LITERAL_TITLE } from './duration';
 import './duration-help';
 import {
@@ -3924,8 +3933,10 @@ export class FbdCanvas extends LitElement {
     const flagged = this.diags?.some(
       (d) => d.fbd && d.fbd.node === b.id && d.fbd.sheet === this.netIndex,
     );
+    const pinTyRaw = (dir: 'in' | 'out', i: number): Ty | undefined =>
+      this.inf?.pin.get(`${b.id}:${dir}:${i}`);
     const pinTy = (dir: 'in' | 'out', i: number): string => {
-      const t = this.inf?.pin.get(`${b.id}:${dir}:${i}`);
+      const t = pinTyRaw(dir, i);
       return t ? tyName(t) : '';
     };
     const bad = (pin?: string): boolean =>
@@ -3990,7 +4001,7 @@ export class FbdCanvas extends LitElement {
           const pvShow =
             pv !== undefined ? (pv.length > 14 ? `${pv.slice(0, 13)}…` : pv) : undefined;
           return svg`
-            <circle class="fbd-pin in ${pinCls(pn, 'in', i)}${pv !== undefined ? ' hasparam' : ''}" cx="0" cy="${ROW + row * ROW + ROW / 2}" r="${PIN_R}"
+            <circle class="fbd-pin in ${pinCls(pn, 'in', i)} ${tyClass(pinTyRaw('in', i))}${pv !== undefined ? ' hasparam' : ''}" cx="0" cy="${ROW + row * ROW + ROW / 2}" r="${PIN_R}"
               data-node="${b.id}" data-pin="${i}"
               @pointerdown=${(e: PointerEvent) => e.stopPropagation()}
               @pointerup=${(e: PointerEvent) => this.onInPinUp(e, b, i)}
@@ -4012,7 +4023,7 @@ export class FbdCanvas extends LitElement {
           const v = pn ? liveOf(pn) : undefined;
           const tip = pinTip(b, pn, t, 'out', i);
           return svg`
-            <circle class="fbd-pin out ${pinCls(pn, 'out', i)}" cx="${w}" cy="${ROW + row * ROW + ROW / 2}" r="${PIN_R}"
+            <circle class="fbd-pin out ${pinCls(pn, 'out', i)} ${tyClass(pinTyRaw('out', i))}" cx="${w}" cy="${ROW + row * ROW + ROW / 2}" r="${PIN_R}"
               data-node="${b.id}" data-pin="${i}"
               @pointerdown=${(e: PointerEvent) => this.onOutPinDown(e, b, i)}
               @contextmenu=${(e: MouseEvent) => this.onPinMenu(e, b, i, 'out')}>
@@ -4053,8 +4064,28 @@ export class FbdCanvas extends LitElement {
       return worst;
     };
     const bad = dstIssue();
+    /* net type: the source pin's type, falling back to the first typed
+       destination — drives the wire color and the hover tooltip */
+    const srcTy = this.inf?.pin.get(`${sb.id}:out:${Math.max(0, si)}`);
+    const dstTys = w.dsts.map((d) => {
+      const db = net.blocks.find((b) => b.id === d.block);
+      if (!db) return undefined;
+      return this.inf?.pin.get(`${db.id}:in:${Math.max(0, inIndex(db, d.port, this.pous))}`);
+    });
+    const wty = [srcTy, ...dstTys].find((t) => tyClass(t));
+    const seen = new Set<string>();
+    const tipParts: string[] = [];
+    for (const t of [srcTy, ...dstTys]) {
+      if (!t) continue;
+      const n = tyName(t);
+      if (!seen.has(n)) {
+        seen.add(n);
+        tipParts.push(n);
+      }
+    }
+    const tip = tipParts.join(' → ');
     return svg`
-      <g class="fbd-wire ${sel ? 'sel' : ''} ${w.probe ? 'probe' : ''} ${bad}"
+      <g class="fbd-wire ${sel ? 'sel' : ''} ${w.probe ? 'probe' : ''} ${bad} ${tyClass(wty)}"
          @pointerdown=${(e: PointerEvent) => {
            this.selWire = w.id;
            this.selIds = new Set();
@@ -4062,6 +4093,7 @@ export class FbdCanvas extends LitElement {
            e.stopPropagation();
          }}
          @contextmenu=${(e: MouseEvent) => this.onWireMenu(e, w)}>
+        ${tip ? svg`<title>${tip}</title>` : nothing}
         ${
           live !== undefined
             ? svg`<text class="fbd-live" x="${from.x + 8}" y="${from.y - 5}">${String(
@@ -4124,7 +4156,8 @@ export class FbdCanvas extends LitElement {
     const sb = net.blocks.find((b) => b.id === p.block);
     if (!sb) return nothing;
     const from = this.outPinPos(sb, p.port);
-    return svg`<line class="fbd-line pend" x1="${from.x}" y1="${from.y}" x2="${p.x}" y2="${p.y}"></line>`;
+    const ty = tyClass(this.inf?.pin.get(`${sb.id}:out:${p.port}`));
+    return svg`<line class="fbd-line pend ${ty}" x1="${from.x}" y1="${from.y}" x2="${p.x}" y2="${p.y}"></line>`;
   }
 
   private pendingRecSvg(net: Network) {
@@ -4149,7 +4182,20 @@ export class FbdCanvas extends LitElement {
       ax = fp.x; ay = fp.y;
     }
     const mx = (ax + r.x) / 2;
-    return svg`<polyline class="fbd-line pend" fill="none"
+    /* color the drag by the anchored end's type — the moving end is
+       still unknown until it lands */
+    let aty: Ty | undefined;
+    if (r.end === 'src') {
+      const d = w.dsts[r.di];
+      const db = d && net.blocks.find((b) => b.id === d.block);
+      if (db) aty = this.inf?.pin.get(`${db.id}:in:${Math.max(0, inIndex(db, d!.port, this.pous))}`);
+    } else {
+      const sb = net.blocks.find((b) => b.id === w.src.block);
+      if (!sb) return nothing;
+      const si = outIndex(sb, w.src.port, this.pous);
+      aty = this.inf?.pin.get(`${sb.id}:out:${Math.max(0, si)}`);
+    }
+    return svg`<polyline class="fbd-line pend ${tyClass(aty)}" fill="none"
       points="${ax},${ay} ${mx},${ay} ${mx},${r.y} ${r.x},${r.y}"></polyline>`;
   }
 

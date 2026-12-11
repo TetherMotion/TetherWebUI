@@ -332,6 +332,27 @@ describe('fbd-canvas', () => {
     cv.remove();
   });
 
+  it('color-codes pins and wires by inferred data type', async () => {
+    const { cv, pou } = mount();
+    await cv.updateComplete;
+    const net = pou.networks[0]!;
+    net.wires.push({ id: 9, src: { block: 1, port: 0 }, dsts: [{ block: 2, port: 0 }] });
+    cv.requestUpdate();
+    await cv.updateComplete;
+    // %IX0.0 seeds the variable out-pin as BOOL; the wire + both pins
+    // it touches pick up the ty-bool accent, and hovering the net
+    // shows the type name
+    const wire = cv.querySelector('.fbd-wire')!;
+    expect(wire.classList.contains('ty-bool')).toBe(true);
+    expect(wire.querySelector('title')?.textContent).toBe('BOOL');
+    const blocks = cv.querySelectorAll('.fbd-block');
+    expect(blocks[0]!.querySelector('.fbd-pin.out')!.classList.contains('ty-bool')).toBe(true);
+    expect(
+      blocks[1]!.querySelector('.fbd-pin.in[data-pin="0"]')!.classList.contains('ty-bool'),
+    ).toBe(true);
+    cv.remove();
+  });
+
   it('completes a drag wire when pointerup is retargeted to the svg', async () => {
     /* real browsers: setPointerCapture on the out-pin retargets pointerup
        so it bubbles to the svg, never reaching the in-pin — the canvas

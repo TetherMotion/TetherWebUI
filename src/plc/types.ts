@@ -105,6 +105,29 @@ export function tyName(t: Ty): string {
 
 export const isNum = (t: Ty): boolean => t.k === 'int' || t.k === 'real';
 
+/** Stable CSS class for a type's color coding (`ty-bool`, `ty-int`, …);
+    '' for any/unknown — those stay the muted default. */
+export function tyClass(t: Ty | undefined): string {
+  switch (t?.k) {
+    case 'bool':
+      return 'ty-bool';
+    case 'int':
+      return 'ty-int';
+    case 'real':
+      return 'ty-real';
+    case 'time':
+      return 'ty-time';
+    case 'str':
+      return 'ty-str';
+    case 'enum':
+    case 'array':
+    case 'fb':
+      return 'ty-comp';
+    default:
+      return '';
+  }
+}
+
 /** tplc-mir::ty::compatible — exact or enum→int. */
 export function compatible(a: Ty, b: Ty): boolean {
   if (a.k === b.k) {

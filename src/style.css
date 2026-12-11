@@ -41,6 +41,14 @@
   --accent-glow: rgba(0, 184, 138, 0.25);
   --accent-text-on: #ffffff;
 
+  /* FBD data-type accents — pin strokes + wire colors (boards.css) */
+  --ty-bool: #1d9e57;
+  --ty-int: #3a6fd8;
+  --ty-real: #c2620a;
+  --ty-time: #0e7c86;
+  --ty-str: #b0308a;
+  --ty-comp: #6b4fc4;
+
   /* Status */
   --status-offline: #d65555;
   --status-online: var(--mint);
@@ -100,6 +108,14 @@
   --blue: #78a9ff;
   --accent-glow: rgba(130, 244, 208, 0.3);
   --accent-text-on: #06131d;
+
+  /* FBD data-type accents — brightened for the dark canvas */
+  --ty-bool: #4fd08a;
+  --ty-int: #7ea6ff;
+  --ty-real: #f0a24a;
+  --ty-time: #3fc1cf;
+  --ty-str: #f07bc0;
+  --ty-comp: #a98bff;
 
   --status-offline: #ffb7b7;
   --status-online: var(--mint);

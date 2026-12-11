@@ -1597,6 +1597,28 @@ tile-frame {
   pointer-events: none;
 }
 
+/* data-type accents — pin strokes share the wire palette; any/unknown
+   types keep the muted default. Placed before .hasparam/.err/.warn so
+   those states keep precedence. */
+.fbd-pin.ty-bool {
+  stroke: var(--ty-bool);
+}
+.fbd-pin.ty-int {
+  stroke: var(--ty-int);
+}
+.fbd-pin.ty-real {
+  stroke: var(--ty-real);
+}
+.fbd-pin.ty-time {
+  stroke: var(--ty-time);
+}
+.fbd-pin.ty-str {
+  stroke: var(--ty-str);
+}
+.fbd-pin.ty-comp {
+  stroke: var(--ty-comp);
+}
+
 .fbd-pin.hasparam {
   stroke: var(--blue);
   cursor: not-allowed;
@@ -1613,19 +1635,47 @@ tile-frame {
   stroke-width: 1.5;
 }
 
+/* in-progress drags: dashed, mint until a type is known */
+.fbd-line.pend {
+  stroke: var(--mint);
+  stroke-dasharray: 4 3;
+}
+
+/* data-type accents — wires take the source pin's type color; the
+   pending line above loses its mint once a ty-* class lands */
+.fbd-wire.ty-bool .fbd-line,
+.fbd-line.ty-bool {
+  stroke: var(--ty-bool);
+}
+.fbd-wire.ty-int .fbd-line,
+.fbd-line.ty-int {
+  stroke: var(--ty-int);
+}
+.fbd-wire.ty-real .fbd-line,
+.fbd-line.ty-real {
+  stroke: var(--ty-real);
+}
+.fbd-wire.ty-time .fbd-line,
+.fbd-line.ty-time {
+  stroke: var(--ty-time);
+}
+.fbd-wire.ty-str .fbd-line,
+.fbd-line.ty-str {
+  stroke: var(--ty-str);
+}
+.fbd-wire.ty-comp .fbd-line,
+.fbd-line.ty-comp {
+  stroke: var(--ty-comp);
+}
+
 .fbd-wire.probe .fbd-line {
   stroke: var(--mint);
   stroke-dasharray: 4 2;
 }
 
+/* selection keeps the type color — only the weight changes */
 .fbd-wire.sel .fbd-line {
-  stroke: var(--blue);
   stroke-width: 2.5;
-}
-
-.fbd-line.pend {
-  stroke: var(--mint);
-  stroke-dasharray: 4 3;
 }
 
 .fbd-marquee {
@@ -2611,11 +2661,11 @@ tile-frame {
   stroke-width: 2.5;
 }
 
-.fbd-wire.err {
+.fbd-wire.err .fbd-line {
   stroke: #e5534b;
 }
 
-.fbd-wire.warn {
+.fbd-wire.warn .fbd-line {
   stroke: #d29922;
 }
 
