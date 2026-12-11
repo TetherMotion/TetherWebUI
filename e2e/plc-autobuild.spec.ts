@@ -8,9 +8,8 @@ import { act, edKind, newPou, openFreshIde, setStSource } from './plc-helpers';
    check/build click. These tests never press the compile buttons —
    the chip MUST appear by itself. */
 const tplcRoot = process.env.TPLC_ROOT ?? '..';
-/* dedicated auto-rt backend on which nothing is ever deployed — see
-   playwright.config.ts. Automatic builds may bootstrap a STOPPED ctl
-   endpoint there, but must never become a running program. */
+/* dedicated auto-rt backend used by the crash-recovery test — see
+   playwright.config.ts. */
 const AUTOBOOT_CTL = 'http://127.0.0.1:18091';
 const hasRt =
   existsSync(`${tplcRoot}/build/tether-plc`) && existsSync(`${tplcRoot}/build/tplc-image`);
@@ -109,27 +108,24 @@ test.describe('automatic builds', () => {
     await expect(chip(page)).toContainText('build ✓', { timeout: 60_000 });
   });
 
-  test('auto-runtime bootstraps STOPPED — automatic builds never go live by themselves', async ({
-    page,
-  }) => {
+  test('auto-runtime bootstraps RUNNING — the supervisor starts the program', async ({ page }) => {
     test.skip(!hasRt, 'needs build/tether-plc + build/tplc-image');
     await openFreshIde(page, AUTOBOOT_CTL);
     await newPou(page, 'program');
 
     /* the automatic build completes → last_pkg stashed → the
-       supervisor spawns tether-plc itself, but `--stopped`: it is a
-       ctl endpoint, not a live program. */
+       supervisor spawns tether-plc itself and the program boots
+       running (serve no longer injects --stopped). */
     await expect(chip(page)).toContainText('build ✓', { timeout: 60_000 });
     await act(page, 'Debug');
 
     const runstate = page.locator('.plc-runstate');
-    await expect(runstate).toContainText('stopped', { timeout: 90_000 });
+    await expect(runstate).toContainText('running', { timeout: 90_000 });
 
-    /* and it must STAY stopped — give the supervisor several of its
-       tick cycles to prove it never auto-starts undeployed logic. */
+    /* and it must STAY running — give the supervisor several of its
+       tick cycles to prove the boot is stable. */
     await page.waitForTimeout(6_000);
-    await expect(runstate).toContainText('stopped');
-    await expect(runstate).not.toContainText('running');
+    await expect(runstate).toContainText('running');
   });
 
   test('crash recovery boots the frozen DEPLOYED package, not a newer undeployed autobuild', async ({
@@ -145,7 +141,16 @@ test.describe('automatic builds', () => {
     await setStSource(page, 'PROGRAM POU1\nVAR r : LREAL; END_VAR\nr := 1.5;\nEND_PROGRAM\n');
     await waitAutobuild(page);
     await act(page, 'Debug');
-    await page.locator('button', { hasText: 'build & deploy' }).click();
+    await page.locator('button', { hasText: 'restart' }).click();
+    /* :18090 may still run a program from another spec — accept the
+       state-reset confirm if it appears */
+    const ok = page.locator('.plc-confirm-ok');
+    try {
+      await ok.waitFor({ state: 'visible', timeout: 3_000 });
+      await ok.click();
+    } catch {
+      /* nothing was running */
+    }
     const runstate = page.locator('.plc-runstate');
     await expect(runstate).toContainText('running', { timeout: 90_000 });
     const progLine = page.locator('.plc-runbar .plc-dim').first();

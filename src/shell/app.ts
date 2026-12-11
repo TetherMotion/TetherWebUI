@@ -318,11 +318,12 @@ export class TetherShell extends TileElement {
     const tiles = autoBoardTiles(entries);
     if (tiles.length <= 1) {
       /* guidance, not a dead-end error: the path is write logic →
-         build & deploy → come back — the catalog only exists once a
-         program runs */
+         start (builds + deploys) → come back — the catalog only
+         exists once a program runs */
       hub.toast(
         'No running PLC program yet — write logic in the Program activity, ' +
-          'build & deploy it, then create the Auto (PLC) board again: ' +
+          'press start (it builds and deploys automatically), then create ' +
+          'the Auto (PLC) board again: ' +
           'it derives its tiles from the live program catalog',
         'info',
       );
@@ -452,8 +453,8 @@ export class TetherShell extends TileElement {
         });
     const cmds: [string, string, string][] = [
       ['check', 'clipboard-check', 'compile + diagnose the project'],
-      ['deploy', 'save', 'build & deploy to the target'],
-      ['start', 'play', 'start the program'],
+      ['deploy', 'save', 'rebuild, redeploy and restart the program'],
+      ['start', 'play', 'deploy if needed and start the program'],
       ['stop', 'square', 'stop the program'],
       ['rollback', 'rotate-ccw', 'roll back the deployed program'],
       ['refresh', 'refresh-cw', 'refresh runtime state'],

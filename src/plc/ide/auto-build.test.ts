@@ -80,7 +80,7 @@ describe('AutoBuildCtl', () => {
     el.autoBuildCtl.cancel();
   });
 
-  it('build+deploy reuses the exact automatic package without recompiling', async () => {
+  it('start reuses the exact automatic package without recompiling', async () => {
     vi.useFakeTimers();
     const el = makeIde();
     el.project.deployMap = 'in 8\nout 8\n';
@@ -110,7 +110,7 @@ describe('AutoBuildCtl', () => {
     expect(be.calls.compile).toBe(1);
     expect(be.calls.pkgmap).toBe(1);
 
-    await el.deployCtl.onBuildDeploy();
+    await el.deployCtl.deployAndStart();
     expect(be.calls.compile).toBe(1);
     expect(be.calls.pkgmap).toBe(1);
     expect(deployed).toHaveLength(1);

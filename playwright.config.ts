@@ -113,8 +113,8 @@ export default defineConfig({
       ? [
           {
             /* auto-rt backend on :18090 — private ctl sock, runtime
-               supervision forced on.  Build & deploy must spawn
-               tether-plc itself (no runtime was ever started). */
+               supervision forced on.  Start must spawn tether-plc
+               itself (no runtime was ever started). */
             command: `cd ${e2eAutoCwd} && ${tplc} serve --port 18090 --ctl ${tplcRoot}/build/.e2e-auto.ctl --auto-rt --tplcc ${tplcc} --tplccd "" --no-webui ${libdirs.join(' ')}`,
             url: 'http://127.0.0.1:18090/health',
             timeout: 20_000,
@@ -125,9 +125,8 @@ export default defineConfig({
     ...(autoRtE2E
       ? [
           {
-            /* autobuild boot-stopped backend on :18091 — never deployed
-               to, so automatic builds may only ever bootstrap a STOPPED
-               runtime here (plc-autobuild.spec). */
+            /* autobuild boot backend on :18091 — automatic builds
+               bootstrap a RUNNING runtime here (plc-autobuild.spec). */
             command: `cd ${e2eAutobootCwd} && ${tplc} serve --port 18091 --ctl ${tplcRoot}/build/.e2e-autoboot.ctl --auto-rt --tplcc ${tplcc} --tplccd "" --no-webui ${libdirs.join(' ')}`,
             url: 'http://127.0.0.1:18091/health',
             timeout: 20_000,

@@ -1,13 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { act, newPou, openFreshIde, projectJson } from './plc-helpers';
 
-/* Whole-pipeline build tests: IDE Build & Deploy → serve compile
-   (tplcc) → .tplc package → deploy-map injection → ctl deploy frame.
-   These run against the no-runtime serve instance (default CTL_URL),
-   which is exactly the user's "ctl -1: ctl backend down" scenario:
-   the whole chain works, only the runtime boundary is missing — and
-   the user must get an actionable error, not a transport code. */
-test.describe('build & deploy pipeline', () => {
+/* Whole-pipeline start tests: IDE start/restart → auto-build package →
+   `deployed` meta-op → ctl deploy frame (live runtime) or auto-rt
+   supervisor spawn (no runtime yet).
+   These run against the no-runtime serve instance (default CTL_URL) —
+   an explicit --ctl target, so auto-rt is OFF and no runtime will ever
+   come up: the user must get an actionable error, not a transport code. */
+test.describe('start/restart pipeline', () => {
   test('compile succeeds end-to-end; missing runtime reports a clear error', async ({
     page,
   }) => {
@@ -15,11 +15,12 @@ test.describe('build & deploy pipeline', () => {
     await newPou(page, 'program');
     await act(page, 'Debug');
 
-    await page.locator('button', { hasText: 'build & deploy' }).click();
+    await page.locator('.plc-runbar button', { hasText: 'restart' }).click();
 
-    /* tplcc compile takes a few seconds; the deploy then hits the dead
-       ctl channel. The warning must be the actionable message — and
-       must never be the raw transport error again. */
+    /* tplcc compile takes a few seconds; deploy then freezes the
+       package via the `deployed` meta-op and waits for a runtime that
+       never comes (auto-rt disabled on this backend). The warning must
+       be the actionable message — and never the raw transport error. */
     const warn = page.locator('.fbd-warn');
     await expect(warn).toContainText('no runtime connected', { timeout: 90_000 });
     await expect(warn).not.toContainText('ctl -1');
@@ -31,17 +32,19 @@ test.describe('build & deploy pipeline', () => {
   });
 
   /* every ctl surface must map the transport error — not just the
-     build button. The run-header ops go through ctlOp → ctlErr. */
+     deploy button. The run-header ops go through ctlOp → ctlErr. */
   test('run-header ops report actionable errors, not transport codes', async ({
     page,
   }) => {
+    test.setTimeout(120_000);
     await openFreshIde(page);
+    await newPou(page, 'program');
     await act(page, 'Debug');
 
     await page.getByRole('button', { name: 'start', exact: true }).click();
 
     const warn = page.locator('.fbd-warn');
-    await expect(warn).toContainText('no runtime connected', { timeout: 15_000 });
+    await expect(warn).toContainText('no runtime connected', { timeout: 90_000 });
     await expect(warn).not.toContainText('ctl -1');
     await expect(warn).not.toContainText('ctl backend down');
   });

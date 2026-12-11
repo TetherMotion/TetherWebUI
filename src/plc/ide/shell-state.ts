@@ -186,10 +186,10 @@ export abstract class IdeShellState extends IdeCoreLifecycle {
         void this.onCheck();
         break;
       case 'deploy':
-        void this.deployCtl.onBuildDeploy();
+        void this.deployCtl.deployAndStart(true);
         break;
       case 'start':
-        this.deployCtl.ctlOp('start', () => this.ctl.progStart());
+        void this.deployCtl.deployAndStart();
         break;
       case 'stop':
         this.deployCtl.ctlOp('stop', () => this.ctl.progStop());

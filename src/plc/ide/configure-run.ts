@@ -120,8 +120,11 @@ export class ConfigureRunCtl {
        offer buttons that can only fail when the state is known */
     const running = p?.state === 1;
     const startTitle = running
-      ? 'program is already running — stop it first, or redeploy to restart it'
-      : 'start the deployed program on the target';
+      ? 'program is already running — use restart to redeploy it'
+      : 'deploy the latest package (built automatically on save) and start the program';
+    const restartTitle = running
+      ? 'rebuild, redeploy and restart — resets cyclic state'
+      : 'build and start the program';
     const stopTitle =
       p !== undefined && !running
         ? `program is ${state} — there is nothing to stop`
@@ -145,15 +148,7 @@ export class ConfigureRunCtl {
         <input type="file" id="plc-pkg" accept=".tplc" hidden @change=${this.host.deployCtl.onPkgFile} />
         <button
           class="chip-btn"
-          title="compile the project and deploy the .tplc package to the connected target"
-          ?disabled=${this.host.compiling}
-          @click=${() => void this.host.deployCtl.onBuildDeploy()}
-        >
-          ${this.host.compiling ? 'building…' : html`${icon('save')} build & deploy`}
-        </button>
-        <button
-          class="chip-btn"
-          title="deploy a pre-built .tplc package file instead of compiling"
+          title="deploy a pre-built .tplc package file instead of the auto-built project package"
           @click=${() => this.host.querySelector<HTMLInputElement>('#plc-pkg')?.click()}
         >
           ${icon('file-input')} .tplc…
@@ -162,9 +157,16 @@ export class ConfigureRunCtl {
           class="chip-btn"
           title=${startTitle}
           ?disabled=${running}
-          @click=${() => this.host.deployCtl.ctlOp('start', () => ctl.progStart())}
+          @click=${() => void this.host.deployCtl.deployAndStart()}
         >
           ${icon('play')} start
+        </button>
+        <button
+          class="chip-btn"
+          title=${restartTitle}
+          @click=${() => void this.host.deployCtl.deployAndStart(true)}
+        >
+          ${icon('refresh-cw')} restart
         </button>
         <button
           class="chip-btn"

@@ -362,7 +362,7 @@ export class InputSimCtl {
 
   /** Simulate — deterministic step-file runs against tether-plc-sim,
       no live target needed. Sources compile through the same path as
-      build&deploy; the sim runs server-side via the sim_run meta-op. */
+      start/restart; the sim runs server-side via the sim_run meta-op. */
   simulateSection(): TemplateResult {
     return html`
       <div class="tile-scroll">

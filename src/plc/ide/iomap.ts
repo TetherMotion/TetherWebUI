@@ -372,7 +372,7 @@ export class IoMapCtl {
         </button>
         <button
           class="chip-btn primary"
-          title="persist the map as an override — replaces the compiler-generated DEPLOY_MAP on build & deploy"
+          title="persist the map as an override — replaces the compiler-generated DEPLOY_MAP on start/restart"
           ?disabled=${!draft.trim()}
           @click=${() => this.onSaveMap()}
         >

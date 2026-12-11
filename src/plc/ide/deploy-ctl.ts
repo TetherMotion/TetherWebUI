@@ -1,78 +1,121 @@
 /** composition layer: build/deploy workflow, ctl event subscription and ctl operation helpers. */
-import { CtlError, ctlErrText, EV, PlcCtl } from '../ctl';
-import { compileProject, injectDeployMap, noteDeployedPackage } from '../build';
+import { ctlErrText, EV, PlcCtl } from '../ctl';
+import { buildArtifactKey, hasCompileContent, noteDeployedPackage } from '../build';
 import { loadRemoteProject, remoteProjectInfo, saveProject } from '../store';
 import type { TetherPlcIde } from '../plc-ide';
 
 export class DeployCtl {
   constructor(private host: TetherPlcIde) {}
-  async onBuildDeploy(): Promise<void> {
-    if (this.host.compiling) return;
-    this.host.compiling = true;
-    this.host.compileActivity = 'build';
+  /** artifact key of the package last handed to a runtime — lets
+      start skip a redundant redeploy when nothing changed. */
+  private deployedKey?: string;
+  private busy = false;
+
+  /**
+   * Deploy the latest auto-built package and ensure the program runs.
+   * force=true always redeploys (restart); otherwise an unchanged
+   * artifact only resumes a stopped program. Works against a live ctl
+   * backend (hot in-process swap) and with none (the serve auto-rt
+   * supervisor boots the frozen package running).
+   */
+  async deployAndStart(force = false): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
     this.host.ctlErr = '';
-    this.host.flushStEditors();
     try {
-      await this.host.ensureLibSources();
-      /* Automatic builds keep a deploy-ready package for the exact
-         current source+map identity. Reuse it: Build+Deploy becomes a
-         deploy action rather than a redundant second compile. */
-      const cachedPkg = this.host.autoBuildCtl.currentPackage();
-      const r = cachedPkg
-        ? { ok: true, errors: 0, diags: [], package: cachedPkg }
-        : await compileProject(this.host.ctl, this.host.project, true);
-      this.host.diagsAuto = false;
-      if (!cachedPkg) this.host.diags = r.diags;
-      this.host.compileStatus = { ok: r.ok, errors: r.errors, at: Date.now(), kind: 'build' };
-      if (!r.ok || !r.package) {
-        this.host.flash(r.ok ? 'build ok (no package)' : `build failed: ${r.errors} error(s)`);
+      /* pending editor text must reach project.stSources BEFORE the
+         artifact key is computed — a cached-package hit skips the
+         auto-build's own flush */
+      this.host.flushStEditors();
+      const pkg = await this.host.autoBuildCtl.buildNow();
+      if (!pkg) {
+        if (!hasCompileContent(this.host.project)) {
+          /* nothing to deploy — start still resumes whatever program
+             the target already runs (e.g. a package deployed outside
+             this project); restart has nothing to rebuild either */
+          const st = await this.host.ctl.progStatus().catch(() => undefined);
+          if (st !== undefined && st.name && st.state !== 1)
+            await this.host.ctl.progStart();
+          await this.refreshCtl();
+          return;
+        }
+        this.host.flash('build failed — see diagnostics');
         return;
       }
-      /* tplcc now embeds a generated DEPLOY_MAP in the package. Only an
-         explicitly saved/edited project map is injected here, as an
-         override of that compiler-generated default. */
-      /* saved deploy map → DEPLOY_MAP section (0x31) via the pkgmap meta-op */
-      let pkg = r.package;
-      if (
-        this.host.project.deployMap?.trim() &&
-        (!cachedPkg || this.host.autoBuildCtl.currentPackage() !== pkg)
-      ) {
-        this.host.flash('injecting deploy map…');
-        pkg = await injectDeployMap(this.host.ctl, pkg, this.host.project.deployMap);
+      const key = buildArtifactKey(this.host.project);
+      if (!force && this.deployedKey === key) {
+        /* same artifact already deployed — just resume. When the ctl
+           backend is gone (runtime restart in flight) fall through to
+           deployPackage, which waits for the supervisor to respawn. */
+        const st = await this.host.ctl.progStatus().catch(() => undefined);
+        if (st !== undefined && st.name) {
+          if (st.state !== 1) await this.host.ctl.progStart();
+          await this.refreshCtl();
+          return;
+        }
       }
       if (!(await this.confirmDeployRestart())) {
         this.host.flash('deploy cancelled — shadow run is the state-preserving path');
         return;
       }
       this.host.inputSimCtl.inputSimSyms.clear();
-      this.host.flash('deploying…');
-      this.host.deployFrac = 0;
-      const uuid = await this.host.ctl.deploy(pkg, 0, (f) => {
-        this.host.deployFrac = f;
-      });
-      this.host.deployFrac = undefined;
-      await this.activateDeployed(uuid);
-      void noteDeployedPackage(this.host.ctl, pkg).catch(() => {});
+      await this.deployPackage(pkg, key);
+      this.host.ctlErr = '';
       this.host.flash(
-        `deployed ${uuid.slice(0, 8)} — watch values in Debug → Watch, ` +
+        `deployed — watch values in Debug → Watch, ` +
           `toggle inputs in Debug → I/O Image → simulate inputs`,
       );
       await this.refreshCtl();
     } catch (e) {
-      const raw = e instanceof Error ? e.message : String(e);
-      /* the transport-level "ctl backend down" is meaningless to users —
-         the chain (compile → package → deploy request) worked; only the
-         runtime boundary is missing. Say what to do about it. */
-      this.host.ctlErr = /ctl backend down/.test(raw)
-        ? 'no runtime connected — the project compiled fine, but there is no PLC ' +
-          'runtime to deploy to. Start tether-plc / tplc run (or connect a ' +
-          'target), then deploy again.'
-        : ctlErrText(e);
+      this.host.ctlErr = ctlErrText(e);
+      this.host.requestUpdate();
     } finally {
-      this.host.compiling = false;
-      this.host.compileActivity = undefined;
+      this.busy = false;
       this.host.deployFrac = undefined;
     }
+  }
+
+  /**
+   * Hand a package to the runtime and make it the running program.
+   * Two topologies: a live ctl backend gets the hot in-process swap
+   * (DEPLOY_* → prepare → start, then the `deployed` freeze for crash
+   * recovery); no backend means the serve auto-rt supervisor must boot
+   * it — the `deployed` meta-op is the ONLY channel that tells serve
+   * what to boot when the package came from the cached auto-build
+   * (which never touches the compile meta-op), so it goes first and
+   * the supervisor boots the program running.
+   */
+  private async deployPackage(pkg: Uint8Array, key?: string): Promise<void> {
+    if (await this.host.ctl.health().catch(() => false)) {
+      this.host.flash('deploying…');
+      const uuid = await this.host.ctl.deploy(pkg, 0, (f) => {
+        this.host.deployFrac = f;
+        this.host.requestUpdate();
+      });
+      this.host.deployFrac = undefined;
+      await this.activateDeployed(uuid);
+      void noteDeployedPackage(this.host.ctl, pkg).catch(() => {});
+    } else {
+      await noteDeployedPackage(this.host.ctl, pkg);
+      this.host.flash('starting runtime…');
+      const deadline = Date.now() + 20_000;
+      let up = false;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 400));
+        if (await this.host.ctl.health().catch(() => false)) {
+          up = true;
+          break;
+        }
+      }
+      if (!up)
+        throw new Error(
+          'no runtime connected — the project is packaged and frozen for ' +
+            'the auto-rt supervisor, but no runtime came up. Start ' +
+            'tether-plc / tplc run (or connect a target), then try again.',
+        );
+      this.host.flash('runtime started — program running');
+    }
+    this.deployedKey = key;
   }
 
   /**
@@ -321,21 +364,15 @@ export class DeployCtl {
     const file = (e.target as HTMLInputElement).files?.[0];
     if (!file) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
-    this.host.deployFrac = 0;
     this.host.requestUpdate();
     try {
       if (!(await this.confirmDeployRestart())) {
         this.host.flash('deploy cancelled — shadow run is the state-preserving path');
         return;
       }
-      const uuid = await this.host.ctl.deploy(bytes, 0, (f) => {
-        this.host.deployFrac = f;
-        this.host.requestUpdate();
-      });
-      await this.activateDeployed(uuid);
-      void noteDeployedPackage(this.host.ctl, bytes).catch(() => {});
+      await this.deployPackage(bytes);
       this.host.ctlErr = '';
-      this.host.flash(`deployed ${file.name} → ${uuid.slice(0, 8)}`);
+      this.host.flash(`deployed ${file.name}`);
       await this.refreshCtl();
     } catch (e2) {
       this.host.ctlErr = `deploy: ${ctlErrText(e2)}`;

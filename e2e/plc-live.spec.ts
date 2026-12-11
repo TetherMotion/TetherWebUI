@@ -57,7 +57,7 @@ function progTable(page: Page) {
 }
 async function cyclesOf(page: Page): Promise<bigint> {
   const text = await progHead(page).locator('.plc-dim').textContent();
-  const m = /(\d+) cycles/.exec(text ?? '');
+  const m = /(\d+)\s+cycles/.exec(text ?? '');
   if (!m) throw new Error(`no cycles in status text: ${text}`);
   return BigInt(m[1]);
 }
@@ -76,7 +76,9 @@ async function cyclesAdvance(page: Page, prev: bigint): Promise<void> {
     .toBeGreaterThan(prev);
 }
 const progOps = (page: Page, name: string) =>
-  page.locator('.plc-runbar button', { hasText: name, exact: true });
+  /* accessible-name match: 'restart' contains 'start' as a substring,
+     and raw textContent keeps template whitespace */
+  page.locator('.plc-runbar').getByRole('button', { name, exact: true });
 
 /** accept the IDE's modal confirm if it appears — the IDE uses in-app
     modals, not native dialogs */
@@ -244,7 +246,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     /* deploy */
     await act(page, 'Debug');
     await pane(page, 'Run');
-    await clickAndConfirm(page, progOps(page, 'build & deploy'));
+    await clickAndConfirm(page, progOps(page, 'restart'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });
@@ -291,7 +293,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     );
     await act(page, 'Debug');
     await pane(page, 'Run');
-    await clickAndConfirm(page, progOps(page, 'build & deploy'));
+    await clickAndConfirm(page, progOps(page, 'restart'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });
@@ -350,7 +352,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     );
     await act(page, 'Debug');
     await pane(page, 'Run');
-    await clickAndConfirm(page, progOps(page, 'build & deploy'));
+    await clickAndConfirm(page, progOps(page, 'restart'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });
@@ -425,7 +427,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     await expect(page.locator('.st-bp-idle')).toHaveCount(0);
   });
 
-  test('build & deploy ships the project package to the live runtime', async ({
+  test('restart deploys the project package to the live runtime', async ({
     page,
   }) => {
     await openFreshIde(page, LIVE_CTL);
@@ -446,7 +448,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     );
 
     await act(page, 'Debug'); await pane(page, 'Run');
-    await clickAndConfirm(page, progOps(page, 'build & deploy'));
+    await clickAndConfirm(page, progOps(page, 'restart'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });
@@ -478,7 +480,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     // resolve 'cnt' — LiveDemo's DINT counter at blob offset 0
     await dbgOps.locator('input[placeholder*="symbol name"]').fill('cnt');
     await dbgOps.locator('button', { hasText: 'resolve' }).click();
-    await expect(dbgOps).toContainText('size 4B', { timeout: 10_000 });
+    await expect(dbgOps).toContainText('4B at offset', { timeout: 10_000 });
 
     /* first .plc-dbg-hex is the symbol read-out (a second one exists
        for trace lines further down the card) */
@@ -545,7 +547,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     });
     await dbgOps.locator('input[placeholder*="symbol name"]').fill('cnt');
     await dbgOps.locator('button', { hasText: 'resolve' }).click();
-    await expect(dbgOps).toContainText('size 4B', { timeout: 10_000 });
+    await expect(dbgOps).toContainText('4B at offset', { timeout: 10_000 });
 
     // stage cnt as a watch item, then register the set on the runtime
     await dbgOps.locator('button', { hasText: '+ watch' }).click();
@@ -593,7 +595,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     await act(page, 'Debug'); await pane(page, 'Watch');
 
     // the active program's DINT counter (LiveDemo.cnt, or POU1.cnt when
-    // an earlier test's build & deploy swapped the program) increments
+    // an earlier test's restart swapped the program) increments
     // every scan — the row must appear and its value must keep changing
     const row = page.locator('tr', { hasText: /plc\.\w+\.cnt/ });
     await expect(row).toHaveCount(1, { timeout: 30_000 });
@@ -622,7 +624,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
       'PROGRAM POU1\nVAR\n    cnt : DINT := 0;\nEND_VAR\ncnt := cnt + 1;\nEND_PROGRAM',
     );
     await act(page, 'Debug'); await pane(page, 'Run');
-    await clickAndConfirm(page, progOps(page, 'build & deploy'));
+    await clickAndConfirm(page, progOps(page, 'restart'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });
@@ -652,7 +654,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
       'PROGRAM POU1\nVAR\n    cnt : DINT := 0;\n    setpoint : DINT := 21;\nEND_VAR\ncnt := cnt + 1;\nEND_PROGRAM',
     );
     await act(page, 'Debug'); await pane(page, 'Run');
-    await clickAndConfirm(page, progOps(page, 'build & deploy'));
+    await clickAndConfirm(page, progOps(page, 'restart'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });
@@ -731,7 +733,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
 
     // ship it to the real runtime
     await act(page, 'Debug'); await pane(page, 'Run');
-    await clickAndConfirm(page, progOps(page, 'build & deploy'));
+    await clickAndConfirm(page, progOps(page, 'restart'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });
@@ -812,7 +814,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     await openPlcIde(page);
     await newPou(page, 'program');
 
-    // build & deploy auto-attaches library sources for every FB_*/F_*
+    // restart auto-attaches library sources for every FB_*/F_*
     // type the ST body references (ensureLibSources → tempctrl catalog)
     await edKind(page, 'ST');
     await setStSource(
@@ -853,7 +855,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
     );
 
     await act(page, 'Debug'); await pane(page, 'Run');
-    await clickAndConfirm(page, progOps(page, 'build & deploy'));
+    await clickAndConfirm(page, progOps(page, 'restart'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });
@@ -1127,7 +1129,7 @@ test.describe('TetherPLC IDE — live runtime', () => {
       ].join('\n'),
     );
     await act(page, 'Debug'); await pane(page, 'Run');
-    await clickAndConfirm(page, progOps(page, 'build & deploy'));
+    await clickAndConfirm(page, progOps(page, 'restart'));
     await expect(page.locator('.plc-status')).toContainText('deployed', {
       timeout: 60_000,
     });

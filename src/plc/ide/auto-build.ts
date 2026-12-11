@@ -54,6 +54,30 @@ export class AutoBuildCtl {
       : undefined;
   }
 
+  /** Force an immediate build for an explicit deploy/start. Waits out
+      any in-flight or scheduled build, kicks one off when the cached
+      package is stale, and resolves with the deploy-ready package —
+      or undefined when the project has no compilable content or the
+      build failed (diagnostics carry the reason). */
+  async buildNow(): Promise<Uint8Array | undefined> {
+    if (this.timer !== undefined) {
+      window.clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    const deadline = Date.now() + 30_000;
+    if (this.currentPackage() === undefined && !this.running) void this.run();
+    while (Date.now() < deadline) {
+      const pkg = this.currentPackage();
+      if (pkg !== undefined) return pkg;
+      /* settled with no artifact: compile failure, empty project, or a
+         deferred run that already rescheduled itself keeps the timer
+         set — only a fully quiet controller means "no package". */
+      if (!this.running && !this.host.compiling && this.timer === undefined) break;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    return this.currentPackage();
+  }
+
   private async run(): Promise<void> {
     if (this.running) {
       this.retry = true;
