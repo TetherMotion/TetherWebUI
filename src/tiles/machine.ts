@@ -6,10 +6,27 @@
  */
 import { html, TemplateResult } from 'lit';
 import { HubTopic } from '../data/hub';
+import { EcHealthData } from '../components/machine-widgets';
 import { DiagnosticsModel, renderDiagnostics } from '../views/diagnostics';
 import { renderDriveViews } from '../views/drives';
 import '../components';
-import { TileElement } from './base';
+import { TileElement, bindingKeysOf } from './base';
+
+/** tplc-io ec.* catalog signals polled as the master-health fallback
+    when no machine.cia402.v1 snapshot exists. */
+const EC_SIGNAL_KEYS = [
+  'ec.present',
+  'ec.buses',
+  'ec.running',
+  'ec.linked',
+  'ec.slaves',
+  'ec.endpoints',
+  'ec.cycles',
+  'ec.errors',
+  'ec.wkc_errors',
+  'ec.stalls',
+  'ec.last_cycle_age_ms',
+];
 
 /** Shared DiagnosticsModel assembly — identical inputs to the old view. */
 function diagModel(host: TileElement): DiagnosticsModel {
@@ -51,7 +68,11 @@ abstract class DiagTile extends TileElement {
 
 export class TileMachineState extends TileElement {
   protected topics(): HubTopic[] {
-    return ['snapshot', 'connection'];
+    return ['snapshot', 'connection', 'values'];
+  }
+
+  protected bindingKeys(): string[] {
+    return [...bindingKeysOf(this.def), ...EC_SIGNAL_KEYS];
   }
 
   protected render(): TemplateResult {
@@ -62,8 +83,33 @@ export class TileMachineState extends TileElement {
     const hub = this.hub;
     const widget = this.querySelector<HTMLElement & { model: unknown }>('#machine-state-widget');
     if (!widget || !hub) return;
-    widget.model = hub.machineSnapshot
-      ? { snapshot: hub.machineSnapshot, ageMs: hub.snapshotAgeMs() ?? 0 }
+    if (hub.machineSnapshot) {
+      widget.model = { snapshot: hub.machineSnapshot, ageMs: hub.snapshotAgeMs() ?? 0 };
+      return;
+    }
+    /* no typed machine snapshot — fall back to tplc-io's ec.* RT_STATUS
+       signals (EtherCAT pump health inside tether-plc) */
+    const num = (key: string): number => {
+      const v = hub.values.get(key);
+      return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+    };
+    widget.model = num('ec.present')
+      ? {
+          ec: {
+            present: true,
+            buses: num('ec.buses'),
+            running: num('ec.running'),
+            linked: num('ec.linked'),
+            slaves: num('ec.slaves'),
+            endpoints: num('ec.endpoints'),
+            cycles: num('ec.cycles'),
+            errors: num('ec.errors'),
+            wkcErrors: num('ec.wkc_errors'),
+            stalls: num('ec.stalls'),
+            lastCycleAgeMs: num('ec.last_cycle_age_ms'),
+          } satisfies EcHealthData,
+          ageMs: 0,
+        }
       : undefined;
   }
 }

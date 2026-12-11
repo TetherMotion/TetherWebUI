@@ -12,8 +12,26 @@ interface DriveWidgetData {
   ageMs: number;
 }
 
+/** Fallback master-health view built from tplc-io's ec.* signals —
+    used when the server has no machine.cia402.v1 snapshot (e.g. a PLC
+    backend whose EtherCAT pump lives inside tether-plc). */
+export interface EcHealthData {
+  present: boolean;
+  buses: number;
+  running: number;
+  linked: number;
+  slaves: number;
+  endpoints: number;
+  cycles: number;
+  errors: number;
+  wkcErrors: number;
+  stalls: number;
+  lastCycleAgeMs: number;
+}
+
 interface MachineWidgetData {
-  snapshot: MachineSnapshotView;
+  snapshot?: MachineSnapshotView;
+  ec?: EcHealthData;
   ageMs: number;
 }
 
@@ -130,12 +148,22 @@ export class TetherMachineStateWidget extends HTMLElement {
     card.className = 'state-widget machine-state-widget';
     const state = document.createElement('span');
     const snapshot = this.data?.snapshot;
+    const ec = this.data?.ec;
     let tone = 'unknown';
-    if (snapshot) tone = snapshot.linkUp && snapshot.actualWkc === snapshot.expectedWkc ? 'healthy' : 'fault';
+    if (snapshot) {
+      tone = snapshot.linkUp && snapshot.actualWkc === snapshot.expectedWkc ? 'healthy' : 'fault';
+    } else if (ec?.present) {
+      tone = ecHealthTone(ec);
+    }
     state.className = `state-pill ${tone}`;
-    state.textContent = snapshot ? alStateLabel(snapshot.alState) : 'WAITING';
-    card.append(this.createHeader(state), this.createMetrics(snapshot), this.createFooter(snapshot));
-    if (this.data && this.data.ageMs > 2000) card.classList.add('is-stale');
+    state.textContent = snapshot
+      ? alStateLabel(snapshot.alState)
+      : ec?.present
+        ? ecHealthLabel(ec)
+        : 'WAITING';
+    card.append(this.createHeader(state), this.createMetrics(snapshot, ec), this.createFooter(snapshot, ec));
+    const staleMs = snapshot ? this.data!.ageMs : (ec?.lastCycleAgeMs ?? Number.POSITIVE_INFINITY);
+    if (this.data && staleMs > 2000) card.classList.add('is-stale');
     this.append(card);
   }
 
@@ -153,12 +181,14 @@ export class TetherMachineStateWidget extends HTMLElement {
     return header;
   }
 
-  private createMetrics(snapshot?: MachineSnapshotView): HTMLElement {
+  private createMetrics(snapshot?: MachineSnapshotView, ec?: EcHealthData): HTMLElement {
     const details = document.createElement('div');
     details.className = 'machine-widget-metrics';
     const values: [string, string][] = snapshot
       ? this.snapshotMetricValues(snapshot)
-      : [['Working counter', '—'], ['Link', '—'], ['Distributed clocks', '—'], ['Fleet', 'Waiting for typed snapshot']];
+      : ec?.present
+        ? this.ecMetricValues(ec)
+        : [['Working counter', '—'], ['Link', '—'], ['Distributed clocks', '—'], ['Fleet', 'Waiting for typed snapshot']];
     for (const [label, value] of values) {
       const metric = document.createElement('div');
       const name = document.createElement('small');
@@ -180,16 +210,53 @@ export class TetherMachineStateWidget extends HTMLElement {
     ];
   }
 
-  private createFooter(snapshot?: MachineSnapshotView): HTMLElement {
+  private ecMetricValues(ec: EcHealthData): [string, string][] {
+    const fmt = (n: number) => n.toLocaleString('en-US');
+    /* UINT64_MAX crosses the wire as ~1.8e19 — anything past 1e15 ms
+       is the "never exchanged" sentinel, not a real age */
+    const age =
+      !Number.isFinite(ec.lastCycleAgeMs) || ec.lastCycleAgeMs > 1e15
+        ? 'never'
+        : `${fmt(ec.lastCycleAgeMs)} ms ago`;
+    return [
+      ['Link', `${ec.linked}/${ec.running} buses up · ${ec.buses} total`],
+      ['Slaves', `${fmt(ec.slaves)} scanned · ${fmt(ec.endpoints)} endpoints`],
+      ['Cycles', fmt(ec.cycles)],
+      ['Errors', fmt(ec.errors)],
+      ['WKC errors', fmt(ec.wkcErrors)],
+      ['Stalls', fmt(ec.stalls)],
+      ['Last exchange', age],
+    ];
+  }
+
+  private createFooter(snapshot?: MachineSnapshotView, ec?: EcHealthData): HTMLElement {
     const footer = document.createElement('div');
     footer.className = 'state-widget-detail';
     const source = document.createElement('span');
-    source.textContent = snapshot?.simulated ? 'Simulation' : 'Live server state';
+    source.textContent = snapshot
+      ? snapshot.simulated
+        ? 'Simulation'
+        : 'Live server state'
+      : ec?.present
+        ? 'In-process EC pump · RT_STATUS'
+        : 'Live server state';
     const age = document.createElement('small');
     age.textContent = this.data ? `${this.data.ageMs} ms old` : 'No snapshot';
     footer.append(source, age);
     return footer;
   }
+}
+
+function ecHealthTone(ec: EcHealthData): string {
+  if (!ec.running || !ec.buses) return 'muted';
+  return ec.linked === ec.running ? 'healthy' : 'fault';
+}
+
+function ecHealthLabel(ec: EcHealthData): string {
+  if (!ec.running) return 'STOPPED';
+  if (!ec.buses) return 'NO BUS';
+  if (ec.linked === 0) return 'DOWN';
+  return ec.linked === ec.running ? 'LINK' : 'PARTIAL';
 }
 
 if (!customElements.get('tether-ethercat-state')) {
