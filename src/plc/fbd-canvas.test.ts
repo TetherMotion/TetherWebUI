@@ -989,11 +989,23 @@ describe('fbd-canvas', () => {
     expect(pt.value).toBe('T#200ms');
     // pin rows carry the builtin description
     expect(inRow.querySelector('.fbd-pdesc')?.textContent).toContain('rising edge');
-    // editing writes params[PT]
-    pt.value = 'T#500ms';
+    expect(pt.placeholder).toContain('3s');
+    expect(pt.title).toContain('1h30m');
+    // editing writes params[PT]; shorthand is accepted verbatim
+    pt.value = '3s';
     pt.dispatchEvent(new Event('change'));
     await cv.updateComplete;
-    expect(net.blocks[2]!.params.PT).toBe('T#500ms');
+    expect(net.blocks[2]!.params.PT).toBe('3s');
+    expect(cv.querySelector<HTMLInputElement>('.fbd-pval input.fbd-in')!.classList.contains('invalid')).toBe(false);
+    // malformed durations are marked inline, with the syntax hint in the tooltip
+    const pt2 = cv.querySelector<HTMLInputElement>('.fbd-pval input.fbd-in')!;
+    pt2.value = '3ss';
+    pt2.dispatchEvent(new Event('change'));
+    await cv.updateComplete;
+    const pt3 = cv.querySelector<HTMLInputElement>('.fbd-pval input.fbd-in')!;
+    expect(net.blocks[2]!.params.PT).toBe('3ss');
+    expect(pt3.classList.contains('invalid')).toBe(true);
+    expect(pt3.title).toContain('invalid TIME literal');
     cv.remove();
   });
 });

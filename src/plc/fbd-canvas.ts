@@ -30,6 +30,7 @@ import {
   type PaletteItem,
 } from './palette';
 import { coerce, declaredPins, inferNetwork, tyName, type Inference, type Ty, type TypeIssue } from './types';
+import { isValidTimeLiteral, TIME_LITERAL_HINT } from './duration';
 import {
   deviceChannelPins,
   deviceStDecls,
@@ -3434,8 +3435,14 @@ export class FbdCanvas extends LitElement {
         widget = html`<input type="checkbox" .checked=${cur === 'TRUE' || cur === 'true' || cur === '1'}
           @change=${(e: Event) => setParam((e.target as HTMLInputElement).checked ? 'TRUE' : 'FALSE')} />`;
       } else {
-        widget = html`<input class="fbd-in" .value=${cur ?? ''}
-          placeholder=${ty ? tname : 'literal'}
+        const isTime = ty?.k === 'time';
+        const badTime = isTime && !!cur?.trim() && !isValidTimeLiteral(cur);
+        const timeTitle = badTime
+          ? `invalid TIME literal — ${TIME_LITERAL_HINT}`
+          : `${key}: ${TIME_LITERAL_HINT}`;
+        widget = html`<input class="fbd-in ${badTime ? 'invalid' : ''}" .value=${cur ?? ''}
+          placeholder=${isTime ? '3s / T#200ms' : ty ? tname : 'literal'}
+          title=${isTime ? timeTitle : ''}
           @change=${(e: Event) => setParam((e.target as HTMLInputElement).value)} />`;
       }
       return html`<tr>
@@ -3729,7 +3736,8 @@ export class FbdCanvas extends LitElement {
             .filter(([k]) => !(b.kind === 'st' && k === 'CODE'))
             .map(([k, v]) => `${k}=${v}`)
             .join(' ')}
-          placeholder="PT=T#200ms"
+          placeholder="PT=3s"
+          title=${`pin=literal …; ${TIME_LITERAL_HINT}`}
           @change=${(e: Event) =>
             set((x) => {
               const p: Record<string, string> = {};

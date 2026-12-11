@@ -242,6 +242,46 @@ describe('network inference', () => {
     expect(inf.pin.get('2:out:1')).toEqual({ k: 'time' });
     expect(inf.issues.filter((i) => i.severity === 'error')).toHaveLength(0);
   });
+
+  it('validates TIME pin literals and accepts flexible duration spellings', () => {
+    const main = pou('Main');
+    const ton: Block = {
+      id: 2,
+      kind: 'fb',
+      type_ref: 'TON',
+      instance: 't1',
+      pos: { x: 0, y: 0 },
+      params: { PT: '3ss' },
+      exec_order: 0,
+      negated: [],
+      comment: '',
+    };
+    const n = net([ton]);
+    const bad = inferNetwork(n, main, [main]);
+    const issue = bad.issues.find((i) => i.pin === 'PT');
+    expect(issue?.severity).toBe('error');
+    expect(issue?.message).toContain('invalid TIME literal');
+    expect(issue?.message).toContain('3s');
+    expect(issue?.message).toContain('500ms');
+
+    for (const good of ['3s', 'T#3s', '500ms', '1h 30m', 'PT3S', '5']) {
+      ton.params.PT = good;
+      const inf = inferNetwork(n, main, [main]);
+      expect(
+        inf.issues.filter((i) => i.pin === 'PT' && i.severity === 'error'),
+        good,
+      ).toHaveLength(0);
+    }
+
+    // A wired PT ignores the stale param, exactly like the compiler.
+    const wired = net(
+      [ton],
+      [{ id: 10, src: { block: 2, port: 'ET' }, dsts: [{ block: 2, port: 'PT' }] }],
+    );
+    ton.params.PT = '3ss';
+    const inf = inferNetwork(wired, main, [main]);
+    expect(inf.issues.filter((i) => i.pin === 'PT' && i.severity === 'error')).toHaveLength(0);
+  });
 });
 
 describe('palette', () => {

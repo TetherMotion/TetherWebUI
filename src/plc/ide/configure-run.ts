@@ -163,7 +163,7 @@ export class ConfigureRunCtl {
         <button
           class="chip-btn"
           title=${startTitle}
-          ?disabled=${running}
+          ?disabled=${running || this.host.deployPhase !== undefined}
           @click=${() => void this.host.deployCtl.deployAndStart()}
         >
           ${icon('play')} start
@@ -171,6 +171,7 @@ export class ConfigureRunCtl {
         <button
           class="chip-btn"
           title=${restartTitle}
+          ?disabled=${this.host.deployPhase !== undefined}
           @click=${() => void this.host.deployCtl.deployAndStart(true)}
         >
           ${icon('refresh-cw')} restart
@@ -198,11 +199,21 @@ export class ConfigureRunCtl {
             : nothing
         }
         ${
+          /* the click must never look dead — show the pipeline phase
+             for as long as start/restart is working */
+          this.host.deployPhase
+            ? html`<span class="plc-dim plc-phase">${this.host.deployPhase}</span>`
+            : nothing
+        }
+        ${
           /* deploy/start errors must be visible where the buttons are —
-             the Run pane's copy is one pane away */
-          this.host.ctlErr
-            ? html`<span class="fbd-warn plc-runerr" title=${this.host.ctlErr}
-                >${this.host.ctlErr}</span
+             the Run pane's copy is one pane away. deployErr is sticky
+             (survives refreshCtl); ctlErr covers the other ctl ops. */
+          this.host.deployErr || this.host.ctlErr
+            ? html`<span
+                class="fbd-warn plc-runerr"
+                title=${this.host.deployErr || this.host.ctlErr}
+                >${this.host.deployErr || this.host.ctlErr}</span
               >`
             : nothing
         }

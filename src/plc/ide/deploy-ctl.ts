@@ -19,9 +19,15 @@ export class DeployCtl {
    * supervisor boots the frozen package running).
    */
   async deployAndStart(force = false): Promise<void> {
-    if (this.busy) return;
+    if (this.busy) {
+      this.host.flash('deploy already in progress…');
+      return;
+    }
     this.busy = true;
     this.host.ctlErr = '';
+    this.host.deployErr = '';
+    this.host.deployPhase = 'building…';
+    this.host.requestUpdate();
     try {
       /* pending editor text must reach project.stSources BEFORE the
          artifact key is computed — a cached-package hit skips the
@@ -38,7 +44,16 @@ export class DeployCtl {
           await this.refreshCtl();
           return;
         }
-        this.host.flash('build failed — see diagnostics');
+        /* the build failed — this must stick in the runbar, not vanish
+           as a 3 s toast: name the first error so the user knows what
+           to fix without opening the Problems dock */
+        const errs = (this.host.diags ?? []).filter((d) => d.severity === 'error');
+        const n = this.host.compileStatus?.errors ?? errs.length;
+        const first = errs[0]?.message ?? 'see the Problems dock';
+        this.host.deployErr =
+          `build failed — ${n || '?'} error(s): ${first}` +
+          (errs.length > 1 ? ` (+${errs.length - 1} more)` : '');
+        this.host.requestUpdate();
         return;
       }
       const key = buildArtifactKey(this.host.project);
@@ -59,6 +74,7 @@ export class DeployCtl {
       }
       this.host.inputSimCtl.inputSimSyms.clear();
       await this.deployPackage(pkg, key);
+      this.host.deployErr = '';
       this.host.ctlErr = '';
       this.host.flash(
         `deployed — watch values in Debug → Watch, ` +
@@ -66,11 +82,14 @@ export class DeployCtl {
       );
       await this.refreshCtl();
     } catch (e) {
-      this.host.ctlErr = ctlErrText(e);
+      this.host.deployErr = ctlErrText(e);
+      this.host.ctlErr = this.host.deployErr;
       this.host.requestUpdate();
     } finally {
       this.busy = false;
       this.host.deployFrac = undefined;
+      this.host.deployPhase = undefined;
+      this.host.requestUpdate();
     }
   }
 
@@ -99,16 +118,21 @@ export class DeployCtl {
    */
   private async deployPackage(pkg: Uint8Array, key?: string): Promise<void> {
     if (await this.ctlUp()) {
+      this.host.deployPhase = 'deploying…';
       this.host.flash('deploying…');
       const uuid = await this.host.ctl.deploy(pkg, 0, (f) => {
         this.host.deployFrac = f;
         this.host.requestUpdate();
       });
       this.host.deployFrac = undefined;
+      this.host.deployPhase = 'activating…';
+      this.host.requestUpdate();
       await this.activateDeployed(uuid);
       void noteDeployedPackage(this.host.ctl, pkg).catch(() => {});
     } else {
       await noteDeployedPackage(this.host.ctl, pkg);
+      this.host.deployPhase = 'starting runtime…';
+      this.host.requestUpdate();
       this.host.flash('starting runtime…');
       const deadline = Date.now() + 25_000;
       let up = false;
@@ -384,13 +408,16 @@ export class DeployCtl {
         return;
       }
       await this.deployPackage(bytes);
+      this.host.deployErr = '';
       this.host.ctlErr = '';
       this.host.flash(`deployed ${file.name}`);
       await this.refreshCtl();
     } catch (e2) {
-      this.host.ctlErr = `deploy: ${ctlErrText(e2)}`;
+      this.host.deployErr = `deploy: ${ctlErrText(e2)}`;
+      this.host.ctlErr = this.host.deployErr;
     } finally {
       this.host.deployFrac = undefined;
+      this.host.deployPhase = undefined;
       this.host.requestUpdate();
     }
   };

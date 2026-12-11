@@ -95,6 +95,8 @@ export abstract class IdeCoreState extends LitElement {
     shadow: { state: true },
     shadowDiffs: { state: true },
     deployFrac: { state: true },
+    deployPhase: { state: true },
+    deployErr: { state: true },
     diags: { state: true },
     compiling: { state: true },
     catalogLibs: { state: true },
@@ -168,6 +170,12 @@ export abstract class IdeCoreState extends LitElement {
   declare shadow?: ShadowStatus;
   declare shadowDiffs?: ShadowDiff[];
   declare deployFrac?: number;
+  /** live phase of an explicit start/restart deploy — shown in the
+      runbar so the click never looks dead ('building…' etc.). */
+  declare deployPhase?: string;
+  /** sticky deploy/start failure — unlike ctlErr this survives
+      refreshCtl and clears only on the next attempt or success. */
+  declare deployErr?: string;
   declare diags?: CompileDiag[];
   /** memoized synthetic POU decls from attached library sources. */
   libCache?: { key: string; pous: Pou[] };

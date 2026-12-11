@@ -70,6 +70,49 @@ describe('ld-canvas block settings', () => {
   });
 });
 
+describe('ld-canvas TIME params', () => {
+  it('shows duration syntax hints and marks malformed PT input', async () => {
+    const pou = makeLdPou([
+      {
+        id: 3,
+        kind: 'fb',
+        type_ref: 'TON',
+        instance: 't1',
+        pos: { x: 120, y: 0 },
+        params: { PT: 'T#200ms' },
+        exec_order: 0,
+        negated: [],
+        comment: '',
+      },
+    ]);
+    const cv = mount(pou);
+    await cv.updateComplete;
+    (cv as unknown as { selIds: Set<number> }).selIds = new Set([3]);
+    cv.requestUpdate();
+    await cv.updateComplete;
+    const pt = cv.querySelector<HTMLInputElement>('.ld-paramin')!;
+    expect(pt).toBeTruthy();
+    expect(pt.placeholder).toContain('3s');
+    expect(pt.title).toContain('1h30m');
+
+    pt.value = '3s';
+    pt.dispatchEvent(new Event('change'));
+    await cv.updateComplete;
+    expect(pou.networks[0]!.blocks[0]!.params.PT).toBe('3s');
+    expect(cv.querySelector<HTMLInputElement>('.ld-paramin')!.classList.contains('invalid')).toBe(false);
+
+    const pt2 = cv.querySelector<HTMLInputElement>('.ld-paramin')!;
+    pt2.value = '3ss';
+    pt2.dispatchEvent(new Event('change'));
+    await cv.updateComplete;
+    const pt3 = cv.querySelector<HTMLInputElement>('.ld-paramin')!;
+    expect(pou.networks[0]!.blocks[0]!.params.PT).toBe('3ss');
+    expect(pt3.classList.contains('invalid')).toBe(true);
+    expect(pt3.title).toContain('invalid TIME literal');
+    cv.remove();
+  });
+});
+
 describe('ld-canvas wire tool', () => {
   it('autoWireSeries chains contacts left→right and feeds coils', async () => {
     const pou = makeLdPou([

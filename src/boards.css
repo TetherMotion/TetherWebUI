@@ -1695,6 +1695,12 @@ tile-frame {
   width: 160px;
 }
 
+.fbd-in.invalid,
+.ld-paramin.invalid {
+  border-color: var(--danger, #f66);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--danger, #f66) 45%, transparent);
+}
+
 /* device wizard + channel tables + pin params */
 .fbd-devdlg {
   position: absolute;
@@ -3622,6 +3628,22 @@ tile-frame {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* live phase text while start/restart works — pulse so the pipeline
+   reads as active, not stuck */
+.plc-runbar .plc-phase {
+  animation: plc-phase-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes plc-phase-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
 }
 
 /* ---- status-strip PLC items ------------------------------------------------------ */

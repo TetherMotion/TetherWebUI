@@ -9,6 +9,7 @@
  */
 import { Block, IfaceVar, Network, Pou } from './model';
 import { opKind, opIns, blockSig, builtinFbSig } from './sigs';
+import { isValidTimeLiteral, TIME_LITERAL_HINT } from './duration';
 
 export type Ty =
   | { k: 'bool' }
@@ -543,6 +544,36 @@ export function inferNetwork(net: Network, pou: Pou, pous: Pou[]): Inference {
     if (isIntOnly && !known.every((x) => x.k === 'int')) {
       issues.push({ severity: 'error', message: `${t}: operands must be integers`, block: b.id });
     }
+  }
+
+  // literal params feeding unwired TIME inputs — the compiler accepts
+  // shorthand durations, so validate with the same forgiving parser and
+  // make malformed values visible while editing rather than at build time
+  const wiredIns = new Map<number, Set<number>>();
+  const markWired = (block: number, port: number | string) => {
+    const b = byId.get(block);
+    if (!b) return;
+    const i = dstIndex(b, port);
+    let set = wiredIns.get(block);
+    if (!set) wiredIns.set(block, (set = new Set()));
+    set.add(i);
+  };
+  for (const w of net.wires) for (const d of w.dsts) markWired(d.block, d.port);
+  for (const a of net.assocs) markWired(a.dst.block, a.dst.port);
+  for (const b of net.blocks) {
+    const sig = blockSig(b, pous);
+    const declared = declaredPins(b, pou, pous);
+    sig.ins.forEach((pn, i) => {
+      if (wiredIns.get(b.id)?.has(i) || declared.ins[i]?.k !== 'time') return;
+      const raw = b.params[pn];
+      if (raw === undefined || !raw.trim() || isValidTimeLiteral(raw)) return;
+      issues.push({
+        severity: 'error',
+        message: `${b.type_ref || b.kind}.${pn}: invalid TIME literal '${raw.trim()}' — ${TIME_LITERAL_HINT}`,
+        block: b.id,
+        pin: pn,
+      });
+    });
   }
 
   return { pin, issues };

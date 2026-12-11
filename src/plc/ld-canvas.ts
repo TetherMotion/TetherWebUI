@@ -18,6 +18,8 @@ import { LitElement, html, nothing, TemplateResult } from 'lit';
 import { Block, Comment, Jump, Label, Network, Pou, ReturnMarker, VarRole, Wire, nextNodeId } from './model';
 import { probeKeys, resolveKey, varKeys } from './mon';
 import { BUILTIN_FB_NAMES, blockSig, builtinFbSig } from './sigs';
+import { declaredPins } from './types';
+import { isValidTimeLiteral, TIME_LITERAL_HINT } from './duration';
 import { showContextMenu } from '../ctxmenu';
 
 const GRID = 28;          // px per grid step
@@ -1053,6 +1055,36 @@ export class LdCanvas extends LitElement {
     });
   }
 
+  private paramLiteralInput(
+    b: Block,
+    pin: string,
+    index: number,
+    cls: string,
+    set: (fn: (x: Block) => void) => void,
+  ): TemplateResult {
+    const ty = this.pou ? declaredPins(b, this.pou, this.pous ?? []).ins[index] : undefined;
+    const cur = b.params[pin] ?? '';
+    const isTime = ty?.k === 'time';
+    const badTime = isTime && !!cur.trim() && !isValidTimeLiteral(cur);
+    const title = isTime
+      ? badTime
+        ? `invalid TIME literal — ${TIME_LITERAL_HINT}`
+        : `${pin}: ${TIME_LITERAL_HINT}`
+      : `${pin} literal — unbound inputs hold their default`;
+    return html`<input
+      class="${cls} ${badTime ? 'invalid' : ''}"
+      .value=${cur}
+      placeholder=${isTime ? '3s / T#200ms' : 'literal'}
+      title=${title}
+      @change=${(e: Event) =>
+        set((x) => {
+          const v = (e.target as HTMLInputElement).value.trim();
+          if (v) x.params[pin] = v;
+          else delete x.params[pin];
+        })}
+      @pointerdown=${(e: PointerEvent) => e.stopPropagation()} />`;
+  }
+
   private editDialog(): TemplateResult | typeof nothing {
     const net = this.net;
     const b = net?.blocks.find((x) => x.id === this.editBlockId);
@@ -1127,15 +1159,8 @@ export class LdCanvas extends LitElement {
                 : nothing}
               ${isBox
                 ? sig.ins.slice(1).map(
-                    (pin) => html`${pin}
-                      <input class="fbd-in" .value=${b.params[pin] ?? ''}
-                        placeholder="literal"
-                        @change=${(e: Event) =>
-                          set((x) => {
-                            const v = (e.target as HTMLInputElement).value.trim();
-                            if (v) x.params[pin] = v;
-                            else delete x.params[pin];
-                          })} />`,
+                    (pin, off) => html`${pin}
+                      ${this.paramLiteralInput(b, pin, off + 1, 'fbd-in', set)}`,
                   )
                 : nothing}
               comment
@@ -1181,16 +1206,13 @@ export class LdCanvas extends LitElement {
             @pointerdown=${(e: PointerEvent) => e.stopPropagation()} />`
         : nothing}
       ${paramPins.map(
-        (pin) => html`<span class="plc-dim">${pin}=</span><input
-            class="ld-paramin" .value=${b.params[pin] ?? ''}
-            title="${pin} literal (e.g. T#200ms, 5) — unbound inputs hold their default"
-            @change=${(e: Event) =>
-              set((x) => {
-                const v = (e.target as HTMLInputElement).value.trim();
-                if (v) x.params[pin] = v;
-                else delete x.params[pin];
-              })}
-            @pointerdown=${(e: PointerEvent) => e.stopPropagation()} />`,
+        (pin, off) => html`<span class="plc-dim">${pin}=</span>${this.paramLiteralInput(
+          b,
+          pin,
+          off + 1,
+          'ld-paramin',
+          set,
+        )}`,
       )}
     </span>`;
   }
