@@ -1016,6 +1016,46 @@ describe('fbd-canvas', () => {
     expect(pt3.title).toContain('invalid TIME literal');
     cv.remove();
   });
+
+  it('shows param literals on pins and refuses wires onto them', async () => {
+    const { cv, pou } = mount();
+    await cv.updateComplete;
+    const net = pou.networks[0]!;
+    net.blocks.push({
+      id: 3,
+      kind: 'fb',
+      type_ref: 'TON',
+      instance: 't1',
+      pos: { x: 15, y: 2 },
+      params: { PT: '3s' },
+      exec_order: 0,
+      negated: [],
+      comment: '',
+    });
+    cv.requestUpdate();
+    await cv.updateComplete;
+    const ton = [...cv.querySelectorAll<SVGGElement>('.fbd-block')].find(
+      (el) => el.dataset.block === '3',
+    )!;
+    const ptPin = ton.querySelector('.fbd-pin.in[data-pin="1"]')!;
+    expect(ptPin.classList.contains('hasparam')).toBe(true);
+    expect(ptPin.closest('g')!.textContent).toContain('=3s');
+    // a wire dragged onto the literal-occupied PT pin is refused …
+    const outPin = cv.querySelectorAll('.fbd-block')[0]!.querySelector('.fbd-pin.out')!;
+    outPin.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, clientX: 10, clientY: 10 }),
+    );
+    ptPin.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 20, clientY: 20 }));
+    await cv.updateComplete;
+    expect(net.wires.length).toBe(0);
+    // … but the pending wire stays armed and lands on the free IN pin
+    const inPin = ton.querySelector('.fbd-pin.in[data-pin="0"]')!;
+    inPin.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 20, clientY: 20 }));
+    await cv.updateComplete;
+    expect(net.wires.length).toBe(1);
+    expect(net.wires[0]!.dsts[0]).toEqual({ block: 3, port: 0 });
+    cv.remove();
+  });
 });
 
 

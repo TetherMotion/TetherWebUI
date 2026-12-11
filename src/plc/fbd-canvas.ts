@@ -1208,6 +1208,24 @@ export class FbdCanvas extends LitElement {
     return sig.ins.length - lay.ins.pins.length + (sig.outs.length - lay.outs.pins.length);
   }
 
+  /** Non-empty param literal occupying input pin `i`, if any — such a
+      pin is driven by a constant, so wires must not land on it (the
+      lowerer ignores params on wired pins anyway). */
+  private pinParam(b: Block, i: number): string | undefined {
+    for (const [k, v] of Object.entries(b.params)) {
+      if (v.trim() && inIndex(b, k, this.pous ?? []) === i) {
+        /* a live wire on the pin wins over the stale literal */
+        const wired = this.net?.wires.some((w) =>
+          w.dsts.some(
+            (d) => d.block === b.id && inIndex(b, d.port, this.pous ?? []) === i,
+          ),
+        );
+        return wired ? undefined : v;
+      }
+    }
+    return undefined;
+  }
+
   private inPinPos(b: Block, i: number): { x: number; y: number } {
     const net = this.net;
     const row = net ? this.pinRow(this.pinLayout(b, net).ins, i) : i;
@@ -1502,6 +1520,9 @@ export class FbdCanvas extends LitElement {
     const pend = this.pending;
     if (!pend) return;
     if (pend.block === b.id && pend.port === i) return;
+    /* pin already holds a param literal — refuse the drop but keep the
+       pending wire armed so the user can land it on another pin */
+    if (this.pinParam(b, i) !== undefined) return;
     this.mutate((net) => {
       const dst = { block: b.id, port: i as PortSel };
       const src = net.blocks.find((x) => x.id === pend.block);
@@ -1566,6 +1587,7 @@ export class FbdCanvas extends LitElement {
     if (rec.end === 'dst') {
       const d = w.dsts[rec.di];
       if (!d || (d.block === b.id && d.port === i)) return;
+      if (this.pinParam(b, i) !== undefined) return; // occupied by a param literal
       this.mutate((n) => {
         const nw = n.wires.find((x) => x.id === rec.wire);
         if (!nw || rec.di >= nw.dsts.length) return;
@@ -3917,10 +3939,15 @@ export class FbdCanvas extends LitElement {
     const liveOf = (pn: string) =>
       this.pou ? livePin(this.pou, b, pn, this.values) : undefined;
     const pinTip = (blk: Block, pn: string, t: string, dir: 'in' | 'out', full: number): string => {
-      if (!pn && !t) return '';
+      const pv = dir === 'in' ? this.pinParam(blk, full) : undefined;
+      if (!pn && !t && pv === undefined) return '';
       const head = `${pn}${pn && t ? ' : ' : ''}${t}`;
       const desc = pn ? pinDescription(blk.type_ref, pn, this.pous ?? [], dir, full) : undefined;
-      return desc ? `${head}\n${desc}` : head;
+      const param =
+        pv !== undefined
+          ? `param = ${pv} — pinned to a literal; clear it in the block editor to wire this pin`
+          : undefined;
+      return [head, param, desc].filter(Boolean).join('\n');
     };
     const pinCls = (pn: string, dir: 'in' | 'out', full: number) =>
       `${bad(pn) ? 'err' : warn(pn) ? 'warn' : ''}${dir === 'in' && neg.has(full) ? ' negated' : ''}`;
@@ -3959,8 +3986,11 @@ export class FbdCanvas extends LitElement {
           const t = pinTy('in', i);
           const v = pn ? liveOf(pn) : undefined;
           const tip = pinTip(b, pn, t, 'in', i);
+          const pv = this.pinParam(b, i);
+          const pvShow =
+            pv !== undefined ? (pv.length > 14 ? `${pv.slice(0, 13)}…` : pv) : undefined;
           return svg`
-            <circle class="fbd-pin in ${pinCls(pn, 'in', i)}" cx="0" cy="${ROW + row * ROW + ROW / 2}" r="${PIN_R}"
+            <circle class="fbd-pin in ${pinCls(pn, 'in', i)}${pv !== undefined ? ' hasparam' : ''}" cx="0" cy="${ROW + row * ROW + ROW / 2}" r="${PIN_R}"
               data-node="${b.id}" data-pin="${i}"
               @pointerdown=${(e: PointerEvent) => e.stopPropagation()}
               @pointerup=${(e: PointerEvent) => this.onInPinUp(e, b, i)}
@@ -3969,7 +3999,11 @@ export class FbdCanvas extends LitElement {
               ${tip ? svg`<title>${tip}</title>` : nothing}
             </circle>
             ${neg.has(i) ? svg`<circle class="fbd-neg" cx="0" cy="${ROW + row * ROW + ROW / 2}" r="${PIN_R + 2.5}"></circle>` : nothing}
-            ${pn ? svg`<text class="fbd-pin-name" x="6" y="${ROW + row * ROW + ROW / 2 + 3}">${tip ? svg`<title>${tip}</title>` : nothing}${pn}</text>` : nothing}
+            ${pn
+              ? svg`<text class="fbd-pin-name" x="6" y="${ROW + row * ROW + ROW / 2 + 3}">${tip ? svg`<title>${tip}</title>` : nothing}${pn}${pvShow !== undefined ? svg`<tspan class="fbd-pin-param"> =${pvShow}</tspan>` : nothing}</text>`
+              : pvShow !== undefined
+                ? svg`<text class="fbd-pin-param" x="6" y="${ROW + row * ROW + ROW / 2 + 3}">=${pvShow}</text>`
+                : nothing}
             ${v !== undefined ? svg`<text class="fbd-pin-live" x="6" y="${ROW + row * ROW + ROW / 2 + 14}">${fmtLive(v)}</text>` : nothing}
           `;
         })}

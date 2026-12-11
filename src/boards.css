@@ -1597,6 +1597,17 @@ tile-frame {
   pointer-events: none;
 }
 
+.fbd-pin.hasparam {
+  stroke: var(--blue);
+  cursor: not-allowed;
+}
+
+.fbd-pin-param {
+  fill: var(--warn, #d29922);
+  font-size: 8px;
+  pointer-events: none;
+}
+
 .fbd-line {
   stroke: var(--text-muted);
   stroke-width: 1.5;
