@@ -3615,6 +3615,15 @@ tile-frame {
   background: rgba(255, 80, 80, 0.12);
 }
 
+/* deploy/ctl errors inline in the runbar — truncate so they don't
+   squeeze the lifecycle buttons; full text stays on the tooltip */
+.plc-runbar .plc-runerr {
+  max-width: 42ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---- status-strip PLC items ------------------------------------------------------ */
 
 .plc-item {

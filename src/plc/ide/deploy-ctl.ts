@@ -34,8 +34,7 @@ export class DeployCtl {
              the target already runs (e.g. a package deployed outside
              this project); restart has nothing to rebuild either */
           const st = await this.host.ctl.progStatus().catch(() => undefined);
-          if (st !== undefined && st.name && st.state !== 1)
-            await this.host.ctl.progStart();
+          if (st !== undefined && st.name && st.state !== 1) await this.host.ctl.progStart();
           await this.refreshCtl();
           return;
         }
@@ -75,6 +74,19 @@ export class DeployCtl {
     }
   }
 
+  /** Strict ctl-backend probe — /health body 'ok' means the runtime's
+      ctl socket accepts connections; 'down' means serve is alive but
+      no runtime is (PlcCtl.health() accepts both for UI reachability,
+      so it cannot pick the deploy transport). */
+  private async ctlUp(): Promise<boolean> {
+    try {
+      const r = await fetch(`${this.host.ctl.url}/health`);
+      return r.ok && (await r.text()).trim() === 'ok';
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Hand a package to the runtime and make it the running program.
    * Two topologies: a live ctl backend gets the hot in-process swap
@@ -86,7 +98,7 @@ export class DeployCtl {
    * the supervisor boots the program running.
    */
   private async deployPackage(pkg: Uint8Array, key?: string): Promise<void> {
-    if (await this.host.ctl.health().catch(() => false)) {
+    if (await this.ctlUp()) {
       this.host.flash('deploying…');
       const uuid = await this.host.ctl.deploy(pkg, 0, (f) => {
         this.host.deployFrac = f;
@@ -98,11 +110,11 @@ export class DeployCtl {
     } else {
       await noteDeployedPackage(this.host.ctl, pkg);
       this.host.flash('starting runtime…');
-      const deadline = Date.now() + 20_000;
+      const deadline = Date.now() + 25_000;
       let up = false;
       while (Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 400));
-        if (await this.host.ctl.health().catch(() => false)) {
+        if (await this.ctlUp()) {
           up = true;
           break;
         }
@@ -327,7 +339,8 @@ export class DeployCtl {
             this.host.forceExpiry.delete(h);
             await this.host.ctl.dbgForceClear(h).catch(() => undefined);
           }
-          if (expired.length) this.host.forces = await this.host.ctl.dbgForceList().catch(() => this.host.forces);
+          if (expired.length)
+            this.host.forces = await this.host.ctl.dbgForceList().catch(() => this.host.forces);
         }
         this.host.stnavCtl.reconcileSrcBreaks();
         /* journal fetch only pays off while the Events pane is

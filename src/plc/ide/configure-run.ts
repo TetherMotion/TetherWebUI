@@ -62,7 +62,8 @@ export class ConfigureRunCtl {
           integration and similar. A service that is not <em>connected</em> here explains why
           nothing arrives on the other side.
         </p>
-        ${this.host.ctlOk === false ? this.host.alarmsEventsCtl.ctlOfflineNote() : nothing} ${this.host.alarmsEventsCtl.mqttBrokersCard()}
+        ${this.host.ctlOk === false ? this.host.alarmsEventsCtl.ctlOfflineNote() : nothing}
+        ${this.host.alarmsEventsCtl.mqttBrokersCard()}
       </div>
     `;
   }
@@ -145,7 +146,13 @@ export class ConfigureRunCtl {
           ${p ? `${p.name}${p.deployedAtNs ? ` · deployed ${new Date(Number(p.deployedAtNs / 1_000_000n)).toLocaleTimeString()}` : ''}` : 'connect to a target — Debug → Run refreshes'}
         </span>
         <span class="spacer"></span>
-        <input type="file" id="plc-pkg" accept=".tplc" hidden @change=${this.host.deployCtl.onPkgFile} />
+        <input
+          type="file"
+          id="plc-pkg"
+          accept=".tplc"
+          hidden
+          @change=${this.host.deployCtl.onPkgFile}
+        />
         <button
           class="chip-btn"
           title="deploy a pre-built .tplc package file instead of the auto-built project package"
@@ -185,7 +192,18 @@ export class ConfigureRunCtl {
         </button>
         ${
           this.host.deployFrac !== undefined
-            ? html`<span class="plc-dim">uploading ${(this.host.deployFrac * 100).toFixed(0)}%</span>`
+            ? html`<span class="plc-dim"
+                >uploading ${(this.host.deployFrac * 100).toFixed(0)}%</span
+              >`
+            : nothing
+        }
+        ${
+          /* deploy/start errors must be visible where the buttons are —
+             the Run pane's copy is one pane away */
+          this.host.ctlErr
+            ? html`<span class="fbd-warn plc-runerr" title=${this.host.ctlErr}
+                >${this.host.ctlErr}</span
+              >`
             : nothing
         }
         ${
@@ -237,9 +255,10 @@ export class ConfigureRunCtl {
         </div>
         ${this.host.ctlOk === false ? this.host.alarmsEventsCtl.ctlOfflineNote() : nothing}
         ${this.host.ctlErr ? html`<p class="fbd-warn">${this.host.ctlErr}</p>` : nothing}
-        ${this.host.prog ? this.host.projectCtl.progTable(this.host.prog) : nothing} ${this.host.debugCtl.shadowCard()}
-        ${this.host.retain ? this.host.retainOd.retainCard(this.host.retain) : nothing} ${this.host.retainOd.odCard()}
-        ${this.host.ioMapCtl.journalCard()}
+        ${this.host.prog ? this.host.projectCtl.progTable(this.host.prog) : nothing}
+        ${this.host.debugCtl.shadowCard()}
+        ${this.host.retain ? this.host.retainOd.retainCard(this.host.retain) : nothing}
+        ${this.host.retainOd.odCard()} ${this.host.ioMapCtl.journalCard()}
         ${this.host.rt ? html`<p class="plc-dim" title="runtime process status — master: the I/O image owner, plc: the program executor">${rtSummary(this.host.rt)}</p>` : nothing}
       </div>
     `;

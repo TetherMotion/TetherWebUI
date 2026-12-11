@@ -34,6 +34,7 @@ function mockBackend() {
 describe('AutoBuildCtl', () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     document.body.innerHTML = '';
   });
 
@@ -105,6 +106,12 @@ describe('AutoBuildCtl', () => {
         return () => Promise.reject(new Error('not implemented in test'));
       },
     }) as never;
+    /* ctlUp() probes /health over fetch — 'ok' selects the hot-deploy
+       path (the mock ctl stands in for a live runtime) */
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, text: async () => 'ok' })),
+    );
     el.autoBuildCtl.schedule(0);
     await vi.advanceTimersByTimeAsync(0);
     expect(be.calls.compile).toBe(1);

@@ -8,9 +8,7 @@ import { act, newPou, openFreshIde, projectJson } from './plc-helpers';
    an explicit --ctl target, so auto-rt is OFF and no runtime will ever
    come up: the user must get an actionable error, not a transport code. */
 test.describe('start/restart pipeline', () => {
-  test('compile succeeds end-to-end; missing runtime reports a clear error', async ({
-    page,
-  }) => {
+  test('compile succeeds end-to-end; missing runtime reports a clear error', async ({ page }) => {
     await openFreshIde(page);
     await newPou(page, 'program');
     await act(page, 'Debug');
@@ -20,8 +18,9 @@ test.describe('start/restart pipeline', () => {
     /* tplcc compile takes a few seconds; deploy then freezes the
        package via the `deployed` meta-op and waits for a runtime that
        never comes (auto-rt disabled on this backend). The warning must
-       be the actionable message — and never the raw transport error. */
-    const warn = page.locator('.fbd-warn');
+       be the actionable message — and never the raw transport error.
+       It's asserted in the runbar, where the buttons are. */
+    const warn = page.locator('.plc-runbar .fbd-warn');
     await expect(warn).toContainText('no runtime connected', { timeout: 90_000 });
     await expect(warn).not.toContainText('ctl -1');
 
@@ -33,9 +32,7 @@ test.describe('start/restart pipeline', () => {
 
   /* every ctl surface must map the transport error — not just the
      deploy button. The run-header ops go through ctlOp → ctlErr. */
-  test('run-header ops report actionable errors, not transport codes', async ({
-    page,
-  }) => {
+  test('run-header ops report actionable errors, not transport codes', async ({ page }) => {
     test.setTimeout(120_000);
     await openFreshIde(page);
     await newPou(page, 'program');
@@ -43,7 +40,7 @@ test.describe('start/restart pipeline', () => {
 
     await page.getByRole('button', { name: 'start', exact: true }).click();
 
-    const warn = page.locator('.fbd-warn');
+    const warn = page.locator('.plc-runbar .fbd-warn');
     await expect(warn).toContainText('no runtime connected', { timeout: 90_000 });
     await expect(warn).not.toContainText('ctl -1');
     await expect(warn).not.toContainText('ctl backend down');
