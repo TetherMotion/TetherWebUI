@@ -4147,6 +4147,7 @@ tile-frame {
   color: var(--text-muted);
   font-size: 11px;
   margin: 6px 0;
+}
 /* ---- Servo Magician (src/servo/) ---------------------------------------------- */
 
 .servo-magician {
