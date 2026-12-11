@@ -65,13 +65,23 @@ export interface BusArtifact {
       live = frames flow, stale/dead = outputs are NOT reaching
       hardware no matter what the image shows. */
   wire?: 'live' | 'stale' | 'dead' | 'absent';
-  /** parsed .state artifact: cycles/errors/hz/link + age_ms. */
+  /** parsed .state artifact: cycles/errors/hz/link + exchange-health
+      counters + age_ms.  The stall_* fields come from the in-process
+      pump (absent on the standalone tplc-ec-pump). */
   state?: {
     cycles?: number;
     errors?: number;
     hz?: number;
     link?: boolean;
     age_ms?: number;
+    stall_events?: number;
+    stall_gap_ns_last?: number;
+    stall_gap_ns_max?: number;
+    drained_frames?: number;
+    consecutive_timeouts?: number;
+    timeout_errors?: number;
+    wkc_errors?: number;
+    rtt_ns_max?: number;
   };
 }
 

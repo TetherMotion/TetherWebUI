@@ -210,7 +210,10 @@ export class BusMgmtCtl {
     if (b.wire === 'live') {
       const st = b.state;
       const detail = st
-        ? `${st.cycles ?? 0} cycles · ${st.errors ?? 0} errors · ${st.hz ?? '?'} Hz`
+        ? `${st.cycles ?? 0} cycles · ${st.errors ?? 0} errors · ${st.hz ?? '?'} Hz` +
+          (st.stall_events
+            ? ` · ${st.stall_events} host stall(s), worst gap ${((st.stall_gap_ns_max ?? 0) / 1e6).toFixed(1)} ms`
+            : '')
         : 'heartbeat live';
       return html`<span
         class="plc-busstat plc-busstat-wire"
