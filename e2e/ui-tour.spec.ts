@@ -357,7 +357,7 @@ test.describe('ui tour — fbd canvas', () => {
 });
 
 test.describe('ui tour — configure panes', () => {
-  test('all eight configure sections', async ({ page }, info) => {
+  test('all nine configure sections', async ({ page }, info) => {
     await bootTemplateIde(page);
     await act(page, 'Configure');
     await page.setViewportSize({ width: 1600, height: 1000 });
@@ -366,6 +366,7 @@ test.describe('ui tour — configure panes', () => {
       ['Project', '50-cfg-project'],
       ['Target', '51-cfg-target'],
       ['Discovery', '52-cfg-discovery'],
+      ['Screens', '58-cfg-screens'],
       ['I/O Map', '53-cfg-iomap'],
       ['Tasks', '54-cfg-tasks'],
       ['Libraries', '55-cfg-libraries'],

@@ -735,6 +735,25 @@ export const TILE_SPECS: TileSpec[] = [
       { key: 'maxRows', label: 'Max rows', kind: 'number' },
     ],
   },
+  {
+    type: 'hmi-screen',
+    label: 'HMI screen',
+    group: 'HMI',
+    description:
+      'Authored WYSIWYG screen (Configure → Screens) with live values and operable controls. Leave the screen name empty to follow the project start screen.',
+    tag: 'tile-hmi-screen',
+    defaultSize: { w: 12, h: 8 },
+    minSize: { w: 4, h: 3 },
+    fields: [
+      {
+        key: 'screen',
+        label: 'Screen name',
+        kind: 'text',
+        placeholder: 'project start screen',
+        hint: 'empty = the project active/start screen',
+      },
+    ],
+  },
 
   // ---- Layout ---------------------------------------------------------------------
   {

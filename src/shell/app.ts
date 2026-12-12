@@ -6,7 +6,14 @@
  */
 import { html, nothing, TemplateResult } from 'lit';
 import { DataHub, HubTopic } from '../data/hub';
-import { BOARD_FORMAT, BoardDoc, parseBoardDoc, serializeBoard, TileBinding, TileDef } from '../dash/model';
+import {
+  BOARD_FORMAT,
+  BoardDoc,
+  parseBoardDoc,
+  serializeBoard,
+  TileBinding,
+  TileDef,
+} from '../dash/model';
 import {
   boardsFromProfile,
   ensureBuiltinBoards,
@@ -31,7 +38,7 @@ type Overlay = 'settings' | 'connect' | undefined;
 /** Workflow activities — Configure/Program/Debug host the PLC IDE in
     section mode; Operate is the board/tile dashboards (TODO-UI-CONCEPT);
     Servo is the Servo Magician testbench (ServoMagigianPlan §3.1). */
-type ShellActivity = 'configure' | 'program' | 'debug' | 'operate' | 'servo';
+type ShellActivity = 'configure' | 'program' | 'debug' | 'operate' | 'hmi' | 'servo';
 type PlcActivity = 'configure' | 'program' | 'debug';
 
 const ACTIVITIES: { id: ShellActivity; label: string; icon: string }[] = [
@@ -39,6 +46,7 @@ const ACTIVITIES: { id: ShellActivity; label: string; icon: string }[] = [
   { id: 'program', label: 'Program', icon: 'square-pen' },
   { id: 'debug', label: 'Debug', icon: 'play' },
   { id: 'operate', label: 'Operate', icon: 'gauge' },
+  { id: 'hmi', label: 'HMI', icon: 'layout-dashboard' },
   { id: 'servo', label: 'Servo Magician', icon: 'wand' },
 ];
 
@@ -58,6 +66,8 @@ export class TetherShell extends TileElement {
   private plcMod?: typeof import('../plc/plc-ide');
   /** the lazy servo-magician module — SERVO_SECTIONS for ⌘K deep links. */
   private servoMod?: typeof import('../servo/servo-magician');
+  /** lazy HMI workspace (first-class activity; also used by the IDE pane) */
+  private hmiLoaded = false;
   /** last `plc-state` payload from the IDE — drives the strip's PLC items. */
   private plcState?: PlcStatePayload;
   private drawer?: Drawer;
@@ -97,6 +107,13 @@ export class TetherShell extends TileElement {
     return this.querySelector<TetherPlcIde>('tether-plc-ide');
   }
 
+  /** Load the HMI workspace chunk on first HMI activation. */
+  private ensureHmiWorkspace(): void {
+    if (this.hmiLoaded) return;
+    this.hmiLoaded = true;
+    void import('../hmi/workspace').then(() => this.requestUpdate());
+  }
+
   /** the mounted Servo Magician — palette deep-links into its sections. */
   private servoMagician(): (HTMLElement & { navigate?: (section: string) => void }) | null {
     return this.querySelector<HTMLElement & { navigate?: (section: string) => void }>(
@@ -127,7 +144,7 @@ export class TetherShell extends TileElement {
 
   private writeHash(activity: ShellActivity, pane?: Pane): void {
     const target =
-      `#/${activity}` + (activity !== 'operate' && pane ? `/${pane}` : '');
+      `#/${activity}` + (activity !== 'operate' && activity !== 'hmi' && pane ? `/${pane}` : '');
     if (location.hash !== target) {
       this.lastRoute = target;
       location.hash = target;
@@ -141,7 +158,13 @@ export class TetherShell extends TileElement {
     const route = this.parseHash();
     if (!route) return;
     this.activity = route.activity;
-    if (route.pane && route.activity !== 'operate' && route.activity !== 'servo') {
+    if (route.activity === 'hmi') this.ensureHmiWorkspace();
+    if (
+      route.pane &&
+      route.activity !== 'operate' &&
+      route.activity !== 'hmi' &&
+      route.activity !== 'servo'
+    ) {
       this.pendingPane = { activity: route.activity, pane: route.pane };
       void this.tryApplyPendingPane();
     }
@@ -297,10 +320,10 @@ export class TetherShell extends TileElement {
 
   private createBoard(templateId: string): void {
     this.boardPickerOpen = false;
-    const board =
-      templateId === 'auto-plc' ? this.autoPlcBoard() : boardFromTemplate(templateId);
+    const board = templateId === 'auto-plc' ? this.autoPlcBoard() : boardFromTemplate(templateId);
     if (!board) return;
-    if (templateId === 'blank') board.title = `Board ${this.boards.filter((b) => b.source === 'user').length + 1}`;
+    if (templateId === 'blank')
+      board.title = `Board ${this.boards.filter((b) => b.source === 'user').length + 1}`;
     this.boards.push(board);
     this.persist();
     this.activeId = board.id;
@@ -336,6 +359,27 @@ export class TetherShell extends TileElement {
       source: 'user',
       tiles,
     };
+  }
+
+  /** HMI workspace → Operate: reuse the HMI board, point it at `screen`. */
+  private openHmiOperate(screen: string): void {
+    let board = this.boards.find((b) => b.tiles.some((t) => t.type === 'hmi-screen'));
+    if (!board) {
+      board = boardFromTemplate('hmi-screen', 'HMI');
+      if (!board) return;
+      this.boards.push(board);
+    }
+    for (const t of board.tiles) {
+      if (t.type !== 'hmi-screen') continue;
+      t.options = { ...(t.options ?? {}), screen };
+      t.title = `HMI · ${screen}`;
+    }
+    this.activeId = board.id;
+    this.activity = 'operate';
+    this.editing = false;
+    this.persist();
+    this.writeHash('operate');
+    this.requestUpdate();
   }
 
   private cloneBoard(board: BoardDoc): void {
@@ -437,7 +481,12 @@ export class TetherShell extends TileElement {
           this.requestUpdate();
         },
       });
-    const editorIcons = { fbd: 'workflow', st: 'code', curve: 'chart-line', tune: 'sliders-horizontal' } as const;
+    const editorIcons = {
+      fbd: 'workflow',
+      st: 'code',
+      curve: 'chart-line',
+      tune: 'sliders-horizontal',
+    } as const;
     for (const p of this.plcState?.pous ?? [])
       for (const [ed, tag] of [
         ['fbd', 'FBD'],
@@ -493,9 +542,7 @@ export class TetherShell extends TileElement {
     }
     const q = this.paletteQuery.trim().toLowerCase();
     const hit = q
-      ? items.filter(
-          (i) => i.title.toLowerCase().includes(q) || i.sub.toLowerCase().includes(q),
-        )
+      ? items.filter((i) => i.title.toLowerCase().includes(q) || i.sub.toLowerCase().includes(q))
       : items;
     return hit.slice(0, 40);
   }
@@ -521,9 +568,7 @@ export class TetherShell extends TileElement {
       case 'connecting':
         return 'connecting…';
       case 'reconnecting':
-        return this.hub?.client.unavailable
-          ? 'io unavailable…'
-          : 'reconnecting…';
+        return this.hub?.client.unavailable ? 'io unavailable…' : 'reconnecting…';
       default:
         return 'offline';
     }
@@ -669,7 +714,8 @@ export class TetherShell extends TileElement {
         title=${title}
         @click=${on}
       >
-        ${state === 'done' ? icon('check') : state === 'active' ? icon('circle-dot') : icon('circle')} ${label}
+        ${state === 'done' ? icon('check') : state === 'active' ? icon('circle-dot') : icon('circle')}
+        ${label}
       </button>
     `;
     return html`<span class="plc-flow">
@@ -691,8 +737,8 @@ export class TetherShell extends TileElement {
     </span>`;
   }
 
-  /** The PLC IDE's Activity union excludes 'servo'/'operate' — map shell
-      activities onto it (hidden anyway while servo/operate is active). */
+  /** The PLC IDE's Activity union excludes 'servo'/'operate'/'hmi' — map
+      shell activities onto it (hidden while those are active). */
   private ideActivity(): PlcActivity {
     return this.activity === 'configure' || this.activity === 'debug' ? this.activity : 'program';
   }
@@ -744,7 +790,11 @@ export class TetherShell extends TileElement {
           ? html`<span class="board-actions">
               ${
                 board.source === 'profile'
-                  ? html`<button class="chip-btn" title="clone this profile board into an editable copy" @click=${() => this.cloneBoard(board)}>
+                  ? html`<button
+                      class="chip-btn"
+                      title="clone this profile board into an editable copy"
+                      @click=${() => this.cloneBoard(board)}
+                    >
                       ${icon('copy')} Clone to editable
                     </button>`
                   : html`<button
@@ -823,10 +873,11 @@ export class TetherShell extends TileElement {
                  clobbers the user's choice moments later */
               this.pendingPane = undefined;
               this.activity = a.id;
+              if (a.id === 'hmi') this.ensureHmiWorkspace();
               /* plc activities: no write here — the IDE echo via
                  plc-navigate carries the pane and produces exactly one
                  history entry per navigation. Operate has no echo. */
-              if (a.id === 'operate') this.writeHash('operate');
+              if (a.id === 'operate' || a.id === 'hmi') this.writeHash(a.id);
               this.requestUpdate();
             }}
           >
@@ -1015,14 +1066,15 @@ export class TetherShell extends TileElement {
         </header>
         <div class="overlay-body board-picker">
           ${BOARD_TEMPLATES.map(
-            (t) => html`<button
-              class="bp-card"
-              title="create a board from the ${t.title} template"
-              @click=${() => this.createBoard(t.id)}
-            >
-              <strong>${t.title}</strong>
-              <span>${t.description}</span>
-            </button>`,
+            (t) =>
+              html`<button
+                class="bp-card"
+                title="create a board from the ${t.title} template"
+                @click=${() => this.createBoard(t.id)}
+              >
+                <strong>${t.title}</strong>
+                <span>${t.description}</span>
+              </button>`,
           )}
           <button
             class="bp-card"
@@ -1031,8 +1083,8 @@ export class TetherShell extends TileElement {
           >
             <strong>Auto (PLC)</strong>
             <span>
-              Generate widgets from the live plc.* catalog — profiles,
-              loops, lamps and readouts bind themselves.
+              Generate widgets from the live plc.* catalog — profiles, loops, lamps and readouts
+              bind themselves.
             </span>
           </button>
         </div>
@@ -1199,9 +1251,7 @@ export class TetherShell extends TileElement {
           <datalist id="conn-url-presets">
             <option value="ws://127.0.0.1:8099/tether-io">dashboard sim</option>
             <option value="ws://127.0.0.1:8090/tether-io">tplc-io bridge</option>
-            ${(this.hub?.prefs.recent ?? []).map(
-              (u) => html`<option value=${u}>recent</option>`,
-            )}
+            ${(this.hub?.prefs.recent ?? []).map((u) => html`<option value=${u}>recent</option>`)}
           </datalist>
           <label
             >Access token (not saved)
@@ -1213,7 +1263,12 @@ export class TetherShell extends TileElement {
               @keydown=${(e: KeyboardEvent) => e.key === 'Enter' && this.doConnect()}
           /></label>
           <div class="row">
-            <button id="conn-connect" class="primary" title="connect to the server at the URL and token above" @click=${() => this.doConnect()}>
+            <button
+              id="conn-connect"
+              class="primary"
+              title="connect to the server at the URL and token above"
+              @click=${() => this.doConnect()}
+            >
               Connect
             </button>
             <button
@@ -1291,10 +1346,7 @@ export class TetherShell extends TileElement {
         <ul>
           ${results.map(
             (r, i) =>
-              html`<li
-                class=${i === this.paletteIndex ? 'active' : ''}
-                @click=${() => pick(i)}
-              >
+              html`<li class=${i === this.paletteIndex ? 'active' : ''} @click=${() => pick(i)}>
                 ${icon(r.icon)} ${r.title} <small>${r.sub}</small>
               </li>`,
           )}
@@ -1314,12 +1366,17 @@ export class TetherShell extends TileElement {
   protected render(): TemplateResult {
     const board = this.activeBoard();
     const operate = this.activity === 'operate';
+    const hmi = this.activity === 'hmi';
     return html`
       <div class="app">
         ${this.statusStrip()} ${operate ? this.tabBar() : nothing}
         <div class="body">
           ${this.activityBar()}
-          <main class="content">
+          <main
+            class="content"
+            @hmi-operate=${(e: CustomEvent<{ screen: string }>) =>
+              this.openHmiOperate(e.detail.screen)}
+          >
             ${
               operate && this.editing && board?.source !== 'profile'
                 ? html`<button
@@ -1350,8 +1407,10 @@ export class TetherShell extends TileElement {
             <tether-plc-ide
               .hub=${this.hub}
               .activity=${this.ideActivity()}
-              ?hidden=${operate || this.activity === 'servo'}
-              @plc-navigate=${(e: CustomEvent<{ activity: PlcActivity; pane?: Pane; initiated?: boolean }>) => {
+              ?hidden=${operate || hmi || this.activity === 'servo'}
+              @plc-navigate=${(
+                e: CustomEvent<{ activity: PlcActivity; pane?: Pane; initiated?: boolean }>,
+              ) => {
                 /* only user/deep-link-initiated navigation may move the
                    shell — echoes of the shell's own activity forcing
                    (operate hides the IDE at 'program') must not revert
@@ -1367,6 +1426,13 @@ export class TetherShell extends TileElement {
                 this.requestUpdate();
               }}
             ></tether-plc-ide>
+            <!-- HMI — first-class WYSIWYG authoring activity; the same
+                 workspace is embedded in Configure → Screens -->
+            <tether-hmi-workspace
+              .hub=${this.hub}
+              .visible=${hmi}
+              ?hidden=${!hmi}
+            ></tether-hmi-workspace>
             <!-- Servo Magician — same stay-mounted pattern so run state
                  and section survive activity hops -->
             <tether-servo-magician

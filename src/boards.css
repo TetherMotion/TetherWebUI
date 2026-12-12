@@ -3359,7 +3359,7 @@ tile-frame {
   }
 }
 
-/* ---- HMI screen designer ---- */
+/* ---- HMI screen designer (WYSIWYG) ---- */
 .hmi-designer {
   display: flex;
   gap: 8px;
@@ -3369,17 +3369,63 @@ tile-frame {
 .hmi-designer:focus {
   outline: none;
 }
+.hmi-designer.preview .hmi-d-outer {
+  border-color: #6ab0ff;
+}
 .hmi-d-left {
   flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
+.hmi-d-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 0;
+  flex-wrap: wrap;
+}
+.hmi-d-toolbar .chip-btn.on {
+  background: #6ab0ff;
+  color: #0d1117;
+  border-color: #6ab0ff;
+}
+.hmi-d-toolbar .chip-btn:disabled {
+  opacity: 0.35;
+}
+.hmi-d-sep {
+  width: 1px;
+  height: 18px;
+  background: #33404d;
+  margin: 0 3px;
+}
+.hmi-d-spacer {
+  flex: 1;
+}
+.hmi-d-zoom {
+  color: #8b98a5;
+  font-size: 11px;
+  min-width: 36px;
+  text-align: center;
+}
 .hmi-d-palette {
   display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px 0 4px;
+}
+.hmi-d-pgroup {
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 4px;
-  padding: 4px 0;
+}
+.hmi-d-pglabel {
+  color: #8b98a5;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  width: 48px;
 }
 .hmi-d-outer {
   flex: 1;
@@ -3394,6 +3440,11 @@ tile-frame {
   transform-origin: top left;
   background: #0d1117;
 }
+.hmi-d-layer.grid {
+  background-image:
+    linear-gradient(to right, #1a2028 1px, transparent 1px),
+    linear-gradient(to bottom, #1a2028 1px, transparent 1px);
+}
 .hmi-d-wdg {
   position: absolute;
   border: 1px dashed transparent;
@@ -3401,24 +3452,98 @@ tile-frame {
 }
 .hmi-d-wdg.sel {
   border-color: #6ab0ff;
+  box-shadow: 0 0 0 1px #6ab0ff55;
+}
+.hmi-d-wdg.missing {
+  border-color: #ff5f56;
+}
+.hmi-d-wdg.ro::after {
+  content: 'RO';
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  font-size: 8px;
+  color: #ffb347;
+  pointer-events: none;
 }
 .hmi-d-wdg .hmi-scene-svg {
   display: block;
   width: 100%;
   height: 100%;
 }
-.hmi-d-rsz {
+.hmi-d-h {
   position: absolute;
-  right: -4px;
-  bottom: -4px;
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   background: #6ab0ff;
+  border: 1px solid #0d1117;
   border-radius: 2px;
+  z-index: 2;
+}
+.hmi-d-h.nw {
+  left: -4px;
+  top: -4px;
   cursor: nwse-resize;
 }
+.hmi-d-h.n {
+  left: calc(50% - 4px);
+  top: -4px;
+  cursor: ns-resize;
+}
+.hmi-d-h.ne {
+  right: -4px;
+  top: -4px;
+  cursor: nesw-resize;
+}
+.hmi-d-h.e {
+  right: -4px;
+  top: calc(50% - 4px);
+  cursor: ew-resize;
+}
+.hmi-d-h.se {
+  right: -4px;
+  bottom: -4px;
+  cursor: nwse-resize;
+}
+.hmi-d-h.s {
+  left: calc(50% - 4px);
+  bottom: -4px;
+  cursor: ns-resize;
+}
+.hmi-d-h.sw {
+  left: -4px;
+  bottom: -4px;
+  cursor: nesw-resize;
+}
+.hmi-d-h.w {
+  left: -4px;
+  top: calc(50% - 4px);
+  cursor: ew-resize;
+}
+.hmi-d-marquee {
+  position: absolute;
+  border: 1px solid #6ab0ff;
+  background: #6ab0ff22;
+  pointer-events: none;
+}
+.hmi-d-guide {
+  position: absolute;
+  background: #ffb347;
+  pointer-events: none;
+  z-index: 3;
+}
+.hmi-d-guide.v {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+.hmi-d-guide.h {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
 .hmi-d-props {
-  width: 220px;
+  width: 240px;
   flex-shrink: 0;
   overflow-y: auto;
   font-size: 12px;
@@ -3446,10 +3571,103 @@ tile-frame {
   padding: 3px 5px;
   font: inherit;
 }
+.hmi-d-live {
+  color: #8b98a5;
+  font-size: 11px;
+  margin: 4px 0;
+}
+.hmi-d-live b {
+  color: #d7dee8;
+}
+.hmi-d-warn {
+  display: inline-block;
+  margin-left: 6px;
+  color: #ff5f56;
+}
 .hmi-d-pos {
   color: #8b98a5;
   font-size: 11px;
   margin-top: 8px;
+}
+
+/* ---- HMI activity / Configure → Screens ---- */
+tether-hmi-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+tether-hmi-workspace[hidden] {
+  display: none;
+}
+.hmi-screens {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+.hmi-screens-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 3px 0;
+}
+.hmi-screen-tabs {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.hmi-screen-tab {
+  background: #1d242c;
+  color: #8b98a5;
+  border: 1px solid #33404d;
+  border-radius: 3px;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.hmi-screen-tab.active {
+  background: #6ab0ff;
+  color: #0d1117;
+  border-color: #6ab0ff;
+}
+.hmi-screens-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.hmi-screens-editor hmi-screen-designer {
+  flex: 1;
+  min-height: 0;
+}
+.hmi-import {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+.hmi-import input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.hmi-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #8b98a5;
+  font-size: 11px;
+}
+.hmi-size select {
+  background: #1d242c;
+  color: #d7dee8;
+  border: 1px solid #33404d;
+  border-radius: 3px;
+  padding: 2px 4px;
+  font: inherit;
 }
 .plc-tree-lib {
   cursor: pointer;

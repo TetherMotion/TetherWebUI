@@ -32,6 +32,7 @@ import { ExplorerCtl } from './ide/explorer';
 import { StNavCtl } from './ide/stnav';
 import { ShellRenderCtl } from './ide/shell-render';
 import { ConfigureRunCtl } from './ide/configure-run';
+import { ScreensCtl } from './ide/screens';
 
 export type { Activity, BusArtifact, DockTab, Pane, PlcStatePayload } from './ide/types';
 export { SECTIONS } from './ide/config';
@@ -59,6 +60,7 @@ export class TetherPlcIde extends IdeShellState {
   readonly stnavCtl = new StNavCtl(this);
   readonly shellRenderCtl = new ShellRenderCtl(this);
   readonly configureCtl = new ConfigureRunCtl(this);
+  readonly screensCtl = new ScreensCtl(this);
   readonly autoBuildCtl = new AutoBuildCtl(this);
   readonly deployCtl = new DeployCtl(this);
 }

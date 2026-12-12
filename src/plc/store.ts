@@ -15,8 +15,10 @@ import { TuneCfg } from './tune';
 import type { AlarmRule } from './alarms';
 import type { HaProjectSignal } from './ha';
 import type { RemoteTargetConfig } from './remote';
+import { normalizeScreen, type HmiScreen } from '../hmi/screen';
 
-const STORAGE_KEY = 'tether.plc.project.v1';
+export const PROJECT_STORAGE_KEY = 'tether.plc.project.v1';
+const STORAGE_KEY = PROJECT_STORAGE_KEY;
 
 export interface PlcProject {
   fbd: FbdProject;
@@ -58,6 +60,12 @@ export interface PlcProject {
       deliberately not representable here — OpenSSH agent/config/keys own
       authentication on the serve host. */
   remoteTarget?: RemoteTargetConfig;
+  /** authored HMI screens (WYSIWYG designer). Persisted in manifest.ui
+      so screens travel with the project, git history and the compiled
+      package's SourceManifest provenance section. */
+  screens?: HmiScreen[];
+  /** name of the screen the runtime viewer boots into. */
+  activeScreen?: string;
 }
 
 /** a source-level breakpoint definition: suspend the task at the scan
@@ -75,6 +83,17 @@ export interface SrcBreak {
 
 export function emptyPlcProject(): PlcProject {
   return { fbd: emptyProject('untitled'), stSources: {} };
+}
+
+/** Tolerant parse of a persisted HMI screen list (drops malformed docs). */
+function normalizeScreens(raw: unknown): HmiScreen[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: HmiScreen[] = [];
+  for (const s of raw) {
+    const n = normalizeScreen(s);
+    if (n) out.push(n);
+  }
+  return out.length ? out : undefined;
 }
 
 export function loadProject(): PlcProject {
@@ -108,6 +127,9 @@ export function loadProject(): PlcProject {
           parsed.remoteTarget && typeof parsed.remoteTarget === 'object'
             ? (parsed.remoteTarget as RemoteTargetConfig)
             : undefined,
+        screens: normalizeScreens(parsed.screens),
+        activeScreen:
+          typeof parsed.activeScreen === 'string' ? parsed.activeScreen : undefined,
       };
     }
     // tolerate a bare fbd.v1 doc saved by an earlier version
@@ -159,6 +181,12 @@ export function plcProjectFromJson(parsed: unknown): PlcProject | undefined {
           : undefined,
         srcBreaks: Array.isArray(u.srcBreaks) ? (u.srcBreaks as never) : undefined,
         haSignals: Array.isArray(u.haSignals) ? (u.haSignals as never) : undefined,
+        remoteTarget:
+          u.remoteTarget && typeof u.remoteTarget === 'object'
+            ? (u.remoteTarget as RemoteTargetConfig)
+            : undefined,
+        screens: normalizeScreens(u.screens),
+        activeScreen: typeof u.activeScreen === 'string' ? u.activeScreen : undefined,
       };
     }
   }

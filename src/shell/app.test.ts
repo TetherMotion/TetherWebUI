@@ -25,8 +25,41 @@ describe('tether-shell', () => {
     await shell.updateComplete;
     await new Promise((r) => setTimeout(r, 0));
     expect(shell.querySelector('.status-strip')).toBeTruthy();
-    for (const label of ['Configure', 'Program', 'Debug', 'Operate'])
+    for (const label of ['Configure', 'Program', 'Debug', 'Operate', 'HMI'])
       expect(activity(shell, label)).toBeTruthy();
+    shell.remove();
+  });
+
+  it('hosts the first-class HMI workspace under the HMI activity', async () => {
+    localStorage.clear();
+    const shell = document.createElement('tether-shell') as TetherShell;
+    shell.hub = makeHub();
+    document.body.appendChild(shell);
+    await shell.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+
+    activity(shell, 'HMI').click();
+    await shell.updateComplete;
+    await customElements.whenDefined('tether-hmi-workspace');
+    await shell.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+    const ws = shell.querySelector('tether-hmi-workspace') as
+      (HTMLElement & { updateComplete: Promise<unknown> }) | null;
+    expect(ws).toBeTruthy();
+    expect(ws!.hidden).toBe(false);
+    await ws!.updateComplete;
+    expect(ws!.querySelector('hmi-screen-designer')).toBeTruthy();
+    /* the IDE is parked while HMI is active */
+    expect(shell.querySelector<HTMLElement>('tether-plc-ide')!.hidden).toBe(true);
+
+    /* one-click operator view: creates/activates the HMI board */
+    ws!.querySelector<HTMLButtonElement>('h3 .chip-btn')!.click();
+    await shell.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(shell.querySelector('board-view')).toBeTruthy();
+    expect(shell.querySelector('.board-tab.active')?.textContent).toContain('HMI');
+    /* don't leak #/operate into the next test's cold-load route */
+    location.hash = '';
     shell.remove();
   });
 

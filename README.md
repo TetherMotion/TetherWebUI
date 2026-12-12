@@ -112,6 +112,28 @@ identical document, so views match by construction:
 `src/hmi/parity.test.ts` rasterizes every widget through both backends
 (resvg vs `hmi_vulkan` under lavapipe) and diffs the pixels.
 
+**WYSIWYG screen designer** — **HMI** is a first-class shell activity
+(rail button) and the same workspace is embedded in **Configure →
+Screens**. It authors `hmi.screen.v1` documents
+(`src/hmi/screen.ts`) on a fixed design surface with absolute widget
+positions. The editor has a grouped
+palette (display / data / control), drag + 8-handle resize with grid
+snap and edge guides, marquee/shift multi-select, align/distribute,
+z-order, copy/paste/duplicate, keyboard nudge, undo/redo, zoom/grid,
+and an inspector with a searchable signal picker, live value and
+writability/stale-binding badges. Control widgets (button/toggle/
+numeric/selector/nav) write through the audited `setParameter` path;
+**Preview** operates the screen in place. **From catalog** generates
+an editable screen from the live `plc.*` catalog; **export/import**
+round-trip the JSON.
+
+Screens are project data: `PlcProject.screens` + `activeScreen` live in
+`manifest.ui` (`.tplc/project.json`), so they travel with git and the
+compiled package's `SourceManifest` provenance section. The legacy
+`localStorage` copy is migrated on first load. The `HMI screen` board
+tile (`tile-hmi-screen`) is the runtime viewer; the `HMI screen` board
+template gives a full-surface operator view with navigation.
+
 **Auto boards** — `src/hmi/autoscreen.ts` ports the catalog→screen rules
 from `Tether/examples/common/HmiAuto.cpp`: `plc.<prog>.<inst>.<member>`
 entries are grouped into profile panels, loop clusters (PV/SP/OUT),
@@ -122,20 +144,20 @@ live catalog — no manual wiring.
 **Remote native HMI** — `hmi_remote` (Tether repo) connects to any
 Tether IO endpoint over TCP (`SlipFramedTransport` + `TetherIOClient`),
 enumerates the catalog, runs the same auto-screen rules, polls values
-and renders live frames through the Vulkan backend:
+and renders live frames through the Vulkan backend. It accepts both
+the auto spec and authored `hmi.screen.v1` documents (absolute layout;
+control widgets render as readouts):
 
 ```bash
 hmi_remote --host 127.0.0.1 --port 43770 --auto --frames 0 --period 500
-# --screen FILE   authored screen JSON instead of --auto
-# --out PREFIX    PPM frame prefix (default hmi_remote; offscreen render)
+# --screen main.hmi.json   authored screen JSON instead of --auto
+# --window --winsize 1280x720   live SDL2 swapchain window
+# --out PREFIX             PPM frame prefix (headless/lavapipe render)
 ```
 
-`hmi_remote` currently renders offscreen to PPM sequences (headless /
-lavapipe-friendly); windowed output is future work.
-
 `tplc-io` serves `plc.*` entries for any deployed TetherPLC package, so
-the same screen definitions work for the browser UI and a Vulkan
-display with zero configuration.
+the same authored screen definitions work for the browser UI and a
+Vulkan display with zero configuration.
 
 ## Protocol
 

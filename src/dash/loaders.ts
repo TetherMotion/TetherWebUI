@@ -14,6 +14,7 @@ const loadFaceplate = () => import('../tiles/faceplate');
 const loadProfile = () => import('../tiles/profile');
 const loadHmi = () => import('../tiles/hmi');
 const loadHmiw = () => import('../tiles/hmiw');
+const loadHmiScreen = () => import('../tiles/hmi-screen');
 
 const TAG_LOADERS: Record<string, () => Promise<unknown>> = {
   // tiles/display.ts
@@ -69,6 +70,8 @@ const TAG_LOADERS: Record<string, () => Promise<unknown>> = {
   'tile-hmi-digital': loadHmiw,
   'tile-hmi-lamp': loadHmiw,
   'tile-hmi-alarms': loadHmiw,
+  // tiles/hmi-screen.ts — authored WYSIWYG screen runtime
+  'tile-hmi-screen': loadHmiScreen,
 };
 
 /** In-flight module loads, deduped by loader so one import serves all tags in a module. */

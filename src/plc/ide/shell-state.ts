@@ -311,6 +311,8 @@ export abstract class IdeShellState extends IdeCoreLifecycle {
         return this.targetCtl.discoverySection();
       case 'homeassistant':
         return this.haCtl.homeassistantSection();
+      case 'screens':
+        return this.screensCtl.screensPane();
       case 'iomap':
         return this.configureCtl.iomapSection();
       case 'tasks':

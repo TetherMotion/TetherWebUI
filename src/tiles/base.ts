@@ -57,6 +57,12 @@ export abstract class TileElement extends LitElement {
     this.afterSubscribe();
   }
 
+  /** Re-evaluate bindings after the tile's data source changes (e.g.
+      an HMI screen navigation swaps the widget signal set). */
+  protected refreshBindings(): void {
+    this.syncSubscriptions();
+  }
+
   private clearSubscriptions(): void {
     this.unsubs.forEach((u) => u());
     this.unsubs = [];

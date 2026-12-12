@@ -68,6 +68,15 @@ export const BOARD_TEMPLATES: BoardTemplate[] = [
     ],
   },
   {
+    id: 'hmi-screen',
+    title: 'HMI screen',
+    description:
+      'Full-surface operator screen authored in Configure → Screens — live values, operable buttons/toggles/selectors and screen navigation.',
+    tiles: () => [
+      makeTile('hmi-screen', { x: 0, y: 0, w: 12, h: 8 }, { title: 'HMI' }),
+    ],
+  },
+  {
     id: 'motor-cell',
     title: 'Motor cell',
     description:

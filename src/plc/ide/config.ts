@@ -22,6 +22,7 @@ export const SECTIONS: Record<Activity, { id: Pane; label: string; icon: string 
     { id: 'target', label: 'Target', icon: 'crosshair' },
     { id: 'discovery', label: 'Discovery', icon: 'radar' },
     { id: 'homeassistant', label: 'Home Assistant', icon: 'waypoints' },
+    { id: 'screens', label: 'Screens', icon: 'layout-dashboard' },
     { id: 'iomap', label: 'I/O Map', icon: 'waypoints' },
     { id: 'tasks', label: 'Tasks', icon: 'timer' },
     { id: 'libraries', label: 'Libraries', icon: 'book-open' },

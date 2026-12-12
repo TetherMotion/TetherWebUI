@@ -31,9 +31,20 @@ test.describe('hash routing', () => {
     await expect(page.locator('.rail-act.active')).toContainText('Configure');
   });
 
-  test('switching activities keeps distinct hash entries (back button)', async ({
-    page,
-  }) => {
+  test('HMI deep link opens the first-class workspace', async ({ page }) => {
+    await openFreshIde(page);
+    await page.goto('/#/hmi');
+    await expect(page.locator('.rail-act.active')).toContainText('HMI', {
+      timeout: 30_000,
+    });
+    const ws = page.locator('tether-hmi-workspace');
+    await expect(ws).toBeVisible({ timeout: 30_000 });
+    await expect(ws.locator('hmi-screen-designer')).toBeVisible({
+      timeout: 30_000,
+    });
+  });
+
+  test('switching activities keeps distinct hash entries (back button)', async ({ page }) => {
     await openFreshIde(page);
     await act(page, 'Debug');
     await expect(page).toHaveURL(/#\/debug/, { timeout: 10_000 });

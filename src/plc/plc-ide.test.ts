@@ -642,7 +642,9 @@ describe('plc-ide discovery card', () => {
     stubCtl(el, meta);
     // force raw mode with no iface_list data and no iface picked —
     // drafts replaced the old busLink field
-    (el as unknown as { busMgmtCtl: { busDraft(n: string): { link: string } } }).busMgmtCtl.busDraft('').link = 'raw';
+    (
+      el as unknown as { busMgmtCtl: { busDraft(n: string): { link: string } } }
+    ).busMgmtCtl.busDraft('').link = 'raw';
     await showDefaultDiscovery(el);
 
     const card = el.querySelector<HTMLElement>('.plc-buscard')!;
@@ -1690,16 +1692,32 @@ describe('plc-ide Home Assistant panel', () => {
           role: 'input',
           pos: { x: 12, y: 7 },
           binding: {
-            kind: 2, objId: 'pos_test', name: 'Pos test', unit: '', deviceClass: '',
-            min: 0, max: 0, step: 0, autoWr: true, topic: '', var: 'PosTest', ty: 'BOOL',
-            direction: 'both', entityId: '', stateClass: '', icon: '', entityCategory: '',
+            kind: 2,
+            objId: 'pos_test',
+            name: 'Pos test',
+            unit: '',
+            deviceClass: '',
+            min: 0,
+            max: 0,
+            step: 0,
+            autoWr: true,
+            topic: '',
+            var: 'PosTest',
+            ty: 'BOOL',
+            direction: 'both',
+            entityId: '',
+            stateClass: '',
+            icon: '',
+            entityCategory: '',
             precision: -1,
           },
         },
       }),
     );
     await el.updateComplete;
-    const ha = pou().networks[0].blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
+    const ha = pou().networks[0].blocks.find(
+      (b: { type_ref: string }) => b.type_ref === 'FB_HaEntity',
+    );
     expect(ha.pos).toEqual({ x: 12, y: 7 });
     // bare insertion: the block alone lands at the click — no variable
     // blocks are pre-connected at all
@@ -1726,16 +1744,32 @@ describe('plc-ide Home Assistant panel', () => {
           instance: 'default',
           role: 'input',
           binding: {
-            kind: 2, objId: 'prop_test', name: 'Prop test', unit: '', deviceClass: '',
-            min: 0, max: 0, step: 0, autoWr: true, topic: '', var: 'PropTest', ty: 'BOOL',
-            direction: 'both', entityId: '', stateClass: '', icon: '', entityCategory: '',
+            kind: 2,
+            objId: 'prop_test',
+            name: 'Prop test',
+            unit: '',
+            deviceClass: '',
+            min: 0,
+            max: 0,
+            step: 0,
+            autoWr: true,
+            topic: '',
+            var: 'PropTest',
+            ty: 'BOOL',
+            direction: 'both',
+            entityId: '',
+            stateClass: '',
+            icon: '',
+            entityCategory: '',
             precision: -1,
           },
         },
       }),
     );
     await el.updateComplete;
-    let ha = pou().networks[0].blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
+    let ha = pou().networks[0].blocks.find(
+      (b: { type_ref: string }) => b.type_ref === 'FB_HaEntity',
+    );
     expect(ha.hainst).toBe('default');
     const origHost = ha.params.Host;
     expect(ha.params.Port).toBe('1883');
@@ -1746,7 +1780,9 @@ describe('plc-ide Home Assistant panel', () => {
       host: 'broker.lan',
       port: 8883,
     };
-    (el as unknown as { haCtl: { propagateHaInstance: (id: string) => void } }).haCtl.propagateHaInstance('default');
+    (
+      el as unknown as { haCtl: { propagateHaInstance: (id: string) => void } }
+    ).haCtl.propagateHaInstance('default');
     await el.updateComplete;
 
     ha = pou().networks[0].blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
@@ -1790,10 +1826,14 @@ describe('plc-ide Home Assistant panel', () => {
       ...(el as unknown as { haBroker: object }).haBroker,
       host: 'newbox.lan',
     };
-    (el as unknown as { haCtl: { propagateHaInstance: (id: string) => void } }).haCtl.propagateHaInstance('default');
+    (
+      el as unknown as { haCtl: { propagateHaInstance: (id: string) => void } }
+    ).haCtl.propagateHaInstance('default');
     await el.updateComplete;
 
-    const ha = pou().networks[0].blocks.find((b: { type_ref: string }) => b.type_ref === 'FB_HaEntity');
+    const ha = pou().networks[0].blocks.find(
+      (b: { type_ref: string }) => b.type_ref === 'FB_HaEntity',
+    );
     expect(ha.hainst).toBe('default');
     expect(ha.params.Host).toBe("'newbox.lan'");
     el.remove();
@@ -1832,11 +1872,13 @@ describe('plc-ide Home Assistant panel', () => {
     await el.updateComplete;
 
     expect(scannedUrls).toHaveLength(1);
-    const scan = (el as unknown as {
-      haCtl: {
-        haScanByInstance: () => Record<string, { entities?: unknown[]; scanning: boolean }>;
-      };
-    }).haCtl.haScanByInstance();
+    const scan = (
+      el as unknown as {
+        haCtl: {
+          haScanByInstance: () => Record<string, { entities?: unknown[]; scanning: boolean }>;
+        };
+      }
+    ).haCtl.haScanByInstance();
     expect(scan.cabin?.entities).toHaveLength(1);
     expect(scan.cabin?.scanning).toBe(false);
     el.remove();
@@ -1969,6 +2011,43 @@ describe('plc-ide Home Assistant panel', () => {
     expect(ha.params.Port).toBe('8883');
     expect(ha.params.Transport).toBe('2');
     expect(ha.params.UseTls).toBe('TRUE');
+    el.remove();
+  });
+});
+
+describe('plc-ide HMI screens', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    document.body.innerHTML = '';
+  });
+
+  it('mounts the WYSIWYG designer in Configure → Screens and persists edits', async () => {
+    seed();
+    const el = await mount();
+    el.activity = 'configure';
+    await el.updateComplete;
+    navTo(el, 'Screens');
+    await el.updateComplete;
+
+    const ws = el.querySelector('tether-hmi-workspace') as
+      (HTMLElement & { updateComplete: Promise<unknown> }) | null;
+    expect(ws).toBeTruthy();
+    await ws!.updateComplete;
+    const designer = ws!.querySelector('hmi-screen-designer') as
+      (HTMLElement & { updateComplete: Promise<unknown> }) | null;
+    expect(designer).toBeTruthy();
+    await designer!.updateComplete;
+    expect(ws!.querySelector('.hmi-d-palette')).toBeTruthy();
+    /* first open seeds the project with one screen */
+    expect(loadProject().screens?.length).toBe(1);
+    expect(loadProject().activeScreen).toBeTruthy();
+
+    const gauge = [...ws!.querySelectorAll<HTMLButtonElement>('.hmi-d-palette .chip-btn')][0]!;
+    gauge.click();
+    await designer!.updateComplete;
+    expect(loadProject().screens![0]!.widgets).toHaveLength(1);
+    expect(loadProject().screens![0]!.widgets[0]!.kind).toBe('gauge');
+
     el.remove();
   });
 });

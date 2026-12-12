@@ -36,10 +36,34 @@ the C++ TaggedWire by hand; `trajectory.ts` mirrors
 (`tether_servo`, `machine.servo.*`, `docs/IOProtocolServoTest.md`,
 `docs/ServoMagician.md`). e2e: `npx playwright test e2e/servo.spec.ts`.
 
+## HMI screens
+
+`src/hmi/` is the WYSIWYG HMI stack. HMI is a first-class shell
+activity (`src/hmi/workspace.ts` → `<tether-hmi-workspace>`); the same
+workspace is embedded in **Configure → Screens**
+(`src/plc/ide/screens.ts`). Screens are
+`hmi.screen.v1` documents persisted in `PlcProject.screens` +
+`activeScreen` (manifest.ui), with a localStorage migration fallback.
+Widget families: display (gauge/bar/digital/lamp/text), data (trend/
+alarmboard/alarmbanner) and control (button/toggle/numeric/selector/
+nav). Control widgets write through `src/plc/mon.ts`'s audited
+`writeScalar`; the runtime viewer is the `hmi-screen` tile
+(`src/tiles/hmi-screen.ts`) and the `HMI screen` board template.
+Native `hmi_remote --screen FILE` accepts the same document (absolute
+layout; control widgets render as readouts). The compiled package's
+`SourceManifest` section (0x0040) carries the whole authoring document
+via `tplcc --source-bundle`. Spec: `docs/plc/hmi.md`.
+
 ## Gotchas
 
 - `dist/` is what the example server serves — `npm run build` before
   e2e reruns or the browser tests stale assets.
+- HMI screen edits use `HmiWorkspace.saveDoc()` (localStorage + backend
+  manifest) and deliberately do **not** call `host.save()`, which
+  schedules a program auto-build. Do not "simplify" that back into
+  `host.save()` — every drag would churn the compiler. The shell
+  workspace merges screens into the latest stored project so parked
+  FBD/ST edits are not overwritten.
 - Shared-server e2e state leaks between tests (axis config, runs) —
   tests must set up the state they need rather than assume defaults.
 - `noUncheckedIndexedAccess` is on — index access needs guards/asserts.

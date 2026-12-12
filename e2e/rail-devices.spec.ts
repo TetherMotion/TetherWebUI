@@ -21,7 +21,9 @@ async function dismissTplPicker(page: import('@playwright/test').Page): Promise<
 }
 
 test.describe('rail + devices', () => {
-  test('rail buttons are labeled and uniformly sized; Devices opens its doc', async ({ page }, testInfo) => {
+  test('rail buttons are labeled and uniformly sized; Devices opens its doc', async ({
+    page,
+  }, testInfo) => {
     await freshPlcProject(page);
     await page.goto('/');
     await page.waitForLoadState('networkidle');
@@ -30,14 +32,23 @@ test.describe('rail + devices', () => {
     // every rail button exposes a text label — none are icon-only
     const labels = await page.locator('.rail .rail-act-label').allTextContents();
     expect(labels.map((s) => s.trim())).toEqual([
-      'Configure', 'Program', 'Debug', 'Operate', 'Servo Magician', 'Devices',
-      'Alarms', 'Events', 'Connect', 'Settings',
+      'Configure',
+      'Program',
+      'Debug',
+      'Operate',
+      'HMI',
+      'Servo Magician',
+      'Devices',
+      'Alarms',
+      'Events',
+      'Connect',
+      'Settings',
     ]);
 
     // uniform width: every button sits on the same rail-act column
-    const widths = await page.locator('.rail .rail-btn').evaluateAll((els) =>
-      els.map((e) => Math.round(e.getBoundingClientRect().width)),
-    );
+    const widths = await page
+      .locator('.rail .rail-btn')
+      .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
     expect(new Set(widths).size).toBe(1);
     expect(widths[0]).toBe(60);
 

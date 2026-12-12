@@ -14,6 +14,7 @@ export type Pane =
   | 'target'
   | 'discovery'
   | 'homeassistant'
+  | 'screens'
   | 'iomap'
   | 'tasks'
   | 'libraries'

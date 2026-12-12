@@ -72,6 +72,7 @@ import type { ExplorerCtl } from './explorer';
 import type { StNavCtl } from './stnav';
 import type { ShellRenderCtl } from './shell-render';
 import type { ConfigureRunCtl } from './configure-run';
+import type { ScreensCtl } from './screens';
 import type { AutoBuildCtl } from './auto-build';
 import type { DeployCtl } from './deploy-ctl';
 import type { RemoteStatus } from '../remote';
@@ -234,6 +235,7 @@ export abstract class IdeCoreState extends LitElement {
   stnavCtl!: StNavCtl;
   shellRenderCtl!: ShellRenderCtl;
   configureCtl!: ConfigureRunCtl;
+  screensCtl!: ScreensCtl;
   autoBuildCtl!: AutoBuildCtl;
   deployCtl!: DeployCtl;
   declare historyOpen: boolean;
