@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { MetaChannel } from './build';
-import { effectiveDirection,
+import {
+  effectiveDirection,
   HA_BROKER_DEFAULT,
   discoverHa,
   exportBinding,
@@ -47,8 +48,17 @@ describe('Home Assistant binding model', () => {
     expect(kindForDomain('switch')).toBe(2);
     expect(kindForDomain('input_number')).toBe(3);
     expect(kindForDomain('camera')).toBeUndefined();
+    expect(kindForDomain('select')).toBe(8);
+    expect(kindForDomain('input_select')).toBe(8);
+    expect(kindForDomain('light')).toBe(9);
+    expect(kindForDomain('cover')).toBe(10);
+    expect(kindForDomain('climate')).toBe(11);
     expect(tyForKind(1)).toBe('BOOL');
     expect(tyForKind(5)).toBe('STRING[63]');
+    expect(tyForKind(8)).toBe('STRING[63]');
+    expect(tyForKind(9)).toBe('LREAL');
+    expect(tyForKind(10)).toBe('LREAL');
+    expect(tyForKind(11)).toBe('LREAL');
     expect(tyForKind(7, 'binary_sensor')).toBe('BOOL');
     expect(tyForKind(7, 'sensor')).toBe('LREAL');
   });
@@ -116,6 +126,48 @@ describe('Home Assistant binding model', () => {
     expect(g.code).toContain('br1.CHAN[16].Kind := 0;');
     expect(g.code).toContain('br2.CHAN[1].Kind := 0;');
     expect(g.code).toContain('br2();');
+  });
+
+  it('renders select/light/cover/climate channels with their aspects', () => {
+    const sel = { ...signalBinding('Mode', 'STRING[63]', 8, 'Mode'), opts: 'off,auto,manual' };
+    const lamp = signalBinding('Dimmer', 'LREAL', 9, 'Lamp');
+    const shutter = signalBinding('ShutterPos', 'LREAL', 10, 'Shutter');
+    const thermo = {
+      ...signalBinding('TargetTemp', 'LREAL', 11, 'Thermostat'),
+      opts: 'off,heat,cool',
+      var2: 'CurrentTemp',
+      ty2: 'LREAL',
+    };
+    const g = haGroup([sel, lamp, shutter, thermo], HA_BROKER_DEFAULT);
+    // config: select options, climate modes + initial mode
+    expect(g.code).toContain('br1.CHAN[1].Kind := 8;');
+    expect(g.code).toContain("br1.CHAN[1].Opts := 'off,auto,manual';");
+    expect(g.code).toContain('br1.CHAN[4].Kind := 11;');
+    expect(g.code).toContain("br1.CHAN[4].Opts := 'off,heat,cool';");
+    expect(g.code).toContain("br1.CHAN[4].Txt := 'off';");
+    // input wiring: select text, light brightness + coupling, cover
+    // position, climate target on Value2 + current temp on Value
+    expect(g.code).toContain('IF S1 <> last1 THEN br1.CHAN[1].Txt := S1; last1 := S1; END_IF;');
+    expect(g.code).toContain(
+      'IF S2 <> last2 THEN br1.CHAN[2].Value := S2; br1.CHAN[2].BVal := S2 > 0.5; last2 := S2; END_IF;',
+    );
+    expect(g.code).toContain('br1.CHAN[3].Value := S3');
+    expect(g.code).toContain('br1.CHAN[4].Value2 := S4');
+    expect(g.code).toContain('br1.CHAN[4].Value := S4_CT;');
+    // the CT pin exists as a secondary input
+    expect(g.signals.some((s) => s.name === 'S4_CT' && s.kind === 'var_input')).toBe(true);
+    // readbacks: select text, light/cover position, climate target
+    expect(g.code).toContain('S1_STATE := br1.CHAN[1].Txt;');
+    expect(g.code).toContain('S2_STATE := br1.CHAN[2].Value;');
+    expect(g.code).toContain('S3_STATE := br1.CHAN[3].Value;');
+    expect(g.code).toContain('S4_STATE := br1.CHAN[4].Value2;');
+  });
+
+  it('emits Opts in FB_HaEntity params', () => {
+    const b = { ...signalBinding('Mode', 'STRING[63]', 8), opts: 'a,b,c' };
+    const p = haEntityParams(b, HA_BROKER_DEFAULT);
+    expect(p.Opts).toBe("'a,b,c'");
+    expect(p.Kind).toBe('8');
   });
 
   it('uses BVal for a BOOL kind-7 import', () => {
@@ -307,9 +359,7 @@ describe('transport selection + readout metadata', () => {
     const g = haSyncGroup([sw], { ...HA_BROKER_DEFAULT, link: 'auto' });
     expect(g.code).toContain('sync1.AutoWr := TRUE;');
     const sns = signalBinding('PV', 'LREAL', 0);
-    expect(haSyncGroup([sns], { ...HA_BROKER_DEFAULT, link: 'auto' }).code).not.toContain(
-      'AutoWr',
-    );
+    expect(haSyncGroup([sns], { ...HA_BROKER_DEFAULT, link: 'auto' }).code).not.toContain('AutoWr');
   });
 
   it('haTransportGroup dispatches on the broker link', () => {

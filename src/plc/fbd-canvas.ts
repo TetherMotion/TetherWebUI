@@ -65,6 +65,7 @@ import {
   showBlockDoc,
 } from './block-doc';
 import {
+  HA_BIDIR_KINDS,
   HA_KINDS,
   identFrom,
   kindLabel,
@@ -117,6 +118,8 @@ interface HaForm {
   /** input role, setpoint kinds only: wire the control side too —
       one variable mirrors the entity two-way. Default off = read-only. */
   bidir: boolean;
+  /** kind 8 select options / kind 11 hvac modes, comma-separated. */
+  opts: string;
   /** grid position from the context-menu click. */
   pos?: { x: number; y: number };
   /** instance ids auto-scan was already kicked for in this dialog —
@@ -2836,6 +2839,7 @@ export class FbdCanvas extends LitElement {
       maxV: '',
       stepV: '',
       bidir: false,
+      opts: '',
       pos,
       autoScanned: new Set(),
     };
@@ -2934,6 +2938,11 @@ export class FbdCanvas extends LitElement {
     } else {
       const label = f.name.trim();
       if (!label) return;
+      const opts = f.opts.trim();
+      if (f.kind === 8 && !opts) {
+        // a select without options is broken in HA — keep the dialog open
+        return;
+      }
       const num = (v: string): number => {
         const n = Number(v);
         return Number.isFinite(n) ? n : 0;
@@ -2949,6 +2958,7 @@ export class FbdCanvas extends LitElement {
         num(f.maxV),
         num(f.stepV),
       );
+      if ((f.kind === 8 || f.kind === 11) && opts) detail.binding.opts = opts;
       if (f.role === 'input') {
         detail.binding.direction = inputDirection(f.kind, f.bidir);
         if (f.bidir) detail.binding.bidirectional = true;
@@ -2975,7 +2985,7 @@ export class FbdCanvas extends LitElement {
       this.requestUpdate();
     };
     const cands = this.haExistingCandidates(f.instance, f.role);
-    const inputKinds = HA_KINDS.filter((k) => [2, 3, 5, 4, 6].includes(k.kind));
+    const inputKinds = HA_KINDS.filter((k) => [2, 3, 5, 4, 6, 8, 9, 10, 11].includes(k.kind));
     const outputKinds = HA_KINDS.filter((k) => [0, 1].includes(k.kind));
     const kinds = f.role === 'input' ? inputKinds : outputKinds;
     const scan = this.haScan?.[f.instance];
@@ -3185,7 +3195,23 @@ export class FbdCanvas extends LitElement {
           )}
         </select></label
       >
-      ${f.role === 'input' && [2, 3, 5].includes(f.kind)
+      ${[8, 11].includes(f.kind)
+        ? html`<label
+            >${f.kind === 8 ? 'options' : 'modes'}
+            <input
+              class="fbd-in"
+              .value=${f.opts}
+              placeholder=${f.kind === 8 ? 'off,auto,manual' : 'off,heat,auto'}
+              title=${
+                f.kind === 8
+                  ? 'comma-separated dropdown options — required for a select'
+                  : 'comma-separated hvac modes — empty uses off,heat,auto'
+              }
+              @input=${(e: Event) => setF({ opts: (e.target as HTMLInputElement).value })}
+            />
+          </label>`
+        : nothing}
+      ${f.role === 'input' && HA_BIDIR_KINDS.includes(f.kind)
         ? html`<label
             class="fbd-hadlg-radio"
             title="two-way mirror on one variable: the PLC reads the HA state AND may write the variable to command the entity — off means read-only (nothing in the PLC can write back)"

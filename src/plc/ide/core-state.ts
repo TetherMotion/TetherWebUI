@@ -137,6 +137,7 @@ export abstract class IdeCoreState extends LitElement {
     haInstName: { state: true },
     haInputName: { state: true },
     haInputKind: { state: true },
+    haInputOpts: { state: true },
     haInputAddFbd: { state: true },
     haInputBidir: { state: true },
     haOutputName: { state: true },
@@ -313,6 +314,7 @@ export abstract class IdeCoreState extends LitElement {
   declare haInstName: string;
   declare haInputName: string;
   declare haInputKind: number;
+  declare haInputOpts: string;
   declare haInputAddFbd: boolean;
   declare haInputBidir: boolean;
   declare haOutputName: string;
@@ -520,6 +522,7 @@ export abstract class IdeCoreState extends LitElement {
     this.haInstName = '';
     this.haInputName = '';
     this.haInputKind = 2; // switch — the canonical HA-controlled PLC input
+    this.haInputOpts = '';
     this.haInputAddFbd = true;
     this.haInputBidir = false;
     this.haOutputName = '';

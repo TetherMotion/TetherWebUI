@@ -26,6 +26,8 @@ export interface HaEntity {
   icon?: string;
   entity_category?: string;
   precision?: number;
+  /** select/input_select options or climate hvac_modes, comma-joined. */
+  options?: string;
   kind: number;
   direction: 'plc_to_ha' | 'ha_to_plc' | 'both';
   supported: boolean;
@@ -66,6 +68,15 @@ export interface HaBinding {
   entityCategory: string;
   /** suggested display precision; -1 omits. */
   precision: number;
+  /** kind 8 select options / kind 11 hvac modes, comma-separated. */
+  opts?: string;
+  /** kind 11 climate: secondary PLC variable for the current
+      temperature (always plc_to_ha; the target temperature is the
+      primary `var`).  Empty/undefined = unwired — the entity then
+      works as a setpoint+mode controller. */
+  var2?: string;
+  /** IEC type of `var2` (default LREAL). */
+  ty2?: string;
 }
 
 /** A project-level Home Assistant signal definition.  Catalog entries
@@ -250,6 +261,10 @@ export const HA_KINDS: { kind: number; label: string; hint: string }[] = [
   { kind: 4, label: 'button', hint: 'HA → PLC momentary pulse' },
   { kind: 5, label: 'text', hint: 'both — string state/command' },
   { kind: 6, label: 'event', hint: 'HA → PLC raw topic event' },
+  { kind: 8, label: 'select', hint: 'both — dropdown of options' },
+  { kind: 9, label: 'light', hint: 'both — dimmer 0..100, 0 = off' },
+  { kind: 10, label: 'cover', hint: 'both — position 0..100' },
+  { kind: 11, label: 'climate', hint: 'both — thermostat target temp' },
 ];
 
 export function kindLabel(kind: number): string {
@@ -265,10 +280,8 @@ export function kindForDomain(domain: string): number | undefined {
     case 'binary_sensor':
       return 1;
     case 'switch':
-    case 'light':
     case 'input_boolean':
     case 'fan':
-    case 'cover':
     case 'siren':
     case 'humidifier':
       return 2;
@@ -280,11 +293,18 @@ export function kindForDomain(domain: string): number | undefined {
       return 4;
     case 'text':
     case 'input_text':
-    case 'select':
-    case 'input_select':
       return 5;
     case 'event':
       return 6;
+    case 'select':
+    case 'input_select':
+      return 8;
+    case 'light':
+      return 9;
+    case 'cover':
+      return 10;
+    case 'climate':
+      return 11;
     default:
       return undefined;
   }
@@ -330,7 +350,7 @@ export function effectiveDirection(
 /** kinds whose HA entity is controllable — the only ones the
     bidirectional opt-in applies to (buttons/events/mirrors are
     inherently one-way HA→PLC). */
-export const HA_BIDIR_KINDS = [2, 3, 5];
+export const HA_BIDIR_KINDS = [2, 3, 5, 8, 9, 10, 11];
 
 export function tyForKind(kind: number, domain = ''): string {
   switch (kind) {
@@ -339,6 +359,7 @@ export function tyForKind(kind: number, domain = ''): string {
     case 4:
       return 'BOOL';
     case 5:
+    case 8:
       return 'STRING[63]';
     case 7:
       if (
@@ -444,7 +465,7 @@ export function exportBinding(e: HaEntity, varName?: string): HaBinding {
     min: e.min ?? 0,
     max: e.max ?? 0,
     step: e.step ?? 0,
-    autoWr: [2, 3, 5].includes(e.kind),
+    autoWr: [2, 3, 5, 8, 9, 10, 11].includes(e.kind),
     topic: '',
     var: pin,
     ty: tyForKind(e.kind, e.domain),
@@ -454,6 +475,7 @@ export function exportBinding(e: HaEntity, varName?: string): HaBinding {
     icon: e.icon ?? '',
     entityCategory: e.entity_category ?? '',
     precision: e.precision ?? -1,
+    opts: e.options?.slice(0, 127) ?? '',
   };
 }
 
@@ -478,7 +500,7 @@ export function signalBinding(
     min,
     max,
     step,
-    autoWr: [2, 3, 5].includes(kind),
+    autoWr: [2, 3, 5, 8, 9, 10, 11].includes(kind),
     topic: '',
     var: stem,
     ty,
@@ -552,6 +574,7 @@ export function haEntityParams(b: HaBinding, broker: HaBroker): Record<string, s
     p.MaxV = fmtNum(b.max);
   }
   if (b.step) p.StepV = fmtNum(b.step);
+  if (b.opts) p.Opts = stLit(b.opts);
   if (b.autoWr) p.AutoWr = 'TRUE';
   return p;
 }
@@ -570,6 +593,38 @@ export interface HaGroup {
   /** Canvas-facing signal pins (excludes locals). */
   signals: HaGroupPin[];
   code: string;
+}
+
+/** PLC-side struct field carrying a binding's primary signal in the
+    PLC→HA direction — select/mode text, light brightness, cover
+    position, climate target temperature.  Mirrors ha.rs `in_field`. */
+export function inFieldForKind(kind: number): string {
+  if (kind === 1 || kind === 2) return 'BVal';
+  if (kind === 5 || kind === 8) return 'Txt';
+  if (kind === 11) return 'Value2';
+  return 'Value';
+}
+
+/** Readback field for the primary signal — `Out*` on FB_HaEntity/
+    FB_HaSync, plain on the bridge CHAN struct. */
+export function outFieldForKind(kind: number, ty: string, entity: boolean): string {
+  const e = (out: string, plain: string) => (entity ? out : plain);
+  if (kind === 1 || kind === 2 || kind === 4) return e('OutBVal', 'BVal');
+  if (kind === 5 || kind === 6 || kind === 8) return e('OutTxt', 'Txt');
+  if (kind === 11) return e('OutValue2', 'Value2');
+  if (kind === 7) {
+    if (ty === 'BOOL') return e('OutBVal', 'BVal');
+    if (ty.toUpperCase().startsWith('STRING')) return e('OutTxt', 'Txt');
+    return e('OutValue', 'Value');
+  }
+  return e('OutValue', 'Value');
+}
+
+/** First entry of a comma-separated option/mode list — the initial
+    climate mode must be one of the advertised modes or HA renders
+    the entity unknown until the first command. */
+export function firstOpt(opts: string | undefined, fallback = 'off'): string {
+  return (opts ?? '').split(',')[0]?.trim() || fallback;
 }
 
 /**
@@ -601,6 +656,12 @@ export function haGroup(bindings: HaBinding[], broker: HaBroker): HaGroup {
     } else if (b.direction === 'both') {
       pins.push({ name: `S${n}_STATE`, kind: 'var_output', type: b.ty });
       signals.push({ name: `S${n}_STATE`, kind: 'var_output', type: b.ty, binding: i });
+    }
+    if (b.kind === 11 && b.var2) {
+      // climate current temperature — a pure PLC→HA input whatever
+      // the primary direction is
+      pins.push({ name: `S${n}_CT`, kind: 'var_input', type: b.ty2 || 'LREAL' });
+      signals.push({ name: `S${n}_CT`, kind: 'var_input', type: b.ty2 || 'LREAL', binding: i });
     }
     if (b.direction === 'both') {
       pins.push({ name: `last${n}`, kind: 'var', type: b.ty });
@@ -637,11 +698,13 @@ export function haGroup(bindings: HaBinding[], broker: HaBroker): HaGroup {
     if (b.unit) lines.push(`    ${p}.Unit := ${stLit(b.unit)};`);
     if (b.deviceClass) lines.push(`    ${p}.DevCls := ${stLit(b.deviceClass)};`);
     if (b.topic) lines.push(`    ${p}.Topic := ${stLit(b.topic)};`);
+    if (b.opts) lines.push(`    ${p}.Opts := ${stLit(b.opts)};`);
     if (b.min !== 0 || b.max !== 0) {
       lines.push(`    ${p}.MinV := ${fmtNum(b.min)};`);
       lines.push(`    ${p}.MaxV := ${fmtNum(b.max)};`);
     }
     if (b.step) lines.push(`    ${p}.StepV := ${fmtNum(b.step)};`);
+    if (b.kind === 11) lines.push(`    ${p}.Txt := ${stLit(firstOpt(b.opts))};`);
     if (b.autoWr) lines.push(`    ${p}.AutoWr := TRUE;`);
   });
   lines.push('    init := TRUE;');
@@ -650,34 +713,33 @@ export function haGroup(bindings: HaBinding[], broker: HaBroker): HaGroup {
   bindings.forEach((b, i) => {
     const n = i + 1;
     const p = chan(i);
-    const field = b.kind === 1 || b.kind === 2 ? 'BVal' : b.kind === 5 ? 'Txt' : 'Value';
+    const field = inFieldForKind(b.kind);
     if (b.direction === 'plc_to_ha' || b.direction === 'both') {
       if (b.direction === 'both') {
-        lines.push(`IF S${n} <> last${n} THEN ${p}.${field} := S${n}; last${n} := S${n}; END_IF;`);
+        // brightness implies on/off — without the coupling an HA ON
+        // would be undone by the stale BVal while the PLC only drives
+        // the dimmer; the coupling must live inside the SAME guard or
+        // the updated `last` suppresses it
+        const couple = b.kind === 9 ? ` ${p}.BVal := S${n} > 0.5;` : '';
+        lines.push(
+          `IF S${n} <> last${n} THEN ${p}.${field} := S${n};${couple} last${n} := S${n}; END_IF;`,
+        );
       } else {
         lines.push(`${p}.${field} := S${n};`);
+        if (b.kind === 9) lines.push(`${p}.BVal := S${n} > 0.5;`);
       }
     }
+    if (b.kind === 11 && b.var2) lines.push(`${p}.Value := S${n}_CT;`);
     if (b.direction === 'ha_to_plc' || b.direction === 'both') {
       const out = b.direction === 'both' ? `S${n}_STATE` : `S${n}`;
-      // kind 7 has no fixed payload type — pick the member that
-      // matches the PLC variable's declared type.
+      // kind 7 has no fixed payload type — outFieldForKind picks the
+      // member matching the PLC variable's declared type.
       const src =
         b.kind === 4
           ? `${p}.Event`
           : b.kind === 6
             ? `${p}.RxTxt`
-            : b.kind === 7
-              ? b.ty === 'BOOL'
-                ? `${p}.BVal`
-                : b.ty.toUpperCase().startsWith('STRING')
-                  ? `${p}.Txt`
-                  : `${p}.Value`
-              : b.kind === 1 || b.kind === 2
-                ? `${p}.BVal`
-                : b.kind === 5
-                  ? `${p}.Txt`
-                  : `${p}.Value`;
+            : `${p}.${outFieldForKind(b.kind, b.ty, false)}`;
       lines.push(`${out} := ${src};`);
     }
   });
@@ -718,12 +780,9 @@ export function haSyncGroup(bindings: HaBinding[], broker: HaBroker): HaGroup {
       pins.push({ name: `S${n}`, kind: 'var_input', type: b.ty });
       signals.push({ name: `S${n}`, kind: 'var_input', type: b.ty, binding: i });
     }
-    if (b.direction === 'ha_to_plc') {
-      pins.push({ name: `S${n}`, kind: 'var_output', type: b.ty });
-      signals.push({ name: `S${n}`, kind: 'var_output', type: b.ty, binding: i });
-    } else if (b.direction === 'both') {
-      pins.push({ name: `S${n}_STATE`, kind: 'var_output', type: b.ty });
-      signals.push({ name: `S${n}_STATE`, kind: 'var_output', type: b.ty, binding: i });
+    if (b.kind === 11 && b.var2) {
+      pins.push({ name: `S${n}_CT`, kind: 'var_input', type: b.ty2 || 'LREAL' });
+      signals.push({ name: `S${n}_CT`, kind: 'var_input', type: b.ty2 || 'LREAL', binding: i });
     }
     if (b.direction === 'both') {
       pins.push({ name: `last${n}`, kind: 'var', type: b.ty });
@@ -766,6 +825,8 @@ export function haSyncGroup(bindings: HaBinding[], broker: HaBroker): HaGroup {
       lines.push(`    ${p}.MaxV := ${fmtNum(b.max)};`);
     }
     if (b.step) lines.push(`    ${p}.StepV := ${fmtNum(b.step)};`);
+    if (b.opts) lines.push(`    ${p}.Opts := ${stLit(b.opts)};`);
+    if (b.kind === 11) lines.push(`    ${p}.Txt := ${stLit(firstOpt(b.opts))};`);
     if (b.autoWr) lines.push(`    ${p}.AutoWr := TRUE;`);
     lines.push(`    ${p}.Link := ${linkCode(broker.link)};`);
   });
@@ -775,23 +836,22 @@ export function haSyncGroup(bindings: HaBinding[], broker: HaBroker): HaGroup {
   bindings.forEach((b, i) => {
     const n = i + 1;
     const p = `sync${i + 1}`;
-    const field = b.kind === 1 || b.kind === 2 ? 'BVal' : b.kind === 5 ? 'Txt' : 'Value';
+    const field = inFieldForKind(b.kind);
     if (b.direction === 'plc_to_ha' || b.direction === 'both') {
       if (b.direction === 'both') {
-        lines.push(`IF S${n} <> last${n} THEN ${p}.${field} := S${n}; last${n} := S${n}; END_IF;`);
+        const couple = b.kind === 9 ? ` ${p}.BVal := S${n} > 0.5;` : '';
+        lines.push(
+          `IF S${n} <> last${n} THEN ${p}.${field} := S${n};${couple} last${n} := S${n}; END_IF;`,
+        );
       } else {
         lines.push(`${p}.${field} := S${n};`);
+        if (b.kind === 9) lines.push(`${p}.BVal := S${n} > 0.5;`);
       }
     }
+    if (b.kind === 11 && b.var2) lines.push(`${p}.Value := S${n}_CT;`);
     if (b.direction === 'ha_to_plc' || b.direction === 'both') {
       const out = b.direction === 'both' ? `S${n}_STATE` : `S${n}`;
-      const src =
-        b.ty === 'BOOL'
-          ? `${p}.OutBVal`
-          : b.ty.toUpperCase().startsWith('STRING')
-            ? `${p}.OutTxt`
-            : `${p}.OutValue`;
-      lines.push(`${out} := ${src};`);
+      lines.push(`${out} := ${p}.${outFieldForKind(b.kind, b.ty, true)};`);
     }
   });
   bindings.forEach((b, i) => lines.push(`sync${i + 1}();`));
@@ -815,6 +875,14 @@ export function domainForKind(kind: number): string {
       return 'text';
     case 6:
       return 'event';
+    case 8:
+      return 'select';
+    case 9:
+      return 'light';
+    case 10:
+      return 'cover';
+    case 11:
+      return 'climate';
     default:
       return 'sensor';
   }

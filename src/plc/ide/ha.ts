@@ -5,6 +5,7 @@
 
 import { html, nothing, TemplateResult } from 'lit';
 import {
+  HA_BIDIR_KINDS,
   HA_BROKER_DEFAULT,
   HA_CONNECTION_KEYS,
   HA_KINDS,
@@ -16,10 +17,12 @@ import {
   haTransportGroup,
   identFrom,
   importBinding,
+  inFieldForKind,
   inputDirection,
   kindLabel,
   mqttEndpointLabel,
   objIdFromVar,
+  outFieldForKind,
   parseMqttUrl,
   probeHaApi,
   probeMqttBroker,
@@ -43,12 +46,13 @@ import type { TetherPlcIde } from '../plc-ide';
 export class HaCtl {
   constructor(private host: TetherPlcIde) {}
 
-
   /* forward composition contracts — later layers implement these
      members; the abstract declarations keep cross-layer calls typed. */
 
   activeHaInstance(): HaInstanceConfig | undefined {
-    return this.host.haInstances.find((i) => i.id === this.host.haActiveId) ?? this.host.haInstances[0];
+    return (
+      this.host.haInstances.find((i) => i.id === this.host.haActiveId) ?? this.host.haInstances[0]
+    );
   }
 
   /** Write the active working copy back into its named instance. */
@@ -232,7 +236,8 @@ export class HaCtl {
   }
 
   addHaInstance(): void {
-    const name = this.host.haInstName.trim() || `Home Assistant ${this.host.haInstances.length + 1}`;
+    const name =
+      this.host.haInstName.trim() || `Home Assistant ${this.host.haInstances.length + 1}`;
     const inst: HaInstanceConfig = {
       id: this.uniqueHaInstanceId(name),
       name,
@@ -324,7 +329,8 @@ export class HaCtl {
 
   setHaToken(v: string): void {
     this.host.haToken = v.trim();
-    if (this.host.haActiveId) sessionStorage.setItem(haTokenKey(this.host.haActiveId), this.host.haToken);
+    if (this.host.haActiveId)
+      sessionStorage.setItem(haTokenKey(this.host.haActiveId), this.host.haToken);
     this.scheduleHaApiProbe();
   }
 
@@ -602,31 +608,23 @@ export class HaCtl {
     const allocId = () => nextId++;
     const baseY = pos?.y ?? this.host.devicesInsertCtl.deviceInsertBaseY(net);
     const baseX = pos?.x ?? 30;
-    const inField =
-      b.kind === 1 || b.kind === 2 ? 'BVal' : b.kind === 5 ? 'Txt' : 'Value';
+    const inField = inFieldForKind(b.kind);
     const outField =
-      b.kind === 4
-        ? 'Event'
-        : b.kind === 6
-          ? 'RxTxt'
-          : b.kind === 7
-            ? b.ty === 'BOOL'
-              ? 'OutBVal'
-              : b.ty.toUpperCase().startsWith('STRING')
-                ? 'OutTxt'
-                : 'OutValue'
-            : b.kind === 1 || b.kind === 2
-              ? 'OutBVal'
-              : b.kind === 5
-                ? 'OutTxt'
-                : 'OutValue';
+      b.kind === 4 ? 'Event' : b.kind === 6 ? 'RxTxt' : outFieldForKind(b.kind, b.ty, true);
     /* the pin(s) a freshly inserted block presents: an input shows its
        state output, an output its desired-value input, a bidirectional
        signal both — exactly the "block with output only" shape for a
-       plain input, and the first wire always has a visible target */
+       plain input, and the first wire always has a visible target.
+       Composite kinds surface their aspect pins as well — a light is
+       brightness AND on/off, a thermostat target+current+mode — the
+       user wires whichever aspects the logic owns. */
     const shown: string[] = [];
-    if (b.direction === 'plc_to_ha' || b.direction === 'both') shown.push(inField);
-    if (b.direction === 'ha_to_plc' || b.direction === 'both') shown.push(outField);
+    const inPins =
+      b.kind === 9 ? ['Value', 'BVal'] : b.kind === 11 ? ['Value2', 'Value', 'Txt'] : [inField];
+    const outPins =
+      b.kind === 9 ? ['OutValue', 'OutBVal'] : b.kind === 11 ? ['OutValue2', 'OutTxt'] : [outField];
+    if (b.direction === 'plc_to_ha' || b.direction === 'both') shown.push(...inPins);
+    if (b.direction === 'ha_to_plc' || b.direction === 'both') shown.push(...outPins);
     const binding: HaBinding = wireVars ? { ...b, var: this.ensurePouVar(p, b.var, b.ty) } : b;
     const blk: Block = {
       id: allocId(),
@@ -716,7 +714,12 @@ export class HaCtl {
     const allocId = () => nextId++;
     const baseY = this.host.devicesInsertCtl.deviceInsertBaseY(net);
     const bs = wireVars
-      ? bindings.map((b) => ({ ...b, var: this.ensurePouVar(p, b.var, b.ty) }))
+      ? bindings.map((b) => {
+          const out = { ...b, var: this.ensurePouVar(p, b.var, b.ty) };
+          if (out.kind === 11 && out.var2)
+            out.var2 = this.ensurePouVar(p, out.var2, out.ty2 || 'LREAL');
+          return out;
+        })
       : bindings;
     const broker: HaBroker = {
       ...(brokerOverride ?? this.host.haBroker),
@@ -740,12 +743,15 @@ export class HaCtl {
     if (wireVars)
       g.signals.forEach((pin) => {
         const b = bs[pin.binding]!;
+        // the climate current-temperature pin belongs to the secondary
+        // variable; everything else wires the primary
+        const pinVar = pin.name.endsWith('_CT') ? b.var2 || b.var : b.var;
         const vb: Block = {
           id: allocId(),
           kind: 'variable',
           type_ref: '',
           role: pin.kind === 'var_output' ? 'out' : 'in',
-          name: b.var,
+          name: pinVar,
           pos: { x: pin.kind === 'var_output' ? 56 : 2, y: baseY + pin.binding * 4 },
           params: {},
           exec_order: 0,
@@ -888,7 +894,10 @@ export class HaCtl {
     pos?: { x: number; y: number },
   ): void {
     const instance = instanceId || this.host.haActiveId || 'default';
-    this.host.project.haSignals = [...(this.host.project.haSignals ?? []), { instance, role, binding }];
+    this.host.project.haSignals = [
+      ...(this.host.project.haSignals ?? []),
+      { instance, role, binding },
+    ];
     if (addToFbd) {
       this.addHaBindings([binding], pou, this.haBrokerForInstance(instance), pos, instance);
     } else {
@@ -917,8 +926,14 @@ export class HaCtl {
       return;
     }
     const kind = this.host.haInputKind;
+    const opts = this.host.haInputOpts.trim();
+    if (kind === 8 && !opts) {
+      this.host.flash('a select needs its options — e.g. off,auto,manual');
+      return;
+    }
     const varName = identFrom(label);
     const b = signalBinding(varName, tyForKind(kind), kind, label);
+    if ((kind === 8 || kind === 11) && opts) b.opts = opts;
     b.direction = inputDirection(kind, this.host.haInputBidir);
     if (this.host.haInputBidir) b.bidirectional = true;
     this.addHaCatalogSignal('input', b, this.host.haInputAddFbd, pou);
@@ -1155,8 +1170,8 @@ export class HaCtl {
         <p class="plc-dim">
           Creates a new HA-controlled entity definition. The default <b>switch</b> appears in Home
           Assistant as a dashboard switch once the generated logic is deployed; button/event are
-          momentary HA→PLC inputs. Inputs are read-only — nothing in the PLC writes back unless
-          you opt into bidirectional control or wire the control pin yourself.
+          momentary HA→PLC inputs. Inputs are read-only — nothing in the PLC writes back unless you
+          opt into bidirectional control or wire the control pin yourself.
         </p>
         <div class="plc-ha-filter">
           <input
@@ -1173,13 +1188,30 @@ export class HaCtl {
               this.host.haInputKind = Number((e.target as HTMLSelectElement).value);
             }}
           >
-            ${HA_KINDS.filter((k) => [2, 3, 5, 4, 6].includes(k.kind)).map(
+            ${HA_KINDS.filter((k) => [2, 3, 5, 4, 6, 8, 9, 10, 11].includes(k.kind)).map(
               (k) =>
                 html`<option value=${k.kind} ?selected=${k.kind === this.host.haInputKind}>
                   ${k.label} — ${k.hint}
                 </option>`,
             )}
           </select>
+          ${
+            [8, 11].includes(this.host.haInputKind)
+              ? html`<input
+                  class="fbd-in plc-ha-small"
+                  placeholder=${this.host.haInputKind === 8 ? 'options — off,auto,manual' : 'modes — off,heat,auto'}
+                  title=${
+                  this.host.haInputKind === 8
+                    ? 'comma-separated dropdown options — required for a select'
+                    : 'comma-separated hvac modes — empty uses off,heat,auto'
+                }
+                  .value=${this.host.haInputOpts}
+                  @input=${(e: Event) => {
+                  this.host.haInputOpts = (e.target as HTMLInputElement).value;
+                }}
+                />`
+              : nothing
+          }
           <label class="plc-ha-check">
             <input
               type="checkbox"
@@ -1190,21 +1222,23 @@ export class HaCtl {
             />
             add to FBD now
           </label>
-          ${[2, 3, 5].includes(this.host.haInputKind)
-            ? html`<label
-                class="plc-ha-check"
-                title="two-way mirror on one variable: the PLC reads the HA state AND may write the variable to command the entity — off means read-only"
-              >
-                <input
-                  type="checkbox"
-                  .checked=${this.host.haInputBidir}
-                  @change=${(e: Event) => {
+          ${
+            HA_BIDIR_KINDS.includes(this.host.haInputKind)
+              ? html`<label
+                  class="plc-ha-check"
+                  title="two-way mirror on one variable: the PLC reads the HA state AND may write the variable to command the entity — off means read-only"
+                >
+                  <input
+                    type="checkbox"
+                    .checked=${this.host.haInputBidir}
+                    @change=${(e: Event) => {
                     this.host.haInputBidir = (e.target as HTMLInputElement).checked;
                   }}
-                />
-                bidirectional
-              </label>`
-            : nothing}
+                  />
+                  bidirectional
+                </label>`
+              : nothing
+          }
           <button
             class="chip-btn"
             ?disabled=${!this.host.haInputName.trim()}
@@ -1260,7 +1294,9 @@ export class HaCtl {
               this.host.haOutputKind = Number((e.target as HTMLSelectElement).value);
             }}
           >
-            <option value="0" ?selected=${this.host.haOutputKind === 0}>sensor — numeric output</option>
+            <option value="0" ?selected=${this.host.haOutputKind === 0}>
+              sensor — numeric output
+            </option>
             <option value="1" ?selected=${this.host.haOutputKind === 1}>
               binary_sensor — boolean output
             </option>
@@ -1472,7 +1508,8 @@ export class HaCtl {
         ${this.host.haErr ? html`<p class="fbd-warn">${this.host.haErr}</p>` : nothing}
         <details class="plc-ha-broker" open>
           <summary class="plc-dim">
-            MQTT broker / device — ${this.host.haBroker.dev} @ ${mqttEndpointLabel(this.host.haBroker)}
+            MQTT broker / device — ${this.host.haBroker.dev} @
+            ${mqttEndpointLabel(this.host.haBroker)}
           </summary>
           ${this.haBrokerCard()}
         </details>
@@ -2184,7 +2221,9 @@ export class HaCtl {
     if (have) return Promise.resolve();
     return fetchLibSrc(this.host.ctl, lib, file).then((src) => {
       if (!src) {
-        this.host.flash(`could not fetch ${file} from the backend — attach the .st source manually`);
+        this.host.flash(
+          `could not fetch ${file} from the backend — attach the .st source manually`,
+        );
         return;
       }
       this.host.project.stSources[stem] = src;
@@ -2197,7 +2236,8 @@ export class HaCtl {
 
   addAllBusDevices(slaves: BusSlave[], pou?: Pou, busPrefix = ''): void {
     let n = 0;
-    for (const s of slaves) if (this.host.devicesInsertCtl.addBusDevice(s, true, pou, busPrefix)) n++;
+    for (const s of slaves)
+      if (this.host.devicesInsertCtl.addBusDevice(s, true, pou, busPrefix)) n++;
     if (n) this.host.save();
     this.host.flash(n ? `added + wired ${n} terminal(s)` : 'nothing to add');
   }
@@ -2232,4 +2272,5 @@ export class HaCtl {
         </tbody>
       </table>
     `;
-  }}
+  }
+}
