@@ -2010,6 +2010,43 @@ tile-frame {
   color: var(--text-muted);
 }
 
+.plc-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 5px 0;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.plc-remotegrid {
+  display: grid;
+  grid-template-columns: minmax(170px, 1.4fr) minmax(64px, 0.45fr);
+  gap: 6px 8px;
+  margin: 6px 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.plc-remotegrid label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.plc-remotegrid .fbd-in {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.plc-remotestat td:first-child {
+  color: var(--text-muted);
+  width: 92px;
+  white-space: nowrap;
+}
+
 .plc-offbanner {
   display: flex;
   align-items: center;

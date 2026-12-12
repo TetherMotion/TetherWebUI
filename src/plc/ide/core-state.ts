@@ -74,6 +74,7 @@ import type { ShellRenderCtl } from './shell-render';
 import type { ConfigureRunCtl } from './configure-run';
 import type { AutoBuildCtl } from './auto-build';
 import type { DeployCtl } from './deploy-ctl';
+import type { RemoteStatus } from '../remote';
 import { LitElement } from 'lit';
 
 export abstract class IdeCoreState extends LitElement {
@@ -97,6 +98,8 @@ export abstract class IdeCoreState extends LitElement {
     deployFrac: { state: true },
     deployPhase: { state: true },
     deployErr: { state: true },
+    remoteStatus: { state: true },
+    remoteBusy: { state: true },
     diags: { state: true },
     compiling: { state: true },
     catalogLibs: { state: true },
@@ -177,6 +180,9 @@ export abstract class IdeCoreState extends LitElement {
   /** sticky deploy/start failure — unlike ctlErr this survives
       refreshCtl and clears only on the next attempt or success. */
   declare deployErr?: string;
+  /** serve-side SSH target/tunnel/probe status (remote_* meta-ops). */
+  declare remoteStatus?: RemoteStatus;
+  declare remoteBusy?: boolean;
   declare diags?: CompileDiag[];
   /** memoized synthetic POU decls from attached library sources. */
   libCache?: { key: string; pous: Pou[] };

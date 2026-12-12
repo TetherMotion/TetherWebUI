@@ -33,6 +33,10 @@ export class DeployCtl {
          artifact key is computed — a cached-package hit skips the
          auto-build's own flush */
       this.host.flushStEditors();
+      /* SSH targets are established before building so the ctl endpoint all
+         later operations reach is unambiguous. An already-active manually
+         connected target counts even when this project stores no settings. */
+      const useRemote = await this.host.targetCtl.ensureRemoteConnected();
       const pkg = await this.host.autoBuildCtl.buildNow();
       if (!pkg) {
         if (!hasCompileContent(this.host.project)) {
@@ -72,6 +76,10 @@ export class DeployCtl {
         this.host.flash('deploy cancelled — shadow run is the state-preserving path');
         return;
       }
+      /* The machine/runtime layer is content-fingerprinted: this is a no-op
+         when the remote runtime-core already matches, and a freeze/resume
+         executable replacement with rollback when tplc/runtime changed. */
+      if (useRemote) await this.host.targetCtl.deployRuntime();
       this.host.inputSimCtl.inputSimSyms.clear();
       await this.deployPackage(pkg, key);
       this.host.deployErr = '';
@@ -184,6 +192,13 @@ export class DeployCtl {
     );
   }
 
+  /** Forget deploy deduplication when the effective PLC target changes.
+      The same artifact key on another machine is not evidence that machine
+      runs the artifact. */
+  resetTargetDeployment(): void {
+    this.deployedKey = undefined;
+  }
+
   setCtlUrl(url: string): void {
     this.host.evOff?.();
     this.host.evOff = undefined;
@@ -192,6 +207,7 @@ export class DeployCtl {
     this.host.ctl = new PlcCtl(url);
     localStorage.setItem('tether.plc.ctlUrl', url);
     this.host.autoBuildCtl.reset();
+    this.resetTargetDeployment();
     this.refreshCtl();
     this.host.autoBuildCtl.schedule(250);
   }
@@ -302,6 +318,7 @@ export class DeployCtl {
           });
         }
       }
+      void this.host.targetCtl.refreshRemoteStatus();
       /* workspace label truth: projInfo used to load only when the
          Project pane opened, so the explorer kept claiming
          "browser-local — no workspace" on a bound backend. Probe it

@@ -14,6 +14,7 @@ import * as pa from './projectapi';
 import { TuneCfg } from './tune';
 import type { AlarmRule } from './alarms';
 import type { HaProjectSignal } from './ha';
+import type { RemoteTargetConfig } from './remote';
 
 const STORAGE_KEY = 'tether.plc.project.v1';
 
@@ -53,6 +54,10 @@ export interface PlcProject {
   /** instance-scoped Home Assistant signal catalog — entries created in
       the HA tab can later be inserted into FBD logic. */
   haSignals?: HaProjectSignal[];
+  /** non-secret SSH deployment target settings. Passwords/private keys are
+      deliberately not representable here — OpenSSH agent/config/keys own
+      authentication on the serve host. */
+  remoteTarget?: RemoteTargetConfig;
 }
 
 /** a source-level breakpoint definition: suspend the task at the scan
@@ -99,6 +104,10 @@ export function loadProject(): PlcProject {
           : undefined,
         srcBreaks: Array.isArray(parsed.srcBreaks) ? parsed.srcBreaks : undefined,
         haSignals: Array.isArray(parsed.haSignals) ? parsed.haSignals : undefined,
+        remoteTarget:
+          parsed.remoteTarget && typeof parsed.remoteTarget === 'object'
+            ? (parsed.remoteTarget as RemoteTargetConfig)
+            : undefined,
       };
     }
     // tolerate a bare fbd.v1 doc saved by an earlier version
