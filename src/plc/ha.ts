@@ -70,6 +70,9 @@ export interface HaBinding {
   precision: number;
   /** kind 8 select options / kind 11 hvac modes, comma-separated. */
   opts?: string;
+  /** kind 11 climate: HA temperature_unit — 'C' or 'F'; empty/undefined
+      = HA system default.  MQTT discovery only. */
+  tempUnit?: string;
   /** kind 11 climate: secondary PLC variable for the current
       temperature (always plc_to_ha; the target temperature is the
       primary `var`).  Empty/undefined = unwired — the entity then
@@ -575,6 +578,7 @@ export function haEntityParams(b: HaBinding, broker: HaBroker): Record<string, s
   }
   if (b.step) p.StepV = fmtNum(b.step);
   if (b.opts) p.Opts = stLit(b.opts);
+  if (b.kind === 11 && b.tempUnit) p.TempUnit = stLit(b.tempUnit);
   if (b.autoWr) p.AutoWr = 'TRUE';
   return p;
 }
@@ -625,6 +629,25 @@ export function outFieldForKind(kind: number, ty: string, entity: boolean): stri
     the entity unknown until the first command. */
 export function firstOpt(opts: string | undefined, fallback = 'off'): string {
   return (opts ?? '').split(',')[0]?.trim() || fallback;
+}
+
+/** HA climate HVACMode values — discovery `modes` outside this set
+    makes HA reject the whole config silently. */
+export const HVAC_MODES = [
+  'off',
+  'heat',
+  'cool',
+  'heat_cool',
+  'auto',
+  'fan_only',
+  'dry',
+  'emergency_heat',
+] as const;
+
+/** Every comma-separated mode in `opts` is a valid HVAC mode. */
+export function validHvacModes(opts: string): boolean {
+  const list = opts.split(',').map((m) => m.trim().toLowerCase());
+  return list.length > 0 && list.every((m) => (HVAC_MODES as readonly string[]).includes(m));
 }
 
 /**
@@ -699,6 +722,8 @@ export function haGroup(bindings: HaBinding[], broker: HaBroker): HaGroup {
     if (b.deviceClass) lines.push(`    ${p}.DevCls := ${stLit(b.deviceClass)};`);
     if (b.topic) lines.push(`    ${p}.Topic := ${stLit(b.topic)};`);
     if (b.opts) lines.push(`    ${p}.Opts := ${stLit(b.opts)};`);
+    if (b.kind === 11 && b.tempUnit)
+      lines.push(`    ${p}.TempUnit := ${stLit(b.tempUnit)};`);
     if (b.min !== 0 || b.max !== 0) {
       lines.push(`    ${p}.MinV := ${fmtNum(b.min)};`);
       lines.push(`    ${p}.MaxV := ${fmtNum(b.max)};`);
@@ -784,7 +809,10 @@ export function haSyncGroup(bindings: HaBinding[], broker: HaBroker): HaGroup {
       pins.push({ name: `S${n}_CT`, kind: 'var_input', type: b.ty2 || 'LREAL' });
       signals.push({ name: `S${n}_CT`, kind: 'var_input', type: b.ty2 || 'LREAL', binding: i });
     }
-    if (b.direction === 'both') {
+    if (b.direction !== 'ha_to_plc') {
+      // change-detected write/command pulse — FB_HaSync's internal
+      // auto-write only covers kinds <= 3 and 5, so kinds 8-11 (and
+      // api-link service semantics for 2/3/5) need the explicit pulse
       pins.push({ name: `last${n}`, kind: 'var', type: b.ty });
     }
   });
@@ -826,6 +854,8 @@ export function haSyncGroup(bindings: HaBinding[], broker: HaBroker): HaGroup {
     }
     if (b.step) lines.push(`    ${p}.StepV := ${fmtNum(b.step)};`);
     if (b.opts) lines.push(`    ${p}.Opts := ${stLit(b.opts)};`);
+    if (b.kind === 11 && b.tempUnit)
+      lines.push(`    ${p}.TempUnit := ${stLit(b.tempUnit)};`);
     if (b.kind === 11) lines.push(`    ${p}.Txt := ${stLit(firstOpt(b.opts))};`);
     if (b.autoWr) lines.push(`    ${p}.AutoWr := TRUE;`);
     lines.push(`    ${p}.Link := ${linkCode(broker.link)};`);
@@ -838,15 +868,17 @@ export function haSyncGroup(bindings: HaBinding[], broker: HaBroker): HaGroup {
     const p = `sync${i + 1}`;
     const field = inFieldForKind(b.kind);
     if (b.direction === 'plc_to_ha' || b.direction === 'both') {
-      if (b.direction === 'both') {
-        const couple = b.kind === 9 ? ` ${p}.BVal := S${n} > 0.5;` : '';
-        lines.push(
-          `IF S${n} <> last${n} THEN ${p}.${field} := S${n};${couple} last${n} := S${n}; END_IF;`,
-        );
-      } else {
-        lines.push(`${p}.${field} := S${n};`);
-        if (b.kind === 9) lines.push(`${p}.BVal := S${n} > 0.5;`);
-      }
+      // api link: switch/number/text commands are service calls, not
+      // state writes — mirrors render_transport_st's pulse choice
+      const pulse =
+        broker.link === 'api' && (b.kind === 2 || b.kind === 3 || b.kind === 5)
+          ? 'Command'
+          : 'Write';
+      const couple = b.kind === 9 ? ` ${p}.BVal := S${n} > 0.5;` : '';
+      lines.push(`${p}.${field} := S${n};${couple}`);
+      lines.push(
+        `IF S${n} <> last${n} THEN ${p}.${pulse} := TRUE; last${n} := S${n}; ELSE ${p}.${pulse} := FALSE; END_IF;`,
+      );
     }
     if (b.kind === 11 && b.var2) lines.push(`${p}.Value := S${n}_CT;`);
     if (b.direction === 'ha_to_plc' || b.direction === 'both') {

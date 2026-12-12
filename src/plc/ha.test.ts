@@ -21,6 +21,7 @@ import {
   signalBinding,
   stLit,
   tyForKind,
+  validHvacModes,
   type HaEntity,
 } from './ha';
 
@@ -389,5 +390,18 @@ describe('effectiveDirection — legacy catalog normalization', () => {
     expect(effectiveDirection(undefined, b('plc_to_ha'))).toBe('plc_to_ha');
     expect(effectiveDirection(undefined, b('ha_to_plc'))).toBe('ha_to_plc');
     expect(effectiveDirection(undefined, b('both'))).toBe('ha_to_plc');
+  });
+});
+
+describe('validHvacModes', () => {
+  it('accepts the real HVACMode set, case-insensitively', () => {
+    expect(validHvacModes('off,heat,auto')).toBe(true);
+    expect(validHvacModes('OFF, Heat_Cool, fan_only')).toBe(true);
+    expect(validHvacModes('emergency_heat,dry')).toBe(true);
+  });
+  it('rejects anything HA would drop', () => {
+    expect(validHvacModes('off,warm')).toBe(false);
+    expect(validHvacModes('')).toBe(false);
+    expect(validHvacModes('off,,heat')).toBe(false);
   });
 });

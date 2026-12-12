@@ -73,6 +73,7 @@ import {
   inputDirection,
   signalBinding,
   tyForKind,
+  validHvacModes,
   type HaBinding,
   type HaEntity,
   type HaProjectSignal,
@@ -120,6 +121,8 @@ interface HaForm {
   bidir: boolean;
   /** kind 8 select options / kind 11 hvac modes, comma-separated. */
   opts: string;
+  /** kind 11 climate: HA temperature_unit — 'C', 'F', or '' (system default). */
+  tempUnit: string;
   /** grid position from the context-menu click. */
   pos?: { x: number; y: number };
   /** instance ids auto-scan was already kicked for in this dialog —
@@ -2840,6 +2843,7 @@ export class FbdCanvas extends LitElement {
       stepV: '',
       bidir: false,
       opts: '',
+      tempUnit: '',
       pos,
       autoScanned: new Set(),
     };
@@ -2943,6 +2947,11 @@ export class FbdCanvas extends LitElement {
         // a select without options is broken in HA — keep the dialog open
         return;
       }
+      if (f.kind === 11 && opts && !validHvacModes(opts)) {
+        // invalid HVAC modes make HA reject the whole config — keep
+        // the dialog open like the empty-select case
+        return;
+      }
       const num = (v: string): number => {
         const n = Number(v);
         return Number.isFinite(n) ? n : 0;
@@ -2959,6 +2968,7 @@ export class FbdCanvas extends LitElement {
         num(f.stepV),
       );
       if ((f.kind === 8 || f.kind === 11) && opts) detail.binding.opts = opts;
+      if (f.kind === 11 && f.tempUnit) detail.binding.tempUnit = f.tempUnit;
       if (f.role === 'input') {
         detail.binding.direction = inputDirection(f.kind, f.bidir);
         if (f.bidir) detail.binding.bidirectional = true;
@@ -3209,6 +3219,22 @@ export class FbdCanvas extends LitElement {
               }
               @input=${(e: Event) => setF({ opts: (e.target as HTMLInputElement).value })}
             />
+          </label>`
+        : nothing}
+      ${f.kind === 11
+        ? html`<label
+            >temp unit
+            <select
+              class="fbd-in"
+              title="the unit your PLC temperatures are expressed in — empty uses the HA system unit"
+              .value=${f.tempUnit}
+              @change=${(e: Event) =>
+                setF({ tempUnit: (e.target as HTMLSelectElement).value })}
+            >
+              <option value="">HA default</option>
+              <option value="C" ?selected=${f.tempUnit === 'C'}>Celsius (°C)</option>
+              <option value="F" ?selected=${f.tempUnit === 'F'}>Fahrenheit (°F)</option>
+            </select>
           </label>`
         : nothing}
       ${f.role === 'input' && HA_BIDIR_KINDS.includes(f.kind)

@@ -17,6 +17,7 @@ import {
   haTransportGroup,
   identFrom,
   importBinding,
+  exportBinding,
   inFieldForKind,
   inputDirection,
   kindLabel,
@@ -28,6 +29,7 @@ import {
   probeMqttBroker,
   signalBinding,
   tyForKind,
+  validHvacModes,
   type HaBinding,
   type HaBroker,
   type HaEntity,
@@ -931,9 +933,16 @@ export class HaCtl {
       this.host.flash('a select needs its options — e.g. off,auto,manual');
       return;
     }
+    if (kind === 11 && opts && !validHvacModes(opts)) {
+      this.host.flash(
+        'climate modes must be HVAC modes: off, heat, cool, heat_cool, auto, fan_only, dry, emergency_heat',
+      );
+      return;
+    }
     const varName = identFrom(label);
     const b = signalBinding(varName, tyForKind(kind), kind, label);
     if ((kind === 8 || kind === 11) && opts) b.opts = opts;
+    if (kind === 11 && this.host.haInputTempUnit) b.tempUnit = this.host.haInputTempUnit;
     b.direction = inputDirection(kind, this.host.haInputBidir);
     if (this.host.haInputBidir) b.bidirectional = true;
     this.addHaCatalogSignal('input', b, this.host.haInputAddFbd, pou);
@@ -1210,6 +1219,26 @@ export class HaCtl {
                   this.host.haInputOpts = (e.target as HTMLInputElement).value;
                 }}
                 />`
+              : nothing
+          }
+          ${
+            this.host.haInputKind === 11
+              ? html`<select
+                  title="climate temperature unit — the unit your PLC temperatures are expressed in; empty uses the HA system unit"
+                  @change=${(e: Event) => {
+                    this.host.haInputTempUnit = (e.target as HTMLSelectElement).value;
+                  }}
+                >
+                  <option value="" ?selected=${!this.host.haInputTempUnit}>
+                    temp unit — HA default
+                  </option>
+                  <option value="C" ?selected=${this.host.haInputTempUnit === 'C'}>
+                    Celsius (°C)
+                  </option>
+                  <option value="F" ?selected=${this.host.haInputTempUnit === 'F'}>
+                    Fahrenheit (°F)
+                  </option>
+                </select>`
               : nothing
           }
           <label class="plc-ha-check">
@@ -2171,6 +2200,23 @@ export class HaCtl {
                   >
                     + import
                   </button>
+                  ${
+                    e.supported
+                      ? html`<button
+                          class="chip-btn"
+                          title="control ${e.entity_id} from the PLC — REST link writes the existing entity, MQTT creates a discovered twin"
+                          @click=${() => {
+                            try {
+                              this.addHaBindings([exportBinding(e)], pou);
+                            } catch {
+                              this.host.flash(`${e.domain} cannot be exported`);
+                            }
+                          }}
+                        >
+                          + export
+                        </button>`
+                      : nothing
+                  }
                 </td>
               </tr>`,
           )}
