@@ -623,7 +623,7 @@ export const TILE_SPECS: TileSpec[] = [
   // ---- Scene-native HMI widgets -------------------------------------------------
   // These render the shared HMI scene IR (src/hmi/scene.ts): the same
   // document feeds the web SVG backend and the native Vulkan renderer
-  // (Tether examples/hmi_vulkan.cpp) — identical views by construction.
+  // (TetherHMI apps/hmi_vulkan.cpp) — identical views by construction.
   {
     type: 'hmi-gauge',
     label: 'HMI gauge',

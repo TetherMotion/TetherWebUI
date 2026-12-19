@@ -7,7 +7,7 @@
  * backends consume the identical document:
  *
  *   - web:    {@link sceneToSvg} → inline SVG in the board tile
- *   - vulkan: examples/hmi_vulkan.cpp (Tether repo) parses the same
+ *   - vulkan: apps/hmi_vulkan.cpp (TetherHMI repo) parses the same
  *             JSON and rasterizes with Vulkan
  *
  * The contract is deliberately small — rect / line / path / text —
@@ -15,7 +15,7 @@
  * construction. Filled paths must be star-shaped w.r.t. their first
  * point (the Vulkan backend triangulates as a fan; SVG fills natively).
  *
- * Text convention (shared with hmi_font_atlas.hpp): op (x, y) is the
+ * Text convention (shared with the TetherHMI glyb renderer): op (x, y) is the
  * baseline origin of the first glyph's pen; `size` is the em size in
  * scene units; horizontal anchor shifts by hmiTextWidth() so both
  * backends center/right-align identically.

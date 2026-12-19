@@ -3,7 +3,7 @@
  * (the shared IR in ./scene.ts) that BOTH backends render:
  *
  *   - web:    sceneToSvg() → inline SVG in the tile
- *   - vulkan: examples/hmi_vulkan.cpp (Tether repo) parses the same
+ *   - vulkan: apps/hmi_vulkan.cpp (TetherHMI repo) parses the same
  *             JSON and rasterizes with glyb/FreeType+HarfBuzz text
  *
  * Builders are pure functions of resolved state + options so unit

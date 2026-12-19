@@ -4,7 +4,7 @@
  *
  *   web:    sceneToSvg() rasterized by resvg (same pipeline family a
  *           browser uses for SVG)
- *   vulkan: examples/hmi_vulkan.cpp (Tether repo) rendering the same
+ *   vulkan: apps/hmi_vulkan.cpp (TetherHMI repo) rendering the same
  *           scene JSON through the glyb/Vulkan pipeline
  *
  * The test builds each widget scene once, rasterizes both ways at
@@ -14,8 +14,8 @@
  * layout/color bugs.
  *
  * Requires the hmi_vulkan binary — set HMI_VULKAN_BIN or rely on the
- * sibling ../Tether/build/bin/hmi_vulkan default. Skipped when absent
- * (e.g. CI without the Tether build).
+ * sibling ../TetherHMI/build/bin/hmi_vulkan default. Skipped when absent
+ * (e.g. CI without the TetherHMI build).
  */
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
@@ -31,10 +31,10 @@ import {
 } from './widgets';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_TETHER = join(HERE, '..', '..', '..', 'Tether');
+const REPO_HMI = join(HERE, '..', '..', '..', 'TetherHMI');
 const BIN_CANDIDATES = [
   process.env.HMI_VULKAN_BIN ?? '',
-  join(REPO_TETHER, 'build', 'bin', 'hmi_vulkan'),
+  join(REPO_HMI, 'build', 'bin', 'hmi_vulkan'),
 ].filter(Boolean);
 const HMI_VULKAN = BIN_CANDIDATES.find((p) => existsSync(p));
 const DEJAVU_MONO =

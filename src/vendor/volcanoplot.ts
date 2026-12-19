@@ -2,12 +2,14 @@
  * Loader for the vendored @volcanoplot/web bundle (VolcanoPlot WASM engine
  * + WebGPU renderer with Canvas2D fallback).
  *
- * The git submodule at dependencies/VolcanoPlot tracks the sources; the
- * prebuilt Emscripten artifacts live in public/vendor/volcanoplot/ and are
- * served verbatim because the WASM toolchain is not part of this build.
- * Refresh them from the submodule with `cd dependencies/VolcanoPlot/web &&
- * npm run build` (requires emscripten), then copy web/dist/{bundle.mjs,
- * volcanoplot.js,volcanoplot.wasm,volcanoplot.data} here.
+ * Sources live in the standalone VolcanoPlot repo (sibling checkout
+ * ../VolcanoPlot, github.com/ulikoehler/VolcanoPlot, `web/` package
+ * @volcanoplot/web). The prebuilt Emscripten artifacts live in
+ * public/vendor/volcanoplot/ and are served verbatim because the WASM
+ * toolchain is not part of this build. Refresh them with
+ * `cd ../VolcanoPlot/web && npm run build` (requires emscripten), then
+ * copy web/dist/{bundle.mjs,volcanoplot.js,volcanoplot.wasm,
+ * volcanoplot.data} here.
  */
 
 /** Subset of the VolcanoCanvas API used by the dashboard + Servo Magician. */

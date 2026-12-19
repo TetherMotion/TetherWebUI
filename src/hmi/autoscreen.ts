@@ -1,6 +1,6 @@
 /**
  * Automatic HMI board generation from the IO catalog — the web port
- * of Tether/examples/common/HmiAuto.cpp. "Automagically tying into
+ * of TetherHMI/src/HmiAuto.cpp. "Automagically tying into
  * the PLC code": given catalog entries (plc.<prog>.<var>[.<member>]
  * published by tplc-io), derive board tiles with no manual binding.
  *

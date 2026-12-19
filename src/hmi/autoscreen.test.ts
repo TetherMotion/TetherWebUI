@@ -1,7 +1,7 @@
 /**
  * Tests for catalog→board auto-generation — the web port of
  * tether::hmi::autoScreen(). Rules must stay in lockstep with
- * Tether/examples/common/HmiAuto.cpp.
+ * TetherHMI/src/HmiAuto.cpp.
  */
 import { describe, it, expect } from 'vitest';
 import {

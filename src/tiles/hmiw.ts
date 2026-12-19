@@ -2,7 +2,7 @@
  * Scene-native HMI tiles — every visual is an {@link HmiScene} built
  * by the pure builders in ../hmi/widgets.ts and rendered through
  * sceneToSvg(). The same scene JSON feeds the native Vulkan backend
- * (Tether examples/hmi_vulkan.cpp) so web and native views are
+ * (TetherHMI apps/hmi_vulkan.cpp) so web and native views are
  * identical by construction — not just similar.
  *
  * Widgets:
